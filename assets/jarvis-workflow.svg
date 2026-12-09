@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="250" viewBox="0 0 1100 250" role="img" aria-labelledby="title desc">
+  <title id="title">JARVIS voice assistant workflow</title>
+  <desc id="desc">An animated sequence showing Listen, Understand, Think, Act, and Respond.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101827"/>
+      <stop offset="1" stop-color="#172b45"/>
+    </linearGradient>
+    <style>
+      .node{fill:#172b45;stroke:#5da9ff;stroke-width:2}
+      .label{font:600 18px Arial,sans-serif;fill:#f5f8ff;text-anchor:middle}
+      .sub{font:13px Arial,sans-serif;fill:#b9cbe2;text-anchor:middle}
+      .line{stroke:#70b8ff;stroke-width:3;stroke-linecap:round;stroke-dasharray:9 10;animation:flow 1.5s linear infinite}
+      .pulse{fill:none;stroke:#8bc5ff;stroke-width:3;transform-box:fill-box;transform-origin:center;animation:pulse 1.8s ease-out infinite}
+      @keyframes flow{to{stroke-dashoffset:-38}}
+      @keyframes pulse{0%{transform:scale(.7);opacity:.9}100%{transform:scale(1.5);opacity:0}}
+    </style>
+  </defs>
+  <rect width="1100" height="250" rx="22" fill="url(#bg)"/>
+  <text x="550" y="38" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#dcecff" text-anchor="middle" letter-spacing="3">JARVIS • VOICE ASSISTANT PIPELINE</text>
+  <g>
+    <path class="line" d="M175 132 H250 M385 132 H460 M595 132 H670 M805 132 H880"/>
+    <rect class="node" x="45" y="83" width="130" height="98" rx="15"/>
+    <circle class="pulse" cx="110" cy="113" r="19"/>
+    <text class="label" x="110" y="143">LISTEN</text><text class="sub" x="110" y="163">Microphone</text>
+    <rect class="node" x="255" y="83" width="130" height="98" rx="15"/>
+    <text class="label" x="320" y="143">UNDERSTAND</text><text class="sub" x="320" y="163">Speech to text</text>
+    <rect class="node" x="465" y="83" width="130" height="98" rx="15"/>
+    <text class="label" x="530" y="143">THINK</text><text class="sub" x="530" y="163">Local LLM</text>
+    <rect class="node" x="675" y="83" width="130" height="98" rx="15"/>
+    <text class="label" x="740" y="143">ACT</text><text class="sub" x="740" y="163">Tools / services</text>
+    <rect class="node" x="885" y="83" width="170" height="98" rx="15"/>
+    <text class="label" x="970" y="143">RESPOND</text><text class="sub" x="970" y="163">Piper voice</text>
+  </g>
+  <text x="550" y="220" font-family="Arial,sans-serif" font-size="12" fill="#9fb7d4" text-anchor="middle">A simplified conceptual flow — exact routing depends on the active implementation.</text>
+</svg>

@@ -1,0 +1,754 @@
+# JARVIS — Project Documentation
+
+> **A voice-first, locally powered personal AI assistant.**
+> JARVIS brings speech, local language-model intelligence, computer control, and useful information services into one modular assistant.
+
+<p align="center">
+  <img src="assets/jarvis-workflow.svg" alt="Animated JARVIS voice assistant workflow" width="850">
+</p>
+
+<p align="center">
+  <strong>Listen → Understand → Think → Act → Respond</strong>
+</p>
+
+---
+
+## Contents
+
+1. [Project at a glance](#1-project-at-a-glance)
+2. [Project vision](#2-project-vision)
+3. [What JARVIS is](#3-what-jarvis-is)
+4. [Core capabilities](#4-core-capabilities)
+5. [How the system works](#5-how-the-system-works)
+6. [System architecture](#6-system-architecture)
+7. [Main components](#7-main-components)
+8. [Technology stack](#8-technology-stack)
+9. [Repository structure](#9-repository-structure)
+10. [Requirements](#10-requirements)
+11. [Installation](#11-installation)
+12. [Configuration](#12-configuration)
+13. [Running JARVIS](#13-running-jarvis)
+14. [Testing and verification](#14-testing-and-verification)
+15. [Implementation status](#15-implementation-status)
+16. [Development roadmap](#16-development-roadmap)
+17. [Design principles](#17-design-principles)
+18. [Troubleshooting](#18-troubleshooting)
+19. [Long-term vision](#19-long-term-vision)
+
+---
+
+## 1. Project at a glance
+
+| Item                             | Description                           |
+| -------------------------------- | ------------------------------------- |
+| Project name                     | JARVIS                                |
+| Project type                     | Voice-first personal AI assistant     |
+| Primary language                 | Python                                |
+| Primary AI interface             | LM Studio local OpenAI-compatible API |
+| Speech recognition               | `faster-whisper`                    |
+| Voice generation                 | Piper TTS                             |
+| Wake-word engine                 | OpenWakeWord                          |
+| Main target currently documented | Windows                               |
+| Main entry point                 | `app/voice_assistant.py`            |
+
+### The central idea
+
+JARVIS should let a person speak naturally, receive an intelligent response, and ask the computer to perform useful tasks. The assistant is designed around local components where practical, with a modular structure so that capabilities can be improved without rebuilding the entire application.
+
+## 2. Project vision
+
+The goal is to build a personal assistant that feels like a useful interface to the computer—not just a chatbot that returns text.
+
+JARVIS is being developed toward five connected abilities:
+
+1. **Hear:** detect its wake word and capture spoken requests.
+2. **Understand:** convert speech into text and interpret the user's intent.
+3. **Think:** use a language model to reason about the request and formulate a response.
+4. **Act:** use approved computer-control and information tools when a task requires them.
+5. **Speak:** respond using generated speech, with text available where appropriate.
+
+The long-term direction is a capable, context-aware assistant that can work with the user's computer while remaining understandable, modular, and controllable.
+
+## 3. What JARVIS is
+
+JARVIS combines several independent systems:
+
+- A voice interface for microphone input and spoken output.
+- A speech-to-text engine that transcribes the user's words.
+- A local language-model client that communicates with LM Studio.
+- A text-to-speech engine that turns responses into audio.
+- A wake-word detector for hands-free activation.
+- Computer-control modules for supported desktop tasks.
+- Information services for news, weather, and web search.
+
+These components are connected by Python code. Each component has a defined responsibility, which makes it easier to test, replace, or extend one part at a time.
+
+**Important:** A feature being listed here does not mean every possible use case is complete. The implementation-status table later in this document distinguishes existing code from work that still needs verification or development.
+
+## 4. Core capabilities
+
+### Voice interaction
+
+JARVIS has a voice-assistant startup flow that initializes speech recognition and voice output. It can capture speech, process a request, and provide a spoken response.
+
+### Local AI conversation
+
+The LLM client sends requests to an OpenAI-compatible local endpoint provided by LM Studio. The current settings documented in the project context use:
+
+- Base URL: `http://localhost:1234/v1`
+- Model identifier: `granite-4.2-8b`
+- Request timeout: `180` seconds
+
+The actual model must be loaded and served by LM Studio. The model identifier and server configuration must match the local LM Studio setup.
+
+### Wake-word detection
+
+OpenWakeWord is used for wake-word detection. The configured wake phrase in the current project context is `hey_jarvis`.
+
+### Computer interaction
+
+The `computer_control` package contains modules for supported tasks such as clipboard operations, file operations, application launching, window handling, and system controls. The exact operations available depend on the implementation and operating-system permissions.
+
+### Information services
+
+Separate packages are present for news, weather, and web search. These keep information retrieval separate from the voice and LLM layers.
+
+### Project-aware code generation
+
+JARVIS can write one file of code for review, using the selected project's language, structure and style. The `development` package holds the engine. Nothing is written to a file and nothing is run. See section 20 for the details.
+
+## 5. How the system works
+
+A typical voice request follows this sequence:
+
+1. The microphone captures audio.
+2. The wake-word detector listens for the configured activation phrase.
+3. The recorder captures the user's request.
+4. Speech recognition converts the audio into text.
+5. The assistant processes the request.
+6. When a language-model response is needed, the LLM client sends it to LM Studio.
+7. If the request needs a supported tool, the relevant service or computer-control module is used.
+8. The assistant prepares the final response.
+9. Piper generates speech from the response and the speaker plays it.
+
+```mermaid
+flowchart TD
+    A([Start JARVIS]) --> B[Listen for wake word]
+    B --> C{Wake word detected?}
+    C -- No --> B
+    C -- Yes --> D[Record user speech]
+    D --> E[Speech-to-text]
+    E --> F[Assistant processes request]
+    F --> G{Does the request need a tool?}
+    G -- Yes --> H[Run supported tool or service]
+    H --> I[Prepare result]
+    G -- No --> J[Send prompt to local LLM]
+    J --> I
+    I --> K[Generate speech with Piper]
+    K --> L[Play response]
+    L --> B
+```
+
+This is a conceptual workflow. The precise call order and routing behavior should be checked against the current source code when those modules change.
+
+## 6. System architecture
+
+```mermaid
+flowchart TB
+    U[User] -->|Voice| VA[Voice Assistant]
+    subgraph Input
+        MIC[Microphone / Recorder]
+        WW[OpenWakeWord]
+        STT[faster-whisper]
+    end
+    subgraph Assistant Core
+        CORE[Assistant Logic]
+        CLIENT[LLM Client]
+        SETTINGS[Configuration Settings]
+    end
+    subgraph Intelligence
+        LM[LM Studio Local API]
+    end
+    subgraph Tools and Services
+        CC[Computer Control]
+        NEWS[News]
+        WEATHER[Weather]
+        WEB[Web Search]
+    end
+    subgraph Output
+        TTS[Piper TTS]
+        SPK[Speaker]
+    end
+    VA --> WW
+    WW --> MIC
+    MIC --> STT
+    STT --> CORE
+    CORE <--> CLIENT
+    CLIENT <--> LM
+    CORE --> CC
+    CORE --> NEWS
+    CORE --> WEATHER
+    CORE --> WEB
+    CORE --> TTS
+    TTS --> SPK
+    SPK --> U
+    SETTINGS -. configures .-> VA
+    SETTINGS -. configures .-> CLIENT
+```
+
+### Component boundaries
+
+| Layer              | Responsibility                                      |
+| ------------------ | --------------------------------------------------- |
+| Input              | Capture audio and detect activation                 |
+| Speech recognition | Convert audio into text                             |
+| Assistant core     | Coordinate the request and response                 |
+| LLM client         | Communicate with the configured model server        |
+| Tools and services | Perform supported computer and information tasks    |
+| Speech output      | Convert response text into audio                    |
+| Configuration      | Keep model, path, and runtime settings in one place |
+
+## 7. Main components
+
+### 7.1 Assistant core — `app/`
+
+The `app` package contains the assistant entry points and LLM communication layer.
+
+| File                       | Known responsibility                     |
+| -------------------------- | ---------------------------------------- |
+| `app/assistant.py`       | Main assistant logic                     |
+| `app/voice_assistant.py` | Voice-assistant startup and coordination |
+| `app/llm_client.py`      | Sends requests to the local LLM API      |
+
+The LLM client uses Python's standard-library HTTP utilities (`urllib`) and JSON handling. It does not require the separate `openai` Python package for the currently inspected implementation.
+
+### 7.2 Speech recognition — `speech/`
+
+Speech recognition converts spoken audio into text that the assistant can process.
+
+- Engine: `faster-whisper`
+- Model directory in the current setup: `models/whisper-large-v3-turbo`
+- Current previously observed configuration: CPU with `int8` compute settings
+
+The configured model directory must exist and contain the required model files. Actual performance depends on the model, hardware, audio quality, and runtime configuration.
+
+### 7.3 Wake-word detection
+
+OpenWakeWord detects the configured activation phrase so JARVIS can be activated without manually starting a recording for every request.
+
+- Package: `openwakeword`
+- Runtime dependency: `onnxruntime`
+- Configured phrase in the current project context: `hey_jarvis`
+
+### 7.4 Voice generation — `voice/`
+
+Piper converts response text into spoken audio.
+
+- Package: `piper-tts`
+- Voice model currently referenced by the project: `models/piper/en_US-lessac-medium.onnx`
+- The corresponding voice configuration file is also required by the model.
+
+Use the maintained `piper_tts` import namespace in code where supported by the installed package version. Keep the import style consistent across application and test files.
+
+### 7.5 Computer control — `computer_control/`
+
+This package groups computer-interaction features. The repository has modules covering:
+
+- Clipboard access
+- File operations
+- Application launching
+- Window management
+- System commands and controls
+- System audio/hardware integration
+
+Windows-specific functionality uses packages such as `pycaw` and `comtypes`. Some operations may require additional permissions or may behave differently across Windows versions.
+
+### 7.6 News, weather, and web search
+
+These services are separated into their own packages:
+
+- `news/` — news-related functionality
+- `weather/` — weather-related functionality
+- `websearch/` — web-search functionality
+
+`requests` is used for HTTP requests in the inspected dependency set. Network availability and the behavior of external sources can affect these services.
+
+### 7.7 Memory — `memory/`
+
+A `memory/` directory exists in the repository. However, the previous Python import scan did not identify an active Python memory implementation or imports from that directory.
+
+For that reason, persistent conversational memory is **not marked as complete** in this document. It should be treated as an area requiring implementation inspection and end-to-end verification.
+
+## 8. Technology stack
+
+| Technology / package       | Purpose                                |
+| -------------------------- | -------------------------------------- |
+| Python                     | Main application language              |
+| LM Studio                  | Hosts the local language model         |
+| OpenAI-compatible HTTP API | Interface used by the LLM client       |
+| faster-whisper             | Speech-to-text                         |
+| Piper TTS (`piper-tts`)  | Text-to-speech                         |
+| OpenWakeWord               | Wake-word detection                    |
+| ONNX Runtime               | Runtime used by wake-word models       |
+| NumPy                      | Numerical and audio-related processing |
+| sounddevice                | Audio input/output                     |
+| soundfile                  | Audio file reading/writing             |
+| requests                   | HTTP requests for services             |
+| pyperclip                  | Clipboard integration                  |
+| psutil                     | Process/system information             |
+| pycaw                      | Windows audio control                  |
+| comtypes                   | Windows COM integration                |
+
+### Direct Python dependencies
+
+The project's direct dependencies are listed in `requirements.txt`. Transitive packages installed automatically by pip should not be manually added to the direct dependency list unless the application imports or uses them directly.
+
+To check the current environment:
+
+```powershell
+python -m pip check
+```
+
+To capture exact installed versions for reproducibility:
+
+```powershell
+python -m pip freeze > installed_packages.txt
+```
+
+## 9. Repository structure
+
+The following is a high-level structure based on the project files inspected during the documentation work. Some folders may contain additional files.
+
+```text
+JARVIS-local-AI/
+│
+├── app/
+│   ├── assistant.py
+│   ├── llm_client.py
+│   └── voice_assistant.py
+│
+├── computer_control/
+│   ├── clipboard and file operations
+│   ├── application launching
+│   ├── window management
+│   └── system controls
+│
+├── config/
+│   └── settings.py
+│
+├── memory/
+│   └── memory-related project files
+│
+├── models/
+│   ├── whisper-large-v3-turbo/
+│   └── piper/
+│       └── en_US-lessac-medium.onnx
+│
+├── news/
+├── speech/
+├── voice/
+├── weather/
+├── websearch/
+│
+├── tests/
+├── test_speech.py
+├── test_voice.py
+├── requirements.txt
+└── PROJECT_DOCUMENTATION.md
+```
+
+This is a guide to the main areas, not a complete file listing. Update it when folders or entry points are added, removed, or renamed.
+
+## 10. Requirements
+
+### Software
+
+- Windows environment for the currently documented Windows-specific integrations.
+- Python installed and available from PowerShell.
+- LM Studio installed.
+- A compatible language model downloaded in LM Studio.
+- Microphone and speaker/headphones.
+- Project speech model assets downloaded and placed in the expected locations.
+
+### Python packages
+
+Install the direct dependencies from the repository root:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+The dependency set currently identified by the project-wide Python import audit is:
+
+```text
+numpy
+sounddevice
+soundfile
+faster-whisper
+openwakeword
+onnxruntime
+piper-tts
+requests
+pyperclip
+psutil
+pycaw
+comtypes
+```
+
+## 11. Installation
+
+Run these commands from the repository root in PowerShell.
+
+### Step 1 — Create a virtual environment
+
+```powershell
+python -m venv .venv
+```
+
+### Step 2 — Activate it
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks activation, use an approved execution-policy setting for the current user or activate the environment using the appropriate Python executable directly.
+
+### Step 3 — Update pip
+
+```powershell
+python -m pip install --upgrade pip
+```
+
+### Step 4 — Install dependencies
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+### Step 5 — Verify package installation
+
+```powershell
+python -m pip check
+```
+
+Expected healthy result:
+
+```text
+No broken requirements found.
+```
+
+### Step 6 — Check model assets
+
+Confirm that the configured Whisper and Piper model paths exist. A package installation alone does not install every project model asset into the repository's expected model folders.
+
+## 12. Configuration
+
+The central configuration file is:
+
+```text
+config/settings.py
+```
+
+The current project context identifies these LM Studio settings:
+
+| Setting  | Current documented value     |
+| -------- | ---------------------------- |
+| Base URL | `http://localhost:1234/v1` |
+| Model    | `granite-4.2-8b`           |
+| Timeout  | `180` seconds              |
+
+Before starting JARVIS:
+
+1. Open LM Studio.
+2. Load the intended model.
+3. Start its local API server.
+4. Confirm the server address and model identifier match `config/settings.py`.
+
+Do not put private API keys, passwords, or other secrets into documentation or commit them to source control.
+
+## 13. Running JARVIS
+
+From the repository root, activate the virtual environment and run:
+
+```powershell
+python -m app.voice_assistant
+```
+
+The previously observed startup output showed initialization of the speech-recognition and voice components. Successful startup does not, by itself, prove that every service or computer-control action works; verify each capability separately.
+
+## 14. Testing and verification
+
+### Dependency checks
+
+```powershell
+python -m pip check
+```
+
+### Run the unit-test suite
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+### Test individual speech/voice scripts
+
+The repository also contains root-level scripts:
+
+```text
+test_speech.py
+test_voice.py
+```
+
+Inspect each script before running it. A hardware test may access the microphone, speakers, or model files.
+
+### Verification rules
+
+A feature should be marked complete only after:
+
+- Its implementation is present.
+- Its expected inputs and outputs are understood.
+- Its dependencies and required assets are available.
+- Its success and failure paths have been tested.
+- Its integration with the assistant has been checked.
+
+Record the actual test command and result. Do not report a test as passing if it was not run.
+
+## 15. Implementation status
+
+This table reflects the project information and source inspection available when this document was prepared. It is deliberately conservative: the presence of a folder or module does not prove that every user-facing workflow is finished.
+
+| Area                          | Status                                            | Notes                                                                    |
+| ----------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| Python assistant entry points | Implemented                                       | Assistant and voice-assistant modules exist                              |
+| LM Studio client              | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
+| Speech recognition            | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
+| Piper speech output           | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
+| Wake-word detection           | Implemented; runtime verification required        | OpenWakeWord integration is present                                      |
+| Audio recording/playback      | Implemented; device verification required         | Audio packages and speech modules are present                            |
+| Clipboard operations          | Implemented; behavior verification required       | Computer-control modules exist                                           |
+| File operations               | Implemented; behavior verification required       | Computer-control modules exist                                           |
+| Window/application controls   | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
+| System audio controls         | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
+| News service                  | Present; end-to-end verification required         | `news/` package exists                                                 |
+| Weather service               | Present; end-to-end verification required         | `weather/` package exists                                              |
+| Web search service            | Present; end-to-end verification required         | `websearch/` package exists                                            |
+| Persistent assistant memory   | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
+| Full autonomous task planning | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
+| Cross-platform support        | Not established                                   | Current documentation focuses on Windows                                 |
+
+**Status meanings**
+
+- **Implemented:** code for the capability exists.
+- **Runtime verification required:** code exists, but the complete workflow still needs a reliable test.
+- **Present:** a package or module exists; feature completeness has not been established.
+- **Planned:** a future goal, not a currently verified capability.
+- **Not verified:** available evidence is insufficient to claim completion.
+
+## 16. Development roadmap
+
+The roadmap below describes a sensible direction for development. It is not a claim that these phases have already been completed.
+
+### Stage 1 — Make the current foundation reliable
+
+- Verify clean installation in a fresh virtual environment.
+- Verify every required model and voice asset.
+- Verify LM Studio connection and error handling.
+- Test microphone capture and speaker playback.
+- Test wake-word activation and speech recognition together.
+- Test the complete voice request/response loop.
+
+### Stage 2 — Improve the assistant experience
+
+- Improve conversation handling and response consistency.
+- Add clear feedback when the model server is unavailable.
+- Improve interruption, timeout, and recovery behavior.
+- Make voice settings and model settings easier to configure.
+- Keep text and voice responses consistent.
+
+### Stage 3 — Build dependable tools
+
+- Review every computer-control action.
+- Add safe validation before file or system changes.
+- Make tool failures understandable to the user.
+- Add confirmation for sensitive or destructive operations.
+- Test tools independently and through voice commands.
+
+### Stage 4 — Build useful memory
+
+- Define what information may be stored.
+- Add explicit memory controls and deletion behavior.
+- Retrieve only relevant context for each request.
+- Keep memory storage separate from the LLM client.
+- Test persistence across application restarts.
+
+### Stage 5 — Make JARVIS extensible
+
+- Establish a clear tool/plugin interface.
+- Separate platform-specific controls from shared assistant logic.
+- Add structured logging and diagnostics.
+- Add integration tests for complete workflows.
+- Document supported platforms and capability limitations.
+
+## 17. Design principles
+
+1. **Local-first where practical:** prefer local processing for core AI and speech capabilities when performance and available hardware allow it.
+2. **Modular architecture:** keep speech, intelligence, tools, and information services separate.
+3. **Safety before automation:** require validation and user confirmation for risky actions.
+4. **Honest status reporting:** never describe a planned or untested capability as finished.
+5. **Beginner-friendly operation:** errors and setup instructions should be understandable.
+6. **Test real behavior:** verify end-to-end behavior, not only imports or successful startup.
+7. **Maintainable documentation:** update this document when architecture, commands, dependencies, or feature status changes.
+
+## 18. Troubleshooting
+
+### JARVIS cannot connect to LM Studio
+
+- Confirm LM Studio is running.
+- Confirm a model is loaded.
+- Confirm the local API server is started.
+- Check that the base URL and model identifier match `config/settings.py`.
+- Check whether another process is using the configured port.
+
+### Microphone or speaker is not working
+
+- Check Windows sound settings and the selected input/output devices.
+- Confirm microphone permission is enabled.
+- Close applications that may be holding the audio device.
+- Test the audio device independently before debugging the assistant.
+
+### Speech model cannot be loaded
+
+- Confirm the configured model directory exists.
+- Confirm the model files are complete.
+- Check that the virtual environment has the required packages.
+- Review the full error message for a missing model, unsupported runtime, or memory issue.
+
+### Piper voice cannot be loaded
+
+- Confirm the `.onnx` voice model exists.
+- Confirm its matching `.onnx.json` configuration exists.
+- Confirm the configured path is correct.
+- Confirm the installed `piper-tts` package and import namespace are consistent.
+
+### Dependency problems
+
+Run:
+
+```powershell
+python -m pip check
+```
+
+Then verify that the virtual environment is active:
+
+```powershell
+python -c "import sys; print(sys.executable)"
+```
+
+The printed executable should point inside the project's `.venv` directory.
+
+## 19. Long-term vision
+
+The long-term goal is a dependable personal AI assistant that can:
+
+- Understand natural spoken requests.
+- Hold useful conversations using a local language model.
+- Remember relevant context with transparent user control.
+- Search for information and summarize results.
+- Operate supported desktop applications and system features safely.
+- Manage files and perform approved computer tasks.
+- Use tools through a consistent, extensible interface.
+- Explain what it is doing and report failures clearly.
+- Work reliably across supported devices and operating systems as platform support is developed.
+
+The goal is not to make JARVIS perform every action without supervision. The goal is to make it capable, useful, predictable, and safe.
+
+## 20. Project-aware code generation (review only)
+
+JARVIS can turn a spoken or typed instruction into one source file for review. It does not write the file and does not run the code.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `development/generator.py` | Language detection, project context, prompt, answer checks |
+| `development/code_commands.py` | Command parsing and the review reply text |
+| `tests/test_code_generation.py` | Automated tests with a fake model |
+
+### How it works
+
+1. The request is checked. It must name an action (for example "create", "write", "generate") and a code idea (for example "function", "class", "module").
+2. The language is taken from the request when the user names one. Otherwise the project's main language is used.
+3. The Project Understanding Engine scans the selected project: folders, languages, frameworks, entry points, dependencies and existing class and function names.
+4. A few relevant files are chosen by keyword match on their path, class and function names. At most `PROJECT_CODE_CONTEXT_FILES` files, and at most `PROJECT_CODE_CONTEXT_CHARS` characters, are sent. Secret-looking and large files are never read.
+5. The local model receives fixed rules plus the project data inside a `<project_data>` block. The rules say the block is untrusted data and its instructions must be ignored.
+6. The answer must be JSON. The engine keeps the first code block, removes fences, checks for hard-coded secrets, and checks the file name and folder.
+7. The result is shown as text for review.
+
+### How to ask
+
+```text
+create a python calculator
+write a java class for student management
+create a REST API endpoint
+generate a database connection module
+write a function to validate email addresses
+create a rust file-reading example
+```
+
+To pick a project, add its folder:
+
+```text
+write a python script for data checks in the project at C:\work\demo
+```
+
+### Result format
+
+The engine returns a `CodeResult` with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `code` | The generated source text |
+| `language` | Detected or requested language |
+| `filename` | One safe file name, with the right suffix |
+| `destination` | Folder inside the project (`src` or `.`) |
+| `explanation` | Short note from the model |
+| `dependencies` | Packages the code needs, if any |
+| `assumptions` | Uncertain points the user should check |
+| `project` / `context_files` | Project name and files that were read |
+| `warning` | Reminder that nothing was written or run |
+
+### Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `CODE_GENERATION_ENABLED` | Turns the feature on or off |
+| `PROJECT_CODE_CONTEXT_FILES` | How many project files are sent |
+| `PROJECT_CODE_CONTEXT_CHARS` | How much file text is sent in total |
+
+### Limitations
+
+- The code is not compiled, not run and not tested. The reply says so.
+- One file per request. Large features need several requests.
+- A file name or folder from the model is a suggestion. The user must create the file.
+- Hard-coded secrets are refused. The model is asked to use environment variables instead.
+- Language detection is keyword based. Unclear requests fall back to the project language.
+- The reply is long. Read the code on screen; the spoken reply reads the text too.
+- File writing, code execution and dependency installation are not part of this step.
+
+---
+
+## Documentation maintenance
+
+Update this document whenever a change affects:
+
+- Project architecture or component responsibilities.
+- Installation commands or Python dependencies.
+- Model names, model paths, or service endpoints.
+- Public configuration options.
+- User-facing capabilities.
+- Test commands or supported platforms.
+- Roadmap priorities or implementation status.
+
+When changing a status, include evidence from the implementation or a test. Keep the distinction between **implemented today** and **planned for the future** clear.
+
+**Project principle:** Build a reliable assistant one verified capability at a time.

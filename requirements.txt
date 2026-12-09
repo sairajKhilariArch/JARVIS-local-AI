@@ -1,0 +1,30 @@
+# ==================================================
+# JARVIS - Python Dependencies
+# Platform: Windows
+# ==================================================
+
+# Audio Processing
+numpy
+sounddevice
+soundfile
+
+# Speech Recognition
+faster-whisper
+
+# Wake Word Detection
+openwakeword
+onnxruntime
+
+# Text-to-Speech
+piper-tts
+
+# News, Weather and Web Search
+requests
+
+# Clipboard and Process Management
+pyperclip
+psutil
+
+# Windows System and Audio Control
+pycaw
+comtypes

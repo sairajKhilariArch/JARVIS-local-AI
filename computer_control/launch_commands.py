@@ -1,0 +1,118 @@
+"""
+Natural-language application launching.
+
+Parsing and replies only. The program itself is started by
+computer_control.app_launcher, and only through its allowlist.
+"""
+
+import re
+
+from computer_control.app_launcher import AppLauncher
+from computer_control.file_commands import FOLDER_WORDS
+
+
+LAUNCH_PREFIXES = (
+    r"^(?:please\s+)?(?:open|launch|start|run|bring\s+up|fire\s+up)"
+    r"\s+(?:the\s+|my\s+|a\s+)?(?P<target>.+?)$",
+    r"^(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"(?:open|launch|start|run)\s+(?:the\s+|my\s+)?(?P<target>.+?)$",
+    r"^i\s+want\s+(?:you\s+)?to\s+(?:open|launch|start|run)\s+"
+    r"(?:the\s+|my\s+)?(?P<target>.+?)$",
+)
+
+PATTERNS = tuple(re.compile(text, re.IGNORECASE) for text in LAUNCH_PREFIXES)
+
+# Words that mean "this is a file, folder or website, not an application".
+FILE_HINTS = ("/", "\\", ".com", ".org", ".net", ".io", ".pdf", ".txt",
+              ".docx", ".png", ".jpg", ".csv", ".py", ".json")
+
+MAX_NAME_WORDS = 4
+
+
+def _clean(text):
+    return str(text or "").strip().strip(" .!?\"'")
+
+
+def _looks_like_something_else(target):
+    lowered = target.lower()
+
+    if any(hint in lowered for hint in FILE_HINTS):
+        return True
+
+    if lowered.endswith(("folder", "directory", "file", "website", "site")):
+        return True
+
+    if lowered in FOLDER_WORDS:
+        return True
+
+    return False
+
+
+def parse_launch_command(text, registry=None):
+    """
+    A launch command, or None for anything else.
+
+    The result is {"action": "open", "application": key} for a known
+    program, or {"action": "unknown", "target": name} for a name that is not
+    registered. A file, folder or website is left for the other modules.
+    """
+
+    message = _clean(text)
+
+    if not message:
+        return None
+
+    for pattern in PATTERNS:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        target = _clean(match.group("target"))
+
+        if not target or _looks_like_something_else(target):
+            return None
+
+        from config.applications import ApplicationRegistry, normalise_name
+
+        finder = registry if registry is not None else ApplicationRegistry()
+        application = finder.get(target)
+
+        if application is not None:
+            return {"action": "open", "application": application.key}
+
+        if len(normalise_name(target).split()) <= MAX_NAME_WORDS:
+            return {"action": "unknown", "target": target}
+
+        return None
+
+    return None
+
+
+class LaunchController:
+    """Answers application commands with a real launch result."""
+
+    def __init__(self, launcher=None, registry=None):
+
+        self.launcher = launcher if launcher is not None else AppLauncher()
+        self.registry = registry if registry is not None else self.launcher.registry
+
+    def handle(self, text):
+        """A reply to an application command, or None."""
+
+        command = parse_launch_command(text, registry=self.registry)
+
+        if command is None:
+            return None
+
+        if command["action"] == "unknown":
+            return (
+                f"I do not have '{command['target']}' in my application "
+                f"list. I can open: {self.registry.list_text()}."
+            )
+
+        application = self.registry.get(command["application"])
+
+        result = self.launcher.open_app(application.key)
+
+        return result.message

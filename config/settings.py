@@ -1,0 +1,367 @@
+﻿
+from pathlib import Path
+
+
+# Main project directory
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings:
+
+    # ==========================================
+    # LOCAL AI MODEL - LM STUDIO
+    # ==========================================
+
+    LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
+    LLM_MODEL = "granite-4.2-8b"
+    LLM_TIMEOUT = 180
+
+
+    # ==========================================
+    # SPEECH RECOGNITION - WHISPER
+    # ==========================================
+
+    WHISPER_MODEL_PATH = (
+        PROJECT_ROOT / "models" / "whisper-large-v3-turbo"
+    )
+
+    WHISPER_DEVICE = "cpu"
+    WHISPER_COMPUTE_TYPE = "int8"
+
+    # Languages JARVIS accepts. The installed Whisper model already
+    # understands all of them, so no second model is needed.
+    SPEECH_LANGUAGES = ("en", "hi", "mr")
+
+    # True: the model detects the language by itself.
+    # False: SPEECH_DEFAULT_LANGUAGE is always used.
+    SPEECH_AUTO_DETECT = True
+    SPEECH_DEFAULT_LANGUAGE = "en"
+
+    SPEECH_BEAM_SIZE = 3
+
+    # Extra hint text for the model. Empty means no hint.
+    # Example: "JARVIS, weather, volume, notepad, weather in Pune"
+    SPEECH_INITIAL_PROMPT = ""
+
+    # Remove words the model repeats next to each other.
+    SPEECH_DEDUPE_REPEATS = True
+
+    # A result below these values is marked as low confidence.
+    SPEECH_MIN_AVG_LOGPROB = -1.0
+    SPEECH_MAX_NO_SPEECH_PROB = 0.6
+
+
+    # ==========================================
+    # REPLY LANGUAGE (ENGLISH, HINDI, MARATHI)
+    # ==========================================
+
+    # True: JARVIS answers in the language of your latest message.
+    # False: JARVIS always answers in DEFAULT_REPLY_LANGUAGE.
+    LANGUAGE_AUTO_DETECT = True
+
+    DEFAULT_REPLY_LANGUAGE = "en"
+
+    # Ask which language to use when the message is too short or unclear,
+    # instead of guessing.
+    LANGUAGE_ASK_WHEN_UNSURE = True
+
+
+    # ==========================================
+    # TEXT TO SPEECH - PIPER
+    # ==========================================
+
+    PIPER_MODEL_PATH = (
+        PROJECT_ROOT
+        / "models"
+        / "piper"
+        / "en_US-lessac-medium.onnx"
+    )
+
+    # One local Piper voice per language, all inside models/piper.
+    # Sources: https://huggingface.co/rhasspy/piper-voices
+    #   en: en_US-lessac-medium   (about 63 MB)
+    #   hi: hi_IN-pratham-medium  (about 63.5 MB, non-commercial licence)
+    #   mr: mr_IN-google-medium   (about 76.8 MB)
+    PIPER_VOICE_PATHS = {
+        "en": PIPER_MODEL_PATH,
+        "hi": PROJECT_ROOT / "models" / "piper" / "hi_IN-pratham-medium.onnx",
+        "mr": PROJECT_ROOT / "models" / "piper" / "mr_IN-google-medium.onnx",
+    }
+
+    # Used only when a language has no downloaded voice file.
+    PIPER_VOICE_FALLBACKS = {
+        "hi": ("en",),
+        "mr": ("hi", "en"),
+    }
+
+    TTS_OUTPUT_PATH = PROJECT_ROOT / "jarvis_response.wav"
+
+
+    # ==========================================
+    # WAKE WORD DETECTION
+    # ==========================================
+
+    WAKE_WORD_MODEL = "hey_jarvis"
+    WAKE_THRESHOLD = 0.25
+
+    # Microphone used for the wake word and for recording commands.
+    # None means the Windows default input device.
+    # Run "python -m speech.wake_debug" to see the device numbers and the
+    # wake-word score while you speak.
+    VOICE_INPUT_DEVICE = None
+
+    # Print the wake-word score while it is above this value, so you can see
+    # that the microphone hears you. Set to 1.0 to turn the printing off.
+    WAKE_SCORE_PRINT_THRESHOLD = 0.10
+
+    SAMPLE_RATE = 16000
+    WAKE_CHUNK_SIZE = 1280
+
+
+    # ==========================================
+    # VOICE RECORDING
+    # ==========================================
+
+    RECORDING_PATH = PROJECT_ROOT / "jarvis_command.wav"
+
+    RECORDING_CHUNK_SIZE = 1600
+    RECORDING_SILENCE_DURATION = 1.2
+    RECORDING_MAX_DURATION = 15
+    RECORDING_START_TIMEOUT = 5
+
+    # Microphone volume sensitivity
+    RECORDING_THRESHOLD = 350
+
+
+    # ==========================================
+    # FILE MANAGEMENT (RESTRICTED FOLDERS)
+    # ==========================================
+
+    # Allow "find my PDF files" / "open my Documents folder" commands.
+    FILE_MANAGEMENT_ENABLED = True
+
+    # JARVIS may only read and change files inside these folders.
+    # The first entry is where new folders are created.
+    FILE_ALLOWED_DIRECTORIES = (
+        Path.home() / "Documents",
+        Path.home() / "Downloads",
+        Path.home() / "Desktop",
+        Path.home() / "Pictures",
+        PROJECT_ROOT,
+    )
+
+    # Search limits keep voice commands fast.
+    FILE_SEARCH_MAX_RESULTS = 10
+    FILE_SEARCH_MAX_DEPTH = 4
+    FILE_SEARCH_MAX_ENTRIES = 20000
+
+    # How many names are listed when describing a folder.
+    FILE_LIST_MAX_ITEMS = 15
+
+
+    # ==========================================
+    # CLIPBOARD MANAGEMENT
+    # ==========================================
+
+    # Allow "read my clipboard" / "copy hello to my clipboard" commands.
+    CLIPBOARD_ENABLED = True
+
+    # How much clipboard text is read back before it is shortened with "...".
+    CLIPBOARD_MAX_CHARS = 2000
+
+    # Base name used when a save command names no file:
+    # clipboard-20261208-193000.txt
+    CLIPBOARD_SAVE_FILENAME = "clipboard"
+
+
+    # ==========================================
+    # WINDOW AND APPLICATION MANAGEMENT
+    # ==========================================
+
+    # Allow "list my windows" / "switch to chrome" commands.
+    WINDOW_MANAGEMENT_ENABLED = True
+
+    # How many window titles are spoken when listing windows.
+    WINDOW_LIST_MAX_ITEMS = 10
+
+    # Shell processes that never count as application windows.
+    WINDOW_IGNORED_PROCESSES = (
+        "textinputhost.exe",
+        "searchhost.exe",
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+    )
+
+
+    # ==========================================
+    # SYSTEM VOLUME AND BRIGHTNESS
+    # ==========================================
+
+    # Allow "set the volume to 40" / "dim the screen" commands.
+    SYSTEM_CONTROL_ENABLED = True
+
+    # How much "turn it up" / "make it brighter" changes when no
+    # amount is spoken.
+    VOLUME_STEP = 10
+    BRIGHTNESS_STEP = 10
+
+    # How long Windows may take to answer a brightness query (seconds).
+    BRIGHTNESS_TIMEOUT = 20
+
+
+    # ==========================================
+    # SYSTEM MONITORING (READ-ONLY)
+    # ==========================================
+
+    # Allow "check my system" / "how much RAM is being used" commands.
+    # Monitoring only reads values; it never changes a setting.
+    SYSTEM_MONITOR_ENABLED = True
+
+    # Seconds allowed for nvidia-smi or a PowerShell sensor query.
+    # Keeping this small stops a missing tool from freezing voice replies.
+    SYSTEM_MONITOR_TIMEOUT = 6
+
+    # Seconds used to measure CPU usage. 0.2 s is short enough for voice.
+    SYSTEM_MONITOR_CPU_SAMPLE = 0.2
+
+
+    # ==========================================
+    # PROJECT UNDERSTANDING (READ-ONLY)
+    # ==========================================
+
+    # Allow "analyze this project" / "explain app.py" commands.
+    # Analysis only reads files; it never changes or runs anything.
+    PROJECT_ANALYSIS_ENABLED = True
+
+    # Projects must live inside one of these folders.
+    PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
+
+    PROJECT_MAX_FILES = 600
+    PROJECT_MAX_DEPTH = 8
+
+    # Files bigger than this are listed but not read.
+    PROJECT_MAX_FILE_BYTES = 200_000
+
+    # Code sent to the model for one file or one answer.
+    PROJECT_MAX_TEXT_CHARS = 4000
+    PROJECT_CONTEXT_MAX_CHARS = 6000
+
+
+    # ==========================================
+    # CODE GENERATION (REVIEW ONLY)
+    # ==========================================
+
+    # Allow "create a Python calculator" / "write a function that ...".
+    # Generated code is shown for review only: it is never written to a
+    # file, never run, and no dependency is installed.
+    CODE_GENERATION_ENABLED = True
+
+    # How many relevant project files are sent with a code request, and how
+    # many characters of their text. This keeps the prompt small.
+    PROJECT_CODE_CONTEXT_FILES = 3
+    PROJECT_CODE_CONTEXT_CHARS = 3500
+
+
+    # ==========================================
+    # APPLICATION LAUNCHING (ALLOWLIST)
+    # ==========================================
+
+    # Allow "open notepad" / "launch chrome" / "start command prompt".
+    # Only programs in config/applications.py can start, and they start
+    # with no arguments.
+    APPLICATION_LAUNCH_ENABLED = True
+
+    # Replace one program path without editing config/applications.py.
+    # Example: APPLICATION_PATHS = {"chrome": r"D:\Apps\chrome.exe"}
+    APPLICATION_PATHS = {}
+
+    # Register your own programs here. Each entry needs a name and either an
+    # executable on PATH or one or more full paths.
+    # Example:
+    # APPLICATIONS_EXTRA = {
+    #     "spotify": {
+    #         "name": "Spotify",
+    #         "executable": r"%APPDATA%\Spotify\Spotify.exe",
+    #         "aliases": ("music",),
+    #     },
+    # }
+    APPLICATIONS_EXTRA = {}
+
+
+    # ==========================================
+    # NATURAL-LANGUAGE TASKS
+    # ==========================================
+
+    # Allow "could you open notepad" / "turn the volume down a little".
+    # The local model only chooses one allowlisted action; it never runs
+    # commands or code.
+    TASK_EXECUTION_ENABLED = True
+
+
+    # ==========================================
+    # WEB SEARCH
+    # ==========================================
+
+    # Allow "search the web for ..." / "google ..." commands.
+    # No API key is needed: DuckDuckGo's public HTML page is used.
+    WEB_SEARCH_ENABLED = True
+    WEB_SEARCH_PROVIDER = "duckduckgo"
+
+    WEB_SEARCH_MAX_RESULTS = 5
+    WEB_SEARCH_TIMEOUT = 10
+
+    # How many of the best pages are downloaded and read.
+    WEB_PAGE_LIMIT = 3
+    WEB_PAGE_TIMEOUT = 10
+    WEB_PAGE_MAX_BYTES = 2_000_000
+    WEB_PAGE_MAX_CHARS = 4000
+
+    # Total characters of page text sent to the model in one answer.
+    WEB_CONTEXT_MAX_CHARS = 12000
+
+    WEB_SEARCH_USER_AGENT = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36 JARVIS/1.0"
+    )
+
+
+    # ==========================================
+    # WEATHER (OPEN-METEO, NO API KEY)
+    # ==========================================
+
+    # Allow "what's the weather in ..." / "forecast for ..." commands.
+    WEATHER_ENABLED = True
+    WEATHER_PROVIDER = "open-meteo"
+
+    # Used when the user names no place. Empty means JARVIS asks which city.
+    # Example: WEATHER_DEFAULT_LOCATION = "Pune"
+    WEATHER_DEFAULT_LOCATION = ""
+
+    WEATHER_FORECAST_DAYS = 5
+    WEATHER_TIMEOUT = 10
+
+    # A place only wins if it is this much larger than the next match;
+    # otherwise JARVIS asks which place is meant.
+    WEATHER_AMBIGUITY_RATIO = 3.0
+
+
+    # ==========================================
+    # NEWS (PUBLIC RSS FEEDS, NO API KEY)
+    # ==========================================
+
+    NEWS_ENABLED = True
+
+    NEWS_MAX_HEADLINES = 5
+    NEWS_MAX_AGE_HOURS = 72
+    NEWS_TIMEOUT = 10
+
+    # top, world, technology, ai, science, business, india
+    NEWS_DEFAULT_CATEGORY = "top"
+
+    # Google News edition used for "top", "india" and topic searches.
+    NEWS_LANGUAGE = "en-IN"
+    NEWS_COUNTRY = "IN"
+
+    NEWS_SNIPPET_CHARS = 300
+    NEWS_CONTEXT_MAX_CHARS = 6000

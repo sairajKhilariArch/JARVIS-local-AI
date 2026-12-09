@@ -1,0 +1,329 @@
+﻿from app.llm_client import LLMClient
+from computer_control.clipboard_commands import ClipboardController
+from computer_control.file_commands import FileController
+from computer_control.launch_commands import LaunchController
+from computer_control.system_commands import SystemController
+from computer_control.window_commands import WindowController
+from config.settings import Settings
+from development.code_commands import CodeController
+from development.commands import ProjectController
+from language.detector import detect_language
+from language.prompts import (
+    CLARIFICATION_MESSAGE,
+    SUPPORTED_LANGUAGES,
+    system_prompt,
+)
+from monitoring.commands import MonitorController
+from news.commands import NewsController
+from news.service import NewsService
+from tasks.controller import TaskController
+from weather.commands import WeatherController
+from websearch.commands import WebController
+from websearch.service import WebSearchService
+
+
+def default_language():
+    """The configured reply language, or English when it is unknown."""
+
+    code = str(Settings.DEFAULT_REPLY_LANGUAGE or "").lower()
+
+    return code if code in SUPPORTED_LANGUAGES else "en"
+
+
+class JARVIS:
+
+    def __init__(
+        self,
+        files=None,
+        clipboard=None,
+        windows=None,
+        system=None,
+        web=None,
+        weather=None,
+        news=None,
+        monitoring=None,
+        tasks=None,
+        launch=None,
+        projects=None,
+        code=None,
+    ):
+
+        self.llm = LLMClient()
+
+        if files is not None:
+            self.files = files
+        elif Settings.FILE_MANAGEMENT_ENABLED:
+            self.files = FileController()
+        else:
+            self.files = None
+
+        if clipboard is not None:
+            self.clipboard = clipboard
+        elif Settings.CLIPBOARD_ENABLED:
+            # Reuse the file manager (if any) so "save my clipboard" obeys
+            # the same allowed folders as every other file command.
+            self.clipboard = ClipboardController(
+                files=getattr(self.files, "files", None)
+            )
+        else:
+            self.clipboard = None
+
+        if windows is not None:
+            self.windows = windows
+        elif Settings.WINDOW_MANAGEMENT_ENABLED:
+            self.windows = WindowController()
+        else:
+            self.windows = None
+
+        if system is not None:
+            self.system = system
+        elif Settings.SYSTEM_CONTROL_ENABLED:
+            self.system = SystemController()
+        else:
+            self.system = None
+
+        if web is not None:
+            self.web = web
+        elif Settings.WEB_SEARCH_ENABLED:
+            # Web answers are summarised by the same local LM Studio model,
+            # but they never touch the conversation history.
+            self.web = WebController(
+                service=WebSearchService(llm=self.llm)
+            )
+        else:
+            self.web = None
+
+        if weather is not None:
+            self.weather = weather
+        elif Settings.WEATHER_ENABLED:
+            self.weather = WeatherController()
+        else:
+            self.weather = None
+
+        if news is not None:
+            self.news = news
+        elif Settings.NEWS_ENABLED:
+            # Headlines are summarised by the same local model, but news
+            # briefings never touch the conversation history.
+            self.news = NewsController(
+                service=NewsService(llm=self.llm)
+            )
+        else:
+            self.news = None
+
+        if monitoring is not None:
+            self.monitoring = monitoring
+        elif Settings.SYSTEM_MONITOR_ENABLED:
+            # System readings are read-only and answered locally.
+            self.monitoring = MonitorController()
+        else:
+            self.monitoring = None
+
+        if launch is not None:
+            self.launch = launch
+        elif Settings.APPLICATION_LAUNCH_ENABLED:
+            # Applications start only from the allowlist, never from text.
+            self.launch = LaunchController()
+        else:
+            self.launch = None
+
+        if projects is not None:
+            self.projects = projects
+        elif Settings.PROJECT_ANALYSIS_ENABLED:
+            # Project answers come from allowed folders only, read-only.
+            self.projects = ProjectController(llm=self.llm)
+        else:
+            self.projects = None
+
+        if code is not None:
+            self.code = code
+        elif Settings.CODE_GENERATION_ENABLED:
+            # Generated code is shown for review; nothing is written or run.
+            self.code = CodeController(llm=self.llm)
+        else:
+            self.code = None
+
+        if tasks is not None:
+            self.tasks = tasks
+        elif Settings.TASK_EXECUTION_ENABLED:
+            # Natural-language tasks use a fixed allowlist of actions.
+            self.tasks = TaskController(
+                llm=self.llm,
+                files=self.files,
+                clipboard=self.clipboard,
+                windows=self.windows,
+                system=self.system,
+                monitoring=self.monitoring,
+            )
+        else:
+            self.tasks = None
+
+        # The reply language follows the latest message. The history itself
+        # is kept, so a language switch does not lose the conversation.
+        self.language = default_language()
+
+        self.conversation = [
+            {
+                "role": "system",
+                "content": system_prompt(self.language),
+            }
+        ]
+
+    def ask(self, message):
+
+        # Clipboard commands are answered locally and never reach the LLM,
+        # so clipboard text is never sent to the language model by itself.
+        if self.clipboard is not None:
+            clipboard_reply = self.clipboard.handle(message)
+
+            if clipboard_reply is not None:
+                return clipboard_reply
+
+        # Volume and brightness commands are answered locally as well.
+        if self.system is not None:
+            system_reply = self.system.handle(message)
+
+            if system_reply is not None:
+                return system_reply
+
+        # "open notepad" style commands start an allowlisted program.
+        if getattr(self, "launch", None) is not None:
+            launch_reply = self.launch.handle(message)
+
+            if launch_reply is not None:
+                return launch_reply
+
+        # Project questions only read files inside the allowed folders.
+        if getattr(self, "projects", None) is not None:
+            project_reply = self.projects.handle(message)
+
+            if project_reply is not None:
+                return project_reply
+
+        # "Create a Python calculator" asks for code, not for a task.
+        if getattr(self, "code", None) is not None:
+            code_reply = self.code.handle(message)
+
+            if code_reply is not None:
+                return code_reply
+
+        # System readings are read-only and never reach the LLM.
+        if self.monitoring is not None:
+            monitor_reply = self.monitoring.handle(message)
+
+            if monitor_reply is not None:
+                return monitor_reply
+
+        # Window commands are answered locally and never reach the LLM.
+        if self.windows is not None:
+            window_reply = self.windows.handle(message)
+
+            if window_reply is not None:
+                return window_reply
+
+        # Weather and news answers are built from retrieved data only.
+        if self.weather is not None:
+            weather_reply = self.weather.handle(message)
+
+            if weather_reply is not None:
+                return weather_reply
+
+        if self.news is not None:
+            news_reply = self.news.handle(message)
+
+            if news_reply is not None:
+                return news_reply
+
+        # Web searches are handled before file commands, because
+        # "search the web for ..." also starts with "search".
+        if self.web is not None:
+            web_reply = self.web.handle(message)
+
+            if web_reply is not None:
+                return web_reply
+
+        # File commands are answered locally and never reach the LLM.
+        if self.files is not None:
+            file_reply = self.files.handle(message)
+
+            if file_reply is not None:
+                return file_reply
+
+        # Natural-language tasks are understood by the local model, then run
+        # through a fixed allowlist of existing actions.
+        if self.tasks is not None:
+            task_reply = self.tasks.handle(message)
+
+            if task_reply is not None:
+                return task_reply
+
+        detection = detect_language(message)
+
+        if detection.needs_clarification and Settings.LANGUAGE_ASK_WHEN_UNSURE:
+            return CLARIFICATION_MESSAGE
+
+        if Settings.LANGUAGE_AUTO_DETECT:
+            self.language = detection.language
+
+        # The system message is rebuilt for the new reply language; the
+        # earlier messages stay exactly as they were.
+        self.conversation[0] = {
+            "role": "system",
+            "content": system_prompt(self.language),
+        }
+
+        self.conversation.append({
+            "role": "user",
+            "content": message
+        })
+
+        try:
+
+            response = self.llm.generate(
+                self.conversation
+            )
+
+            self.conversation.append({
+                "role": "assistant",
+                "content": response
+            })
+
+            return response
+
+        except Exception:
+
+            self.conversation.pop()
+
+            raise
+
+    def reset(self):
+
+        self.language = default_language()
+
+        self.conversation = [
+            {
+                "role": "system",
+                "content": system_prompt(self.language),
+            }
+        ]
+
+
+if __name__ == "__main__":
+
+    jarvis = JARVIS()
+
+    print("JARVIS AI is ready!")
+
+    while True:
+
+        user_input = input("\nYou: ")
+
+        if user_input.lower().strip() in [
+            "exit", "quit", "shutdown"
+        ]:
+            print("JARVIS: Goodbye!")
+            break
+
+        response = jarvis.ask(user_input)
+
+        print("\nJARVIS:", response)

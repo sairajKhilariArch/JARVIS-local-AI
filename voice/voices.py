@@ -1,0 +1,105 @@
+"""
+Voice selection for multilingual speech.
+
+This module only decides which local Piper model speaks which language. It
+does not synthesise or play audio, so it can be tested without a model.
+"""
+
+from pathlib import Path
+
+from config.settings import Settings
+from speech.languages import language_name, resolve_language
+
+
+class VoiceSelectionError(Exception):
+    """No usable voice model was found for a language."""
+
+
+class VoiceRegistry:
+    """The Piper voice file for each language, with a fallback chain."""
+
+    def __init__(self, voices=None, fallbacks=None, default_language=None):
+
+        self.voices = dict(
+            voices if voices is not None else Settings.PIPER_VOICE_PATHS
+        )
+        self.fallbacks = dict(
+            fallbacks if fallbacks is not None
+            else Settings.PIPER_VOICE_FALLBACKS
+        )
+        self.default_language = (
+            default_language
+            if default_language is not None
+            else Settings.DEFAULT_REPLY_LANGUAGE
+        )
+
+    # ------------------------------------------------------------------
+
+    def path_for(self, language):
+        """The configured path for one language, or None when it is missing."""
+
+        code = resolve_language(language)
+
+        if code is None:
+            return None
+
+        path = self.voices.get(code)
+
+        return Path(path) if path else None
+
+    def exists(self, language):
+        path = self.path_for(language)
+
+        return bool(path and path.is_file())
+
+    def available(self):
+        """Language code -> existing model path."""
+
+        return {
+            code: Path(path)
+            for code, path in self.voices.items()
+            if path and Path(path).is_file()
+        }
+
+    def languages(self):
+        """Spoken names of the languages that have a real model file."""
+
+        return [language_name(code) for code in self.available()]
+
+    # ------------------------------------------------------------------
+
+    def resolve(self, language=None):
+        """
+        (language code, model path) for a request.
+
+        Raises VoiceSelectionError when no model exists at all, so the caller
+        never pretends a language is spoken.
+        """
+
+        code = resolve_language(language) or resolve_language(
+            self.default_language
+        ) or "en"
+
+        path = self.path_for(code)
+
+        if path is not None and path.is_file():
+            return code, path
+
+        for fallback in self.fallbacks.get(code, ()):
+            candidate = self.path_for(fallback)
+
+            if candidate is not None and candidate.is_file():
+                return fallback, candidate
+
+        available = self.languages()
+
+        if available:
+            raise VoiceSelectionError(
+                f"There is no voice model for {language_name(code)}. "
+                f"I have: {', '.join(available)}."
+            )
+
+        raise VoiceSelectionError(
+            "I found no voice models. Please check the Piper model paths "
+            "in config/settings.py."
+        )
