@@ -337,7 +337,17 @@ JARVIS-local-AI/
 ├── app/
 │   ├── assistant.py
 │   ├── llm_client.py
-│   └── voice_assistant.py
+│   ├── main.py
+│   ├── text_ui.py
+│   ├── voice_assistant.py
+│   └── ui/
+│       ├── window.py
+│       ├── settings_dialog.py
+│       ├── services.py
+│       ├── store.py
+│       ├── prefs.py
+│       ├── render.py
+│       └── theme.py
 │
 ├── computer_control/
 │   ├── clipboard and file operations
@@ -483,10 +493,62 @@ Do not put private API keys, passwords, or other secrets into documentation or c
 From the repository root, activate the virtual environment and run:
 
 ```powershell
-python -m app.voice_assistant
+python -m app.main
 ```
 
-The previously observed startup output showed initialization of the speech-recognition and voice components. Successful startup does not, by itself, prove that every service or computer-control action works; verify each capability separately.
+This opens the desktop window. It is the primary entry point and the one
+recommended command. Text and voice both use the same `JARVIS` instance, the
+same conversation store and the same tool system.
+
+Diagnostic launchers are separate and are not needed for normal use:
+
+```powershell
+python -m app.text_ui          # text-only window
+python -m app.voice_assistant  # wake word and voice only
+```
+
+Successful startup does not, by itself, prove that every service or
+computer-control action works; verify each capability separately.
+
+### 13.1 Desktop application
+
+The desktop package is `app/ui/`:
+
+| File | Purpose |
+| --- | --- |
+| `window.py` | Main window: sidebar, chat, tool cards, input row, status panel, event loop |
+| `settings_dialog.py` | Settings: model test, microphone list, voice mode, wake word, computer control, theme |
+| `services.py` | `DesktopService` (one assistant, one store), `VoiceService`, `WakeWordListener`, status probes |
+| `store.py` | `ConversationStore`, JSON persistence in `memory/conversations.json` |
+| `prefs.py` | Interface preferences in `memory/ui_preferences.json` |
+| `render.py` | Markdown and code-block rendering with Copy buttons |
+| `theme.py` | Dark palettes and fonts |
+
+Behaviour that matters:
+
+- **One brain.** Every user message, typed or spoken, calls
+  `DesktopService.send`. There is no second assistant and no second LLM
+  client.
+- **One history.** Stored conversations are replayed into the assistant
+  conversation when opened. Rename and delete need the current selection;
+  delete asks for confirmation.
+- **Real tool cards only.** The window polls `ToolAuditLog` while an answer
+  runs. A card is drawn only from a real audit record. Confirmation prompts
+  from the executor are not bypassed.
+- **Voice.** The microphone records in a worker thread. Whisper and Piper
+  load on first use. `Stop` stops recording, playback or generation,
+  whichever is active. `Stop voice` in the status panel stops playback.
+- **Wake word.** "Hey Jarvis" is off by default and is a setting. It never
+  starts while JARVIS is busy, recording or speaking.
+- **Stop generation.** The late answer is discarded, the assistant
+  conversation is restored, and the unsent user message is removed from the
+  store.
+- **Shutdown.** Closing the window stops the wake listener, recording and
+  playback, and closes the assistant.
+
+The automated tests are in `tests/test_desktop_app.py`. They use fake audio,
+fake microphones and a fake assistant, and skip the Tk smoke test when no
+display exists.
 
 ## 14. Testing and verification
 
@@ -531,7 +593,8 @@ This table reflects the project information and source inspection available when
 
 | Area                          | Status                                            | Notes                                                                    |
 | ----------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Python assistant entry points | Implemented                                       | Assistant and voice-assistant modules exist                              |
+| Python assistant entry points | Implemented                                       | `python -m app.main` is the primary desktop entry point                 |
+| Desktop application (text + voice) | Implemented; runtime verification required    | `app/ui/`; one assistant, one history; automated tests fake audio       |
 | LM Studio client              | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
 | Speech recognition            | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
 | Piper speech output           | Implemented; import/runtime verification required | Piper voice module and model path are present                            |

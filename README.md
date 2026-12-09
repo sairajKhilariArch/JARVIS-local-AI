@@ -140,20 +140,33 @@ An important project objective is to support locally running AI models.
 
 This can reduce dependence on external AI services and provide greater control over personal data.
 
-## ⌨️ 8. Text Mode
+## 💬 8. Desktop Mode (text and voice)
 
-A small text window works next to the voice assistant.
+The desktop application puts text and voice in one window.
 
-- Type a message and press Enter, or use the Send button.
-- See your messages and the JARVIS replies in one conversation.
-- Start a new conversation with one button.
-- Both modes use the same assistant, so tools, permissions and languages
-  are shared.
+- Type a message and press Enter. Shift+Enter makes a new line.
+- Press **Speak** or say **Hey Jarvis** to talk. Your speech becomes a user
+  message and JARVIS replies with the Piper voice.
+- Text and voice use the same assistant, the same history and the same tools.
+- Use the sidebar to search, rename, delete or start conversations.
+- Tool cards appear only after the tool executor reports a real result.
+- The right panel shows the real status of LM Studio, the microphone,
+  Whisper, Piper and the tool system.
+- Settings show the model address, test the LM Studio connection, and set
+  the microphone, the voice output mode, the wake word, computer control and
+  the look of the window.
 
-Start it with:
+Start the app with:
+
+```bash
+python -m app.main
+```
+
+The old single-mode windows are still available for diagnosis:
 
 ```bash
 python -m app.text_ui
+python -m app.voice_assistant
 ```
 
 # ⚙️ How JARVIS Works
@@ -274,8 +287,12 @@ Do not commit API keys or other secrets to GitHub.
 ## Step 5: Run JARVIS
 
 ```powershell
-python -m app.voice_assistant
+python -m app.main
 ```
+
+This starts the desktop window for text and voice. The speech-only and
+text-only diagnostic launchers are `python -m app.voice_assistant` and
+`python -m app.text_ui`.
 
 # 🛣️ Roadmap
 
