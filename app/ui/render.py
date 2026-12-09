@@ -3,13 +3,12 @@ Small markdown renderer for the conversation view.
 
 The model answers with simple markdown. This module draws headings, lists,
 bold and italic text, inline code and fenced code blocks in a Tk Text widget.
-Every code block gets a real Copy button.
+Every code block gets a real Copy button, and common code tokens are
+highlighted without a new dependency.
 """
 
 import re
 import tkinter as tk
-
-from app.ui import theme
 
 
 FENCE = re.compile(r"^```([A-Za-z0-9_+-]*)\s*$")
@@ -18,6 +17,38 @@ BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
 NUMBERED = re.compile(r"^\s*\d+[.)]\s+(.*)$")
 QUOTE = re.compile(r"^\s*>\s?(.*)$")
 INLINE = re.compile(r"(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)")
+
+TOKEN = re.compile(
+    r"(?P<comment>//[^\n]*|#[^\n]*|/\*.*?\*/|<!--.*?-->)"
+    r"|(?P<string>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)"
+    r"|(?P<number>\b\d+(?:\.\d+)?\b)"
+    r"|(?P<word>\b[A-Za-z_][A-Za-z0-9_]*\b)",
+    re.DOTALL,
+)
+
+KEYWORDS = {
+    "python": {
+        "and", "as", "assert", "async", "await", "break", "class", "continue",
+        "def", "del", "elif", "else", "except", "False", "finally", "for",
+        "from", "global", "if", "import", "in", "is", "lambda", "None",
+        "nonlocal", "not", "or", "pass", "raise", "return", "True", "try",
+        "while", "with", "yield", "self",
+    },
+    "javascript": {
+        "async", "await", "break", "case", "catch", "class", "const",
+        "continue", "default", "delete", "do", "else", "export", "extends",
+        "false", "finally", "for", "function", "if", "import", "in",
+        "instanceof", "let", "new", "null", "of", "return", "static",
+        "super", "switch", "this", "throw", "true", "try", "typeof",
+        "undefined", "var", "while", "yield",
+    },
+}
+
+LANGUAGE_ALIASES = {
+    "py": "python", "python3": "python",
+    "js": "javascript", "jsx": "javascript", "ts": "javascript",
+    "tsx": "javascript", "node": "javascript",
+}
 
 
 class MarkdownRenderer:
@@ -70,7 +101,7 @@ class MarkdownRenderer:
             bullet = BULLET.match(line) or NUMBERED.match(line)
 
             if bullet is not None:
-                self._inline("• " + bullet.group(1), "bullet")
+                self._inline("\u2022  " + bullet.group(1), "bullet")
                 first = False
                 index += 1
                 continue
@@ -114,44 +145,129 @@ class MarkdownRenderer:
 
         self.text.insert("end", "\n", base_tag)
 
-    def _copy(self, content):
+    def _copy(self, content, button):
         try:
             self.text.clipboard_clear()
             self.text.clipboard_append(content)
+            self.text.update_idletasks()
+        except tk.TclError:
+            return
+
+        button.configure(text="Copied")
+        self.text.after(1200, lambda: self._reset_button(button))
+
+    @staticmethod
+    def _reset_button(button):
+        try:
+            button.configure(text="Copy")
         except tk.TclError:
             pass
 
     def _code_block(self, language, content):
-        header = tk.Frame(
-            self.text, background=self.colors["panel_alt"],
-            padx=8, pady=3,
+        colors = self.colors
+        fonts = self.fonts
+
+        wrapper = tk.Frame(
+            self.text,
+            background=colors["panel_alt"],
+            highlightbackground=colors["border_soft"],
+            highlightthickness=1,
         )
+
+        header = tk.Frame(wrapper, background=colors["panel_alt"], padx=12, pady=5)
+        header.pack(fill="x")
 
         tk.Label(
             header,
             text=(language or "code").upper(),
-            background=self.colors["panel_alt"],
-            foreground=self.colors["muted"],
-            font=self.fonts["small"],
+            background=colors["panel_alt"],
+            foreground=colors["muted"],
+            font=fonts["tiny"],
         ).pack(side="left")
 
         button = tk.Button(
             header,
             text="Copy",
-            command=lambda: self._copy(content),
-            background=self.colors["card"],
-            foreground=self.colors["text"],
-            activebackground=self.colors["accent_dim"],
-            activeforeground=self.colors["text"],
+            background=colors["card"],
+            foreground=colors["muted"],
+            activebackground=colors["accent_dim"],
+            activeforeground=colors["text"],
             relief="flat",
-            font=self.fonts["small"],
+            borderwidth=0,
+            font=fonts["tiny"],
             padx=8,
+            pady=2,
             cursor="hand2",
         )
+        button.configure(command=lambda: self._copy(content, button))
         button.pack(side="right")
 
+        body = tk.Text(
+            wrapper,
+            height=max(1, min(content.count("\n") + 1, 18)),
+            wrap="none",
+            background=colors["panel_alt"],
+            foreground=colors["text"],
+            relief="flat",
+            borderwidth=0,
+            padx=12,
+            pady=6,
+            font=fonts["code"],
+            cursor="arrow",
+        )
+        body.pack(fill="x")
+
+        self._highlight(body, language, content)
+
+        body.configure(state="disabled")
+
         self.text.insert("end", "\n")
-        self.text.window_create("end", window=header)
+        self.text.window_create("end", window=wrapper, padx=2, stretch=1)
         self.text.insert("end", "\n")
-        self.text.insert("end", content.rstrip("\n") + "\n", "code_block")
-        self.text.insert("end", "\n")
+
+    def _highlight(self, widget, language, content):
+        """One small, dependency-free syntax highlight pass."""
+
+        widget.tag_configure("keyword", foreground=self.colors["accent"])
+        widget.tag_configure("string", foreground=self.colors["success"])
+        widget.tag_configure("comment", foreground=self.colors["subtle"])
+        widget.tag_configure("number", foreground=self.colors["warning"])
+        widget.tag_configure("function", foreground=self.colors["user"])
+
+        name = LANGUAGE_ALIASES.get(
+            str(language or "").lower(), str(language or "").lower()
+        )
+        keywords = KEYWORDS.get(name, set())
+
+        for line in content.splitlines() or [""]:
+            position = 0
+
+            for match in TOKEN.finditer(line):
+                start, end = match.span()
+
+                if start > position:
+                    widget.insert("end", line[position:start])
+
+                token = match.group(0)
+                kind = match.lastgroup
+
+                if kind == "word" and token in keywords:
+                    tag = "keyword"
+                elif kind == "word" and line[end:end + 1] == "(":
+                    tag = "function"
+                elif kind in ("string", "comment", "number"):
+                    tag = kind
+                else:
+                    tag = None
+
+                if tag:
+                    widget.insert("end", token, tag)
+                else:
+                    widget.insert("end", token)
+
+                position = end
+
+            if position < len(line):
+                widget.insert("end", line[position:])
+
+            widget.insert("end", "\n")

@@ -10,40 +10,50 @@ from tkinter import font as tkfont
 
 PALETTES = {
     "cyan": {
-        "name": "Cyan",
-        "background": "#05080f",
-        "sidebar": "#080d18",
-        "panel": "#0b1220",
-        "panel_alt": "#0e1728",
-        "card": "#101a2c",
-        "border": "#1b2a44",
-        "text": "#e6f0ff",
-        "muted": "#7d8ea8",
-        "accent": "#23d3ff",
+        "name": "Midnight cyan",
+        "background": "#04070e",
+        "sidebar": "#070c16",
+        "panel": "#0a1220",
+        "panel_alt": "#0d1728",
+        "card": "#111c30",
+        "card_hover": "#16243c",
+        "border": "#1d2d46",
+        "border_soft": "#142136",
+        "text": "#eaf2ff",
+        "muted": "#8a9bb4",
+        "subtle": "#5f7189",
+        "accent": "#2fd8ff",
+        "accent_soft": "#0f3a4d",
         "accent_dim": "#0f6f8c",
-        "user": "#7fb2ff",
-        "assistant": "#23d3ff",
-        "success": "#39d98a",
-        "warning": "#f2b84b",
-        "error": "#ff6b81",
+        "user": "#8ab8ff",
+        "assistant": "#2fd8ff",
+        "success": "#3cdb95",
+        "warning": "#f4bc55",
+        "error": "#ff7186",
+        "selection": "#173a52",
     },
     "blue": {
         "name": "Electric blue",
-        "background": "#05070f",
-        "sidebar": "#070b17",
+        "background": "#04060d",
+        "sidebar": "#070b16",
         "panel": "#0a1022",
-        "panel_alt": "#0d1630",
-        "card": "#101b38",
-        "border": "#1c2b52",
-        "text": "#e8efff",
-        "muted": "#7b8bb0",
+        "panel_alt": "#0d1530",
+        "card": "#111b39",
+        "card_hover": "#17244a",
+        "border": "#1e2d54",
+        "border_soft": "#151f3a",
+        "text": "#eaf0ff",
+        "muted": "#8796bb",
+        "subtle": "#5d6c92",
         "accent": "#5b8cff",
+        "accent_soft": "#16234d",
         "accent_dim": "#2f4f9e",
-        "user": "#9fb8ff",
+        "user": "#a9c2ff",
         "assistant": "#5b8cff",
-        "success": "#39d98a",
-        "warning": "#f2b84b",
-        "error": "#ff6b81",
+        "success": "#3cdb95",
+        "warning": "#f4bc55",
+        "error": "#ff7186",
+        "selection": "#1b2b58",
     },
 }
 
@@ -54,37 +64,56 @@ def palette(theme="cyan"):
     return dict(PALETTES.get(theme, PALETTES["cyan"]))
 
 
+def _family(root, wanted, fallback):
+    """A real font family from a short preference list."""
+
+    try:
+        families = set(tkfont.families(root))
+    except tk.TclError:
+        return fallback
+
+    for name in wanted:
+        if name in families:
+            return name
+
+    return fallback
+
+
 def fonts(root):
-    """A small, consistent font set built from the Tk default font."""
+    """One consistent font set, with a modern Windows face when present."""
 
     base = tkfont.nametofont("TkDefaultFont")
     size = max(10, int(base.cget("size")))
+    family = _family(
+        root,
+        ("Segoe UI", "Segoe UI Variable Text", "Inter", "Helvetica Neue"),
+        base.cget("family"),
+    )
 
-    body = base.copy()
-    body.configure(size=size)
+    def make(delta=0, weight="normal"):
+        item = base.copy()
+        item.configure(size=max(8, size + delta), family=family, weight=weight)
+        return item
 
-    small = base.copy()
-    small.configure(size=max(8, size - 1))
-
-    bold = base.copy()
-    bold.configure(size=size, weight="bold")
-
-    title = base.copy()
-    title.configure(size=size + 8, weight="bold")
-
-    brand = base.copy()
-    brand.configure(size=size + 4, weight="bold")
-
+    code_family = _family(
+        root,
+        ("Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New"),
+        "Courier",
+    )
     code = tkfont.nametofont("TkFixedFont").copy()
-    code.configure(size=max(9, size - 1))
+    code.configure(size=max(9, size - 1), family=code_family)
 
     return {
-        "body": body,
-        "small": small,
-        "bold": bold,
-        "title": title,
-        "brand": brand,
+        "tiny": make(-2),
+        "small": make(-1),
+        "body": make(0),
+        "bold": make(0, "bold"),
+        "heading": make(3, "bold"),
+        "brand": make(6, "bold"),
+        "title": make(14, "bold"),
+        "hero": make(18, "bold"),
         "code": code,
+        "family": family,
     }
 
 
@@ -129,9 +158,15 @@ def apply_ttk_style(root, colors):
         fieldbackground=colors["panel_alt"],
         foreground=colors["text"],
         insertcolor=colors["accent"],
-        bordercolor=colors["border"],
-        lightcolor=colors["border"],
-        darkcolor=colors["border"],
+        bordercolor=colors["border_soft"],
+        lightcolor=colors["border_soft"],
+        darkcolor=colors["border_soft"],
+        padding=6,
+    )
+    style.map(
+        "JARVIS.TEntry",
+        fieldbackground=[("focus", colors["card"])],
+        bordercolor=[("focus", colors["accent_dim"])],
     )
     style.configure(
         "JARVIS.TCombobox",
@@ -140,6 +175,13 @@ def apply_ttk_style(root, colors):
         foreground=colors["text"],
         arrowcolor=colors["accent"],
         bordercolor=colors["border"],
+        padding=4,
+    )
+    style.map(
+        "JARVIS.TCombobox",
+        fieldbackground=[("readonly", colors["panel_alt"])],
+        foreground=[("readonly", colors["text"])],
+        background=[("active", colors["card"])],
     )
     style.configure(
         "JARVIS.TCheckbutton",
@@ -150,6 +192,7 @@ def apply_ttk_style(root, colors):
     style.map(
         "JARVIS.TCheckbutton",
         background=[("active", colors["panel"])],
+        foreground=[("disabled", colors["muted"])],
     )
     style.configure(
         "JARVIS.TLabel",
@@ -198,32 +241,38 @@ def chat_tags(text_widget, colors, font_set):
     """Text tags for every message kind and markdown element."""
 
     text_widget.tag_configure(
-        "user_name", font=font_set["bold"], foreground=colors["user"],
-        spacing1=10, spacing3=2,
+        "user_name", font=font_set["small"], foreground=colors["user"],
+        spacing1=16, spacing3=3,
     )
     text_widget.tag_configure(
         "user_text", font=font_set["body"], foreground=colors["text"],
-        lmargin1=2, lmargin2=2, spacing3=8,
+        background=colors["card"], lmargin1=14, lmargin2=14, rmargin=14,
+        spacing1=6, spacing3=10,
     )
     text_widget.tag_configure(
-        "assistant_name", font=font_set["bold"],
-        foreground=colors["accent"], spacing1=10, spacing3=2,
+        "assistant_name", font=font_set["small"],
+        foreground=colors["accent"], spacing1=16, spacing3=3,
     )
     text_widget.tag_configure(
         "assistant_text", font=font_set["body"], foreground=colors["text"],
-        lmargin1=2, lmargin2=2, spacing3=8,
+        lmargin1=2, lmargin2=2, spacing3=4,
+    )
+    text_widget.tag_configure(
+        "error_name", font=font_set["small"], foreground=colors["error"],
+        spacing1=16, spacing3=3,
     )
     text_widget.tag_configure(
         "error_text", font=font_set["body"], foreground=colors["error"],
-        lmargin1=2, lmargin2=2, spacing3=8,
+        background=colors["card"], lmargin1=14, lmargin2=14, rmargin=14,
+        spacing1=4, spacing3=10,
     )
     text_widget.tag_configure(
         "system_text", font=font_set["small"], foreground=colors["muted"],
-        lmargin1=2, lmargin2=2, spacing3=6,
+        lmargin1=2, lmargin2=2, spacing1=2, spacing3=6,
     )
     text_widget.tag_configure(
-        "heading", font=font_set["bold"], foreground=colors["text"],
-        spacing1=6, spacing3=4,
+        "heading", font=font_set["heading"], foreground=colors["text"],
+        spacing1=10, spacing3=5,
     )
     text_widget.tag_configure(
         "bold", font=font_set["bold"], foreground=colors["text"],
@@ -233,17 +282,52 @@ def chat_tags(text_widget, colors, font_set):
     )
     text_widget.tag_configure(
         "inline_code", font=font_set["code"], foreground=colors["accent"],
+        background=colors["panel_alt"],
     )
     text_widget.tag_configure(
         "code_block", font=font_set["code"], foreground=colors["text"],
-        background=colors["panel_alt"], lmargin1=10, lmargin2=10,
-        spacing1=4, spacing3=4,
+        background=colors["panel_alt"], lmargin1=14, lmargin2=14, rmargin=14,
+        spacing1=2, spacing3=2,
+    )
+    text_widget.tag_configure(
+        "code_keyword", foreground=colors["accent"],
+    )
+    text_widget.tag_configure(
+        "code_string", foreground=colors["success"],
+    )
+    text_widget.tag_configure(
+        "code_comment", foreground=colors["subtle"],
+    )
+    text_widget.tag_configure(
+        "code_number", foreground=colors["warning"],
+    )
+    text_widget.tag_configure(
+        "code_function", foreground=colors["user"],
     )
     text_widget.tag_configure(
         "quote", font=font_set["body"], foreground=colors["muted"],
-        lmargin1=16, lmargin2=16,
+        lmargin1=18, lmargin2=18,
     )
     text_widget.tag_configure(
         "bullet", font=font_set["body"], foreground=colors["text"],
-        lmargin1=14, lmargin2=26,
+        lmargin1=14, lmargin2=28, spacing3=2,
+    )
+    text_widget.tag_configure(
+        "paragraph_break", spacing1=4,
+    )
+    text_widget.tag_configure(
+        "tool_ok", font=font_set["small"], foreground=colors["success"],
+        lmargin1=4, lmargin2=4, spacing1=6, spacing3=2,
+    )
+    text_widget.tag_configure(
+        "tool_error", font=font_set["small"], foreground=colors["error"],
+        lmargin1=4, lmargin2=4, spacing1=6, spacing3=2,
+    )
+    text_widget.tag_configure(
+        "tool_wait", font=font_set["small"], foreground=colors["warning"],
+        lmargin1=4, lmargin2=4, spacing1=6, spacing3=2,
+    )
+    text_widget.tag_configure(
+        "tool_detail", font=font_set["tiny"], foreground=colors["subtle"],
+        lmargin1=22, lmargin2=22, spacing3=4,
     )
