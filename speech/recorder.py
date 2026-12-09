@@ -20,7 +20,13 @@ class VoiceRecorder:
 
         self.chunk_size = Settings.RECORDING_CHUNK_SIZE
 
-    def record(self, output_path=None):
+    def record(self, output_path=None, stop_event=None):
+        """Record one sentence.
+
+        `stop_event` is an optional threading.Event. When it is set, the
+        recording stops and no file is written, so the desktop interface can
+        cancel a recording.
+        """
 
         if output_path is None:
             output_path = Settings.RECORDING_PATH
@@ -43,6 +49,9 @@ class VoiceRecorder:
         ) as microphone:
 
             while True:
+
+                if stop_event is not None and stop_event.is_set():
+                    return False
 
                 audio, overflowed = microphone.read(self.chunk_size)
 

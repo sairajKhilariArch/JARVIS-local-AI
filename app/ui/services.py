@@ -1,0 +1,633 @@
+"""
+Shared backend services for the desktop application.
+
+DesktopService owns the one JARVIS assistant and the one conversation store.
+VoiceService owns microphone recording, Whisper transcription and Piper
+speech. Both send their text through the same DesktopService.
+"""
+
+import queue
+import threading
+import time
+from pathlib import Path
+
+from app.assistant import JARVIS
+from app.text_chat import friendly_error
+from app.ui.store import ConversationStore
+from config.settings import Settings
+
+
+HISTORY_LIMIT = 40
+
+TOOL_LABELS = {
+    "move_mouse": "Moving mouse",
+    "click_mouse": "Clicking",
+    "double_click": "Double-clicking",
+    "right_click": "Right-clicking",
+    "scroll_mouse": "Scrolling",
+    "get_mouse_position": "Reading mouse position",
+    "get_screen_size": "Reading screen size",
+    "type_text": "Typing text",
+    "type_text_in_application": "Typing in application",
+    "focus_application": "Switching application",
+    "press_key": "Pressing a key",
+    "press_shortcut": "Pressing a shortcut",
+    "capture_screen": "Capturing screen",
+    "capture_active_window": "Capturing window",
+    "extract_screen_text": "Reading screen text",
+    "list_directory": "Listing folder",
+    "open_folder": "Opening folder",
+    "search_files": "Searching files",
+    "search_web": "Searching the web",
+    "fetch_webpage": "Reading a web page",
+    "summarize_webpage": "Summarising a web page",
+    "get_current_weather": "Reading current weather",
+    "get_weather_forecast": "Reading the forecast",
+}
+
+
+def tool_label(name):
+    return TOOL_LABELS.get(str(name), str(name).replace("_", " ").capitalize())
+
+
+class DesktopService:
+    """One assistant, one store, one conversation at a time."""
+
+    def __init__(self, assistant=None, store=None, events=None):
+
+        self.assistant = assistant if assistant is not None else JARVIS()
+        self.store = store if store is not None else ConversationStore()
+        self.events = events if events is not None else queue.Queue()
+
+        self._lock = threading.RLock()
+        self._busy = False
+        self._cancel = False
+        self.current_id = None
+        self.activity = "Ready"
+
+        rows = self.store.all()
+        conversation = rows[0] if rows else self.store.new()
+        self.open_conversation(conversation["id"])
+
+    # ------------------------------------------------------------------
+    # conversation handling
+    # ------------------------------------------------------------------
+
+    def open_conversation(self, conversation_id):
+        row = self.store.get(conversation_id)
+
+        if row is None:
+            return None
+
+        with self._lock:
+            self.assistant.reset()
+
+            history = [
+                message for message in row["messages"]
+                if message.get("role") in ("user", "assistant")
+            ][-HISTORY_LIMIT:]
+
+            for message in history:
+                self.assistant.conversation.append({
+                    "role": message["role"],
+                    "content": str(message.get("text", "")),
+                })
+
+            self.current_id = row["id"]
+
+        return row
+
+    def current(self):
+        return self.store.get(self.current_id)
+
+    def messages(self):
+        row = self.current()
+
+        return list(row["messages"]) if row else []
+
+    def new_conversation(self):
+        with self._lock:
+            row = self.store.new()
+            self.open_conversation(row["id"])
+
+        return row
+
+    def switch(self, conversation_id):
+        return self.open_conversation(conversation_id)
+
+    def rename(self, conversation_id, title):
+        return self.store.rename(conversation_id, title)
+
+    def delete(self, conversation_id):
+        removed = self.store.delete(conversation_id)
+
+        if removed and conversation_id == self.current_id:
+            rows = self.store.all()
+            row = rows[0] if rows else self.store.new()
+            self.open_conversation(row["id"])
+
+        return removed
+
+    def clear_current(self):
+        if self.current_id is None:
+            return False
+
+        with self._lock:
+            self.store.clear(self.current_id)
+            self.assistant.reset()
+
+        return True
+
+    # ------------------------------------------------------------------
+    # messages
+    # ------------------------------------------------------------------
+
+    @property
+    def busy(self):
+        return self._busy
+
+    def cancel(self):
+        """Discard the current answer when it arrives."""
+
+        with self._lock:
+            if self._busy:
+                self._cancel = True
+
+        self.activity = "Stopping"
+
+    def audit_mark(self):
+        return len(self._audit().records) if self._audit() is not None else 0
+
+    def _audit(self):
+        system = getattr(self.assistant, "tool_system", None)
+
+        return getattr(system, "audit", None)
+
+    def audit_since(self, mark):
+        audit = self._audit()
+
+        if audit is None:
+            return []
+
+        return list(audit.records[mark:])
+
+    def send(self, text, source="text"):
+        """Send one message. Safe to call from a worker thread."""
+
+        message = " ".join(str(text if text is not None else "").split())
+
+        if not message or self.current_id is None:
+            return None
+
+        with self._lock:
+            if self._busy:
+                return None
+
+            self._busy = True
+            self._cancel = False
+
+        self.activity = "Thinking"
+        self.store.append(self.current_id, "user", message, source=source)
+
+        snapshot = list(self.assistant.conversation)
+        mark = self.audit_mark()
+        role = "assistant"
+
+        try:
+            reply = self.assistant.ask(message)
+            reply = str(reply if reply is not None else "").strip()
+
+            if not reply:
+                reply = "The model returned an empty answer."
+                role = "error"
+        except Exception as error:
+            reply = friendly_error(error)
+            role = "error"
+
+        with self._lock:
+            cancelled = self._cancel
+            self._cancel = False
+            self._busy = False
+
+        if cancelled:
+            # Put the brain back the way it was, so a stopped answer is
+            # never part of the next request.
+            self.assistant.conversation = snapshot
+            self.store.remove_last_user(self.current_id)
+            self.activity = "Stopped"
+            self.events.put({"type": "stopped"})
+
+            return None
+
+        records = self.audit_since(mark)
+
+        for record in records:
+            self.store.append_tool(
+                self.current_id,
+                record.tool,
+                record.status,
+                record.message,
+                record.duration,
+            )
+
+        self.store.append(self.current_id, role, reply, source=source)
+        self.activity = "Ready"
+        self.events.put({
+            "type": "reply",
+            "role": role,
+            "text": reply,
+            "source": source,
+            "conversation": self.current_id,
+        })
+
+        return reply
+
+    def language(self):
+        return getattr(self.assistant, "language", "en")
+
+    def close(self):
+        self.store.save()
+
+
+class VoiceService:
+    """Microphone, Whisper and Piper, with one operation at a time."""
+
+    def __init__(
+        self,
+        events=None,
+        recorder=None,
+        recognizer=None,
+        speaker=None,
+        recorder_factory=None,
+        recognizer_factory=None,
+        speaker_factory=None,
+        recording_path=None,
+    ):
+
+        self.events = events if events is not None else queue.Queue()
+
+        self._recorder = recorder
+        self._recognizer = recognizer
+        self._speaker = speaker
+
+        self._recorder_factory = recorder_factory
+        self._recognizer_factory = recognizer_factory
+        self._speaker_factory = speaker_factory
+
+        self.recording_path = (
+            Path(recording_path)
+            if recording_path is not None
+            else Path(Settings.RECORDING_PATH)
+        )
+
+        self._lock = threading.RLock()
+        self._recording = False
+        self._speaking = False
+        self._stop_event = threading.Event()
+
+    # ------------------------------------------------------------------
+
+    @property
+    def recording(self):
+        return self._recording
+
+    @property
+    def speaking(self):
+        return self._speaking
+
+    def _get_recorder(self):
+        if self._recorder is None:
+            if self._recorder_factory is not None:
+                self._recorder = self._recorder_factory()
+            else:
+                from speech.recorder import VoiceRecorder
+
+                self._recorder = VoiceRecorder()
+
+        return self._recorder
+
+    def _get_recognizer(self):
+        if self._recognizer is None:
+            if self._recognizer_factory is not None:
+                self._recognizer = self._recognizer_factory()
+            else:
+                from speech.recognizer import SpeechRecognizer
+
+                self._recognizer = SpeechRecognizer()
+
+        return self._recognizer
+
+    def _get_speaker(self):
+        if self._speaker is None:
+            if self._speaker_factory is not None:
+                self._speaker = self._speaker_factory()
+            else:
+                from voice.speaker import Speaker
+
+                self._speaker = Speaker()
+
+        return self._speaker
+
+    # ------------------------------------------------------------------
+
+    def start_recording(self):
+        """Start one recording. A second call while recording is refused."""
+
+        with self._lock:
+            if self._recording:
+                return False
+
+            self._recording = True
+            self._stop_event = threading.Event()
+
+        self.events.put({"type": "recording", "on": True})
+        thread = threading.Thread(
+            target=self._record_worker, daemon=True
+        )
+        thread.start()
+
+        return True
+
+    def stop_recording(self):
+        with self._lock:
+            if not self._recording:
+                return False
+
+            self._stop_event.set()
+
+        return True
+
+    def _record_worker(self):
+
+        try:
+            recorder = self._get_recorder()
+            saved = recorder.record(
+                self.recording_path, stop_event=self._stop_event
+            )
+        except Exception as error:
+            self._finish_recording()
+            self.events.put({
+                "type": "voice_error",
+                "message": f"I could not record from the microphone. {error}",
+            })
+            return
+
+        if self._stop_event.is_set():
+            self._finish_recording()
+            self.events.put({"type": "recording_cancelled"})
+            return
+
+        if not saved:
+            self._finish_recording()
+            self.events.put({
+                "type": "voice_error",
+                "message": "I did not hear any speech. Please try again.",
+            })
+            return
+
+        self.events.put({"type": "activity", "text": "Transcribing"})
+
+        try:
+            recognizer = self._get_recognizer()
+            result = recognizer.transcribe(str(self.recording_path))
+            text = " ".join(str(result.get("text", "")).split())
+        except Exception as error:
+            self._finish_recording()
+            self.events.put({
+                "type": "voice_error",
+                "message": f"I could not understand the recording. {error}",
+            })
+            return
+
+        self._finish_recording()
+
+        if not text:
+            self.events.put({
+                "type": "voice_error",
+                "message": "I did not catch any words. Please try again.",
+            })
+            return
+
+        self.events.put({
+            "type": "speech",
+            "text": text,
+            "language": result.get("language"),
+            "confidence": result.get("confidence"),
+        })
+
+    def _finish_recording(self):
+        with self._lock:
+            self._recording = False
+
+        self.events.put({"type": "recording", "on": False})
+
+    # ------------------------------------------------------------------
+
+    def speak(self, text, language=None):
+        """Speak one reply in the background. Returns False when busy."""
+
+        message = str(text if text is not None else "").strip()
+
+        if not message:
+            return False
+
+        with self._lock:
+            if self._speaking:
+                return False
+
+            self._speaking = True
+
+        thread = threading.Thread(
+            target=self._speak_worker,
+            args=(message, language),
+            daemon=True,
+        )
+        thread.start()
+
+        return True
+
+    def _speak_worker(self, message, language):
+
+        self.events.put({"type": "speaking", "on": True})
+
+        try:
+            speaker = self._get_speaker()
+            speaker.speak(message, language=language)
+        except Exception as error:
+            self.events.put({
+                "type": "voice_error",
+                "message": f"I could not speak the answer. {error}",
+            })
+        finally:
+            with self._lock:
+                self._speaking = False
+
+            self.events.put({"type": "speaking", "on": False})
+
+    def stop_speaking(self):
+        speaker = self._speaker
+
+        if speaker is not None and hasattr(speaker, "stop"):
+            try:
+                speaker.stop()
+            except Exception:
+                pass
+
+        with self._lock:
+            was_speaking = self._speaking
+
+        if was_speaking:
+            self.events.put({"type": "speaking", "on": False})
+
+        return was_speaking
+
+    def stop_all(self):
+        self.stop_recording()
+        self.stop_speaking()
+
+    # ------------------------------------------------------------------
+
+    def status(self):
+        """Cheap, non-blocking voice facts for the status panel."""
+
+        whisper = Path(Settings.WHISPER_MODEL_PATH)
+        voices = list(Settings.PIPER_VOICE_PATHS.values())
+        piper = next((Path(path) for path in voices if Path(path).is_file()), None)
+
+        return {
+            "whisper": whisper.exists(),
+            "whisper_name": whisper.name,
+            "piper": piper is not None,
+            "piper_name": piper.name if piper else "no voice file",
+            "recording": self._recording,
+            "speaking": self._speaking,
+        }
+
+
+class WakeWordListener:
+    """Optional 'Hey Jarvis' listener. It never records by itself."""
+
+    def __init__(
+        self,
+        events=None,
+        can_listen=None,
+        model_factory=None,
+        threshold=None,
+    ):
+
+        self.events = events if events is not None else queue.Queue()
+        self.can_listen = can_listen or (lambda: True)
+        self.threshold = (
+            float(threshold)
+            if threshold is not None
+            else float(Settings.WAKE_THRESHOLD)
+        )
+        self._model_factory = model_factory
+
+        self._thread = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+
+    @property
+    def running(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self):
+        with self._lock:
+            if self.running:
+                return False
+
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._run, daemon=True
+            )
+            self._thread.start()
+
+        return True
+
+    def stop(self):
+        with self._lock:
+            self._stop.set()
+
+        return True
+
+    def _run(self):
+
+        try:
+            import numpy as np
+            import sounddevice as sd
+
+            if self._model_factory is not None:
+                model = self._model_factory()
+            else:
+                from openwakeword.model import Model
+
+                model = Model(
+                    wakeword_models=[Settings.WAKE_WORD_MODEL],
+                    inference_framework="onnx",
+                )
+
+            self.events.put({"type": "wake_status", "on": True})
+
+            last = 0.0
+
+            with sd.InputStream(
+                samplerate=Settings.SAMPLE_RATE,
+                channels=1,
+                dtype="int16",
+                blocksize=Settings.WAKE_CHUNK_SIZE,
+                device=Settings.VOICE_INPUT_DEVICE,
+            ) as microphone:
+
+                while not self._stop.is_set():
+                    audio, overflowed = microphone.read(
+                        Settings.WAKE_CHUNK_SIZE
+                    )
+
+                    if overflowed:
+                        continue
+
+                    predictions = model.predict(np.squeeze(audio))
+                    score = max(predictions.values()) if predictions else 0.0
+
+                    if (
+                        score >= self.threshold
+                        and time.monotonic() - last >= 2.0
+                        and self.can_listen()
+                    ):
+                        last = time.monotonic()
+                        model.reset()
+                        self.events.put({"type": "wake"})
+        except Exception as error:
+            self.events.put({
+                "type": "wake_error",
+                "message": f"I could not listen for the wake word. {error}",
+            })
+        finally:
+            self.events.put({"type": "wake_status", "on": False})
+
+
+def probe_lmstudio():
+    """(models, error) from LM Studio. Call this from a worker thread."""
+
+    from app.model_commands import LMStudioStatus
+
+    return LMStudioStatus().models()
+
+
+def microphone_name():
+    """The current input device name, or an error text."""
+
+    try:
+        import sounddevice as sd
+
+        device = Settings.VOICE_INPUT_DEVICE
+        info = (
+            sd.query_devices(device)
+            if device is not None
+            else sd.query_devices(kind="input")
+        )
+
+        return str(info.get("name", "Microphone")), ""
+    except Exception as error:
+        return "", f"No microphone: {error}"

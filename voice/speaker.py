@@ -63,6 +63,14 @@ class Speaker:
 
     # ------------------------------------------------------------------
 
+    def stop(self):
+        """Stop the sound that is playing now, if any."""
+
+        try:
+            sd.stop()
+        except Exception:
+            pass
+
     def speak(self, text, language=None):
         """
         Speak one reply and return True when audio was played.
