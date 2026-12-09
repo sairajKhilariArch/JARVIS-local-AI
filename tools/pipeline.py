@@ -53,6 +53,7 @@ class ToolPipeline:
         policy=None,
         max_steps=None,
         enabled=None,
+        gate=None,
     ):
 
         self.llm = llm
@@ -87,6 +88,10 @@ class ToolPipeline:
             else bool(enabled)
         )
 
+        # Optional cheap check before the model is asked. It saves a model
+        # call for a message that cannot need one of the current tools.
+        self.gate = gate
+
         # A destructive call that waits for "confirm".
         self.pending = None
 
@@ -105,6 +110,9 @@ class ToolPipeline:
 
         if self.pending is not None:
             return self._confirmation(text)
+
+        if self.gate is not None and not self.gate(text):
+            return None
 
         request = self.selector.choose(text, self.registry, history)
 

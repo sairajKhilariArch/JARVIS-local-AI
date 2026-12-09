@@ -1,6 +1,12 @@
 ﻿from app.llm_client import LLMClient
 from computer_control.clipboard_commands import ClipboardController
-from computer_control.control_commands import ControlController
+from computer_control.control_commands import (
+    ControlController,
+    looks_like_control_request,
+)
+from computer_control.keyboard import KeyboardControl
+from computer_control.mouse import MouseControl
+from computer_control.toolset import build_mouse_keyboard_registry
 from computer_control.file_commands import FileController
 from computer_control.launch_commands import LaunchController
 from computer_control.system_commands import SystemController
@@ -22,6 +28,7 @@ from news.commands import NewsController
 from news.service import NewsService
 from tasks.controller import TaskController
 from tools.pipeline import ToolPipeline
+from tools.registry import ToolRegistry
 from weather.commands import WeatherController
 from websearch.commands import WebController
 from websearch.service import WebSearchService
@@ -171,24 +178,50 @@ class JARVIS:
         else:
             self.history = None
 
-        if control is not None:
-            self.control = control
-        elif Settings.COMPUTER_CONTROL_ENABLED:
-            # Real mouse, keyboard and screen actions. The local model may
-            # only choose a registered tool; it never runs code.
-            self.control = ControlController(llm=self.llm)
-        else:
-            self.control = None
-
         if tools is not None:
             self.tool_system = tools
         elif Settings.TOOL_SYSTEM_ENABLED:
-            # One registry and executor for typed and spoken requests. It
-            # starts empty, so normal answers are unchanged until tools are
-            # registered.
-            self.tool_system = ToolPipeline(llm=self.llm)
+            # One registry and executor for typed and spoken requests. The
+            # mouse and keyboard tools are real; the master switch decides
+            # whether they exist at all.
+            registry = ToolRegistry()
+            self.mouse_control = None
+            self.keyboard_control = None
+
+            if Settings.COMPUTER_CONTROL_ENABLED:
+                self.mouse_control = MouseControl()
+                self.keyboard_control = KeyboardControl()
+                build_mouse_keyboard_registry(
+                    registry,
+                    mouse=self.mouse_control,
+                    keyboard=self.keyboard_control,
+                )
+
+            # The gate keeps a normal question away from the model-based
+            # tool choice, so an answer still costs one model call.
+            self.tool_system = ToolPipeline(
+                llm=self.llm,
+                registry=registry,
+                gate=looks_like_control_request
+                if Settings.COMPUTER_CONTROL_ENABLED
+                else None,
+            )
         else:
             self.tool_system = None
+
+        if control is not None:
+            self.control = control
+        elif Settings.COMPUTER_CONTROL_ENABLED:
+            # Direct commands run through the same executor as model-chosen
+            # tools. The screen reader stays local.
+            self.control = ControlController(
+                llm=self.llm,
+                mouse=getattr(self, "mouse_control", None),
+                keyboard=getattr(self, "keyboard_control", None),
+                executor=getattr(self.tool_system, "executor", None),
+            )
+        else:
+            self.control = None
 
         if modifications is not None:
             self.modifications = modifications

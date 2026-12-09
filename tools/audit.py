@@ -73,7 +73,11 @@ def clean_arguments(arguments):
             cleaned[str(name)] = REMOVED
             continue
 
-        if isinstance(value, (str, int, float, bool)):
+        if isinstance(value, (int, float, bool)) and not isinstance(
+            value, str
+        ):
+            cleaned[str(name)] = value
+        elif isinstance(value, str):
             cleaned[str(name)] = clean_text(value)
         elif isinstance(value, (list, tuple)):
             cleaned[str(name)] = [
@@ -114,7 +118,7 @@ class ToolAuditLog:
         entry = ToolRecord(
             time=time.time(),
             tool=clean_text(tool, 60),
-            status=clean_text(status, 20),
+            status=clean_text(status, 30),
             code=clean_text(code, 40),
             arguments=clean_arguments(arguments),
             message=clean_text(message, 200),

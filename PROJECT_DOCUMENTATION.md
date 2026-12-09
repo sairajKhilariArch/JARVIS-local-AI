@@ -1317,6 +1317,99 @@ Register the tool in the assistant once. The pipeline, the checks, the log and b
 - Tool results are not saved in the conversation history, so a follow-up question must name the topic again.
 - The tool path runs after the local commands, so an action with a local controller keeps its exact reply.
 
+## 28. Mouse and keyboard tools
+
+Real mouse and keyboard control is now registered in the unified tool system. Typed and spoken messages use the same tools, the same executor, the same permission check and the same audit log. Screen capture and OCR are not part of this step; they stay in the existing screen reader.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `computer_control/toolset.py` | The 10 tools, built on `MouseControl` and `KeyboardControl` |
+| `computer_control/control_commands.py` | Direct phrases now run through the shared executor |
+| `app/assistant.py` | Builds the registry when the master switch is on |
+| `tools/registry.py` | New optional `confirm_if` check for a risky argument |
+| `tools/executor.py` | Uses `confirm_if` before a destructive tool runs |
+| `tests/test_mouse_keyboard_tools.py` | 54 tests with a fake mouse and keyboard |
+
+### The tools
+
+| Tool | Arguments | Action |
+| --- | --- | --- |
+| `move_mouse` | x, y (whole numbers, 0 to 100000) | Move the pointer; screen bounds are checked |
+| `click_mouse` | button? (left, right, middle; default left) | One click at the pointer |
+| `double_click` | button? (left, right, middle; default left) | Two clicks at the pointer |
+| `right_click` | none | One right click at the pointer |
+| `scroll_mouse` | direction (up, down), amount? (1 to 20; default 3) | Scroll the page |
+| `get_mouse_position` | none | Read the pointer position |
+| `get_screen_size` | none | Read the screen width and height |
+| `type_text` | text (1 to `CONTROL_MAX_TYPED_CHARS` characters) | Type into the focused window |
+| `press_key` | key (a name from the key list) | Press one key |
+| `press_shortcut` | keys (such as ctrl+c or alt+tab) | Press a shortcut |
+
+Every tool needs the `computer` permission. Coordinates outside the screen are refused before any Windows call. An unknown button, direction or key is refused. Text is limited. No tool runs a command, a script or a program.
+
+### How selection works
+
+1. A clear phrase ("move the mouse to 500, 300") is read by the fast rules. The rule result becomes one tool call and goes through the executor.
+2. A loose phrase ("take the pointer over to 640 480") has no rule match. It goes to the local model, which asks for one registered tool in the native function-call form. The executor checks and runs it.
+3. The result is the tool message. JARVIS never says an action worked unless the tool returned `ok`.
+4. A risky shortcut, such as Alt+F4 or Win+L, asks for "confirm" first. A safe shortcut, such as Ctrl+C, runs at once.
+
+### Enable and disable
+
+`COMPUTER_CONTROL_ENABLED` is the master switch. When it is False:
+
+- no mouse or keyboard tool is registered;
+- the screen and voice commands that need it are off;
+- the assistant still answers questions normally.
+
+`TOOL_PERMISSIONS` must include `computer` for the tools to run. `TOOL_BLOCKED_TOOLS` can block one tool by name. `TOOL_CONFIRM_DESTRUCTIVE` controls the shortcut confirmation.
+
+### Safety
+
+- Only registered tools with checked arguments can run.
+- Permissions are checked before every call.
+- Risky shortcuts ask for confirmation; anything but yes or no cancels.
+- Every call is logged with the tool name, status, arguments and duration. Secret-looking values are removed.
+- No shell, CMD, PowerShell, `eval` or generated code exists in this path.
+- Nothing runs in the background. A tool call happens only after a request.
+
+### Automated tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_mouse_keyboard_tools
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+The tests use a fake mouse and a fake keyboard. They never move the real pointer, type on the computer or capture the screen.
+
+### Manual checklist for real Windows
+
+1. Start LM Studio with the Granite model. Start `python -m app.text_ui`.
+2. Type `move the mouse to 500, 300`. The pointer must move to that point.
+3. Type `where is my mouse`. JARVIS must answer with the position near 500, 300.
+4. Type `click here` after you open Notepad. The click must happen where the pointer is.
+5. Type `double click` on a desktop icon. The item must open.
+6. Type `right click` on the desktop. The Windows context menu must appear.
+7. Type `scroll down 5`. The page under the pointer must scroll.
+8. Click a text field and type `type Hello World`. The text must appear.
+9. Type `press enter` in Notepad. A new line must start.
+10. Type `press ctrl+c` after selecting text. The selection must copy.
+11. Type `press alt+f4` in Notepad. JARVIS must ask for confirmation. Answer `no` and check that the window stays open. Repeat and answer `confirm` and check that the window closes.
+12. Set `COMPUTER_CONTROL_ENABLED = False` in `config/settings.py`, start text mode again, and type `move the mouse to 500, 300`. JARVIS must answer normally and the pointer must not move.
+13. Do the same steps by voice: "Hey Jarvis, move the mouse to 400, 400".
+
+### Limits
+
+- No drag and drop, no click at a named button, no window-relative coordinates.
+- `click_mouse` and `double_click` click at the current pointer position; `move_mouse` moves it first.
+- Three clicks are not a tool. Triple click is refused.
+- Screen reading is not a registered tool yet. It still uses the existing screen reader.
+- Typed text goes to the window that has focus; JARVIS cannot check that the window is the one you mean.
+- A locked screen or a session without a desktop makes an action fail with a clear message.
+- Loose phrases depend on the model choice. A tool may be chosen when a plain answer was enough.
+
 ---
 
 ## Documentation maintenance

@@ -1118,7 +1118,9 @@ class AssistantTests(unittest.TestCase):
 
         self.assertEqual(reply, "A normal answer.")
         self.assertEqual(len(jarvis.llm.calls), 1)
-        self.assertEqual(jarvis.tool_system.registry.names(), ())
+        # The mouse and keyboard tools are registered, but a normal question
+        # still costs one model call and gets a normal answer.
+        self.assertIn("move_mouse", jarvis.tool_system.registry.names())
 
     def test_assistant_uses_the_tool_pipeline(self):
         tool, recorder = echo_tool()

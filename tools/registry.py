@@ -32,6 +32,7 @@ class Tool:
     permissions: tuple = field(default_factory=tuple)
     destructive: bool = False
     confirm_message: str = ""
+    confirm_if: Callable = None
     category: str = "general"
 
     def __post_init__(self):
@@ -71,6 +72,12 @@ class Tool:
             raise InvalidToolDefinition(
                 f"The tool '{self.name}' is destructive, so it needs a "
                 "confirm message."
+            )
+
+        if self.confirm_if is not None and not callable(self.confirm_if):
+            raise InvalidToolDefinition(
+                f"The tool '{self.name}' has a confirm check that is not a "
+                "function."
             )
 
         object.__setattr__(self, "parameters", parameters)

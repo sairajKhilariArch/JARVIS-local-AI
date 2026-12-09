@@ -133,11 +133,7 @@ class ToolExecutor:
         except PermissionDenied as error:
             return self._error(tool_name, error, arguments, start)
 
-        if (
-            tool.destructive
-            and self.confirm_destructive
-            and not confirmed
-        ):
+        if self._needs_confirmation(tool, checked, confirmed):
             message = tool.confirm_message or DEFAULT_CONFIRM.format(
                 name=tool.name
             )
@@ -201,6 +197,27 @@ class ToolExecutor:
             message=message,
             data=data,
         )
+
+    # ------------------------------------------------------------------
+
+    def _needs_confirmation(self, tool, arguments, confirmed):
+        """True when this call must wait for the word 'confirm'.
+
+        A destructive tool can check the arguments too: a safe shortcut
+        needs no confirmation, a risky one does.
+        """
+
+        if confirmed or not self.confirm_destructive or not tool.destructive:
+            return False
+
+        if tool.confirm_if is None:
+            return True
+
+        try:
+            return bool(tool.confirm_if(arguments))
+        except Exception:
+            # When the check cannot answer, the safe choice is to ask.
+            return True
 
     # ------------------------------------------------------------------
 

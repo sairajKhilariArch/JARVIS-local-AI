@@ -480,6 +480,19 @@ def is_capability_question(text):
     return CAPABILITY.match(_sentence(strip_name(text))) is not None
 
 
+UNIFIED_TOOLS = frozenset((
+    "move_mouse",
+    "move_mouse_to_corner",
+    "click_mouse",
+    "scroll",
+    "mouse_position",
+    "screen_size",
+    "type_text",
+    "press_key",
+    "hotkey",
+))
+
+
 class ControlController:
     """Runs real computer-control tools from a spoken request."""
 
@@ -491,9 +504,15 @@ class ControlController:
         screen=None,
         ocr=None,
         registry=None,
+        executor=None,
     ):
 
         self.llm = llm
+
+        # When the unified executor is given, mouse and keyboard actions run
+        # through the tool registry: schema checks, permissions and the audit
+        # log apply to a direct command too.
+        self.executor = executor
         self.mouse = mouse if mouse is not None else MouseControl()
         self.keyboard = (
             keyboard if keyboard is not None else KeyboardControl()
@@ -536,9 +555,12 @@ class ControlController:
         if command is not None:
             return self._run(command)
 
+        # With the unified executor, a loose request goes to the shared tool
+        # pipeline later, so the model selects from the registered tools.
         if (
             Settings.CONTROL_LLM_TOOLS
             and self.llm is not None
+            and self.executor is None
             and looks_like_control_request(message)
             and not is_capability_question(message)
         ):
@@ -560,6 +582,20 @@ class ControlController:
         name = command.get("tool")
         arguments = command.get("arguments") or {}
         question = command.get("question") or ""
+
+        if self.executor is not None and name in UNIFIED_TOOLS:
+            try:
+                call = self._unified_call(name, arguments)
+            except ControlError as error:
+                return str(error)
+
+            # Only use the shared executor when it really has the tool. A
+            # test or a custom executor may not.
+            if call is not None and self.executor.registry.has(call[0]):
+                return self._run_through_executor(call)
+
+            if call is None:
+                return "I can click a mouse button once or twice."
 
         try:
             spec, result = self.registry.execute(name, arguments)
@@ -587,6 +623,80 @@ class ControlController:
 
         return str(result.get("message") or "Done.")
 
+    def _run_through_executor(self, call):
+        tool_name, tool_arguments = call
+        result = self.executor.execute(tool_name, tool_arguments)
+
+        if result.needs_confirmation:
+            self.pending = {
+                "executor": True,
+                "tool": tool_name,
+                "arguments": tool_arguments,
+            }
+
+        return result.message
+
+    def _unified_call(self, name, arguments):
+        """(tool name, arguments) for the unified registry, or None."""
+
+        if name == "move_mouse":
+            return (
+                "move_mouse",
+                {"x": arguments.get("x"), "y": arguments.get("y")},
+            )
+
+        if name == "move_mouse_to_corner":
+            x, y = self.mouse.point_for_corner(arguments.get("corner"))
+
+            return "move_mouse", {"x": x, "y": y}
+
+        if name == "click_mouse":
+            button = arguments.get("button") or "left"
+            clicks = int(arguments.get("clicks") or 1)
+
+            if clicks == 1:
+                if button == "right":
+                    return "right_click", {}
+
+                return "click_mouse", {"button": button}
+
+            if clicks == 2:
+                return "double_click", {"button": button}
+
+            return None
+
+        if name == "scroll":
+            amount = arguments.get("amount")
+
+            return "scroll_mouse", {
+                "direction": arguments.get("direction") or "down",
+                "amount": abs(int(amount))
+                if amount is not None
+                else abs(Settings.CONTROL_SCROLL_AMOUNT),
+            }
+
+        if name == "mouse_position":
+            return "get_mouse_position", {}
+
+        if name == "screen_size":
+            return "get_screen_size", {}
+
+        if name == "type_text":
+            return "type_text", {"text": arguments.get("text") or ""}
+
+        if name == "press_key":
+            return "press_key", {"key": arguments.get("key") or ""}
+
+        if name == "hotkey":
+            keys = arguments.get("keys") or ""
+
+            if isinstance(keys, (list, tuple)):
+                keys = "+".join(str(part) for part in keys)
+
+            return "press_shortcut", {"keys": str(keys)}
+
+        return None
+
     def _confirmation_reply(self, message):
         normalized = " ".join(
             "".join(
@@ -599,6 +709,13 @@ class ControlController:
         self.pending = None
 
         if normalized in AFFIRMATIVE:
+            if command.get("executor"):
+                result = self.executor.execute(
+                    command["tool"], command["arguments"], confirmed=True
+                )
+
+                return result.message
+
             try:
                 spec, result = self.registry.execute(
                     command["tool"], command["arguments"], confirmed=True

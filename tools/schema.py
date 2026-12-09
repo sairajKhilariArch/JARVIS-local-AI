@@ -96,6 +96,9 @@ class Parameter:
         if self.max_length is not None:
             schema["maxLength"] = self.max_length
 
+        if not self.required and self.default is not None:
+            schema["default"] = self.default
+
         return schema
 
     # ------------------------------------------------------------------
