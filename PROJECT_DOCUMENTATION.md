@@ -1208,6 +1208,115 @@ The tests cover one message, many messages, reset, LM Studio failure, other erro
 - Very long replies are wrapped in the chat area; the text is not split into separate pages.
 - The window needs a desktop. On a session without one, `main()` prints the error and suggests voice mode.
 
+## 27. Unified tool system (foundation)
+
+Typed and spoken messages now reach one tool path. A tool has a fixed name, a description, a checked input schema and one Python function. The model may ask for a tool. Only the executor can run one.
+
+This step adds the foundation only. No new tool is registered yet, so the current answers do not change.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `tools/schema.py` | `Parameter` and argument checks: types, ranges, lengths, choices |
+| `tools/registry.py` | `Tool` and `ToolRegistry`: unique names, schemas, listing |
+| `tools/permissions.py` | `PermissionPolicy`: granted scopes and blocked tools |
+| `tools/audit.py` | `ToolAuditLog`: every call and error, with secrets removed |
+| `tools/executor.py` | `ToolExecutor` and `ToolResult`: the only door to a tool |
+| `tools/selection.py` | `ToolSelector`: native function calls and strict JSON |
+| `tools/pipeline.py` | `ToolPipeline`: choose, check, run, answer, loop limit |
+| `tests/test_tool_system.py` | 78 tests with mock tools and a faked model |
+| `app/llm_client.py` | New `chat()` method that can send the tool list |
+| `app/assistant.py` | One `tool_system` stage for text and voice |
+
+### How Granite asks for a tool
+
+The Granite model in LM Studio supports OpenAI-style function calling. I checked it with a real request: the answer came back with `tool_calls` and a JSON argument string. So the default is native function calling.
+
+- `TOOL_CALLING_MODE = "auto"`: try native `tool_calls` first, then a strict JSON request.
+- `"native"`: native calls only.
+- `"json"`: strict JSON only, `{"tool": "name", "arguments": {...}}` or `{"tool": null}`.
+
+A code fence around the JSON is accepted. A missing tool name, a non-text tool name, a non-object argument value, bad JSON or no JSON gives no request at all. Nothing runs from a malformed answer.
+
+### Validation and execution
+
+The executor is the only way to run a tool, and it never raises:
+
+1. The name is looked up. An unknown name returns `unknown_tool`.
+2. The arguments are checked against the schema. Unknown names, missing required values, wrong types and out-of-range values return `invalid_arguments`. A model cannot add an argument.
+3. The permission policy checks the tool scopes and the blocked list. A refusal returns `permission_denied`.
+4. A destructive tool returns `confirmation_required` until the user says "confirm".
+5. The function runs with checked arguments only.
+6. The result is a `ToolResult` with `status` (`ok`, `error`, `confirmation_required`), `code`, `message` and `data`.
+
+A function that raises gives a short, safe message. The exception text and any traceback stay out of the reply. No eval, no shell, no PowerShell and no generated code exists in this path.
+
+### The pipeline
+
+Both input modes use `ToolPipeline`:
+
+1. If the registry is empty, the pipeline does nothing and the normal answer runs as before.
+2. The model may ask for one tool.
+3. The executor checks and runs it.
+4. The result goes back to the model as text.
+5. The model gives one short natural-language answer.
+
+At most `TOOL_MAX_STEPS` tools run for one message (default 3), so a model cannot loop. When the limit is reached, JARVIS says so and names the last result. A confirmation question is remembered; "yes" or "confirm" runs it, "no" cancels it, and any other message cancels it too, so an old action cannot run later by accident.
+
+The answer, the tool results and the history go to the existing `LLMClient`. There is no second assistant and no second model client.
+
+### Permissions and confirmation
+
+- A tool may require scopes such as `read_only` or `computer`.
+- `TOOL_PERMISSIONS` lists the scopes this session grants (default `read_only`).
+- `TOOL_BLOCKED_TOOLS` lists names that are always refused.
+- A destructive tool needs its own confirm message and `TOOL_CONFIRM_DESTRUCTIVE = True`.
+
+### Logging and privacy
+
+Every call writes a `ToolRecord`: time, tool, status, code, short arguments, reply and duration. Arguments are cleaned first: a name like `password`, `token` or `api_key` becomes `[removed]`, a value that looks like a key is removed, and long text is cut. Tool results are not logged, because they may hold private screen text. The log is in memory (last 200 calls). `TOOL_AUDIT_PATH` adds a JSONL file if you want one. A log write error never stops a tool.
+
+### How to add a tool later
+
+```python
+from tools.registry import Tool
+from tools.schema import Parameter
+
+registry.register(Tool(
+    name="get_weather",
+    description="Read the current weather for one city.",
+    handler=read_weather,
+    parameters=(
+        Parameter("city", "string", "The city name", max_length=80),
+    ),
+    permissions=("read_only",),
+    category="weather",
+))
+```
+
+Register the tool in the assistant once. The pipeline, the checks, the log and both input modes then work with no extra code.
+
+### Settings
+
+`TOOL_SYSTEM_ENABLED`, `TOOL_CALLING_MODE`, `TOOL_PERMISSIONS`, `TOOL_BLOCKED_TOOLS`, `TOOL_CONFIRM_DESTRUCTIVE`, `TOOL_MAX_STEPS`, `TOOL_HISTORY_MESSAGES`, `TOOL_AUDIT_LIMIT`, `TOOL_AUDIT_PATH`.
+
+### Tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_tool_system
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+### Limits
+
+- The registry is empty in this step. Mouse, weather and web tools come later.
+- The model can choose a tool when the request only needs a normal answer. The schema and permissions still stop an unsafe call, but a harmless tool may run without need. A narrow tool description reduces this.
+- Native function calling is checked with the current Granite model only. Other models may need `TOOL_CALLING_MODE = "json"`.
+- One tool call per step. Parallel tool calls are ignored.
+- Tool results are not saved in the conversation history, so a follow-up question must name the topic again.
+- The tool path runs after the local commands, so an action with a local controller keeps its exact reply.
+
 ---
 
 ## Documentation maintenance

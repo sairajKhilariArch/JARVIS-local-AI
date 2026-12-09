@@ -401,6 +401,44 @@ class Settings:
 
 
     # ==========================================
+    # UNIFIED TOOL SYSTEM
+    # ==========================================
+
+    # One tool registry and one executor for typed and spoken messages.
+    # The model may ask for a tool; it never runs code.
+    TOOL_SYSTEM_ENABLED = True
+
+    # How the model asks for a tool:
+    #   auto   - native function calling first, then strict JSON
+    #   native - OpenAI-compatible tool_calls only
+    #   json   - strict JSON text only
+    # The Granite model in LM Studio supports native tool calls.
+    TOOL_CALLING_MODE = "auto"
+
+    # Permission scopes this session grants to tools.
+    TOOL_PERMISSIONS = ("read_only",)
+
+    # Tool names that are always refused.
+    TOOL_BLOCKED_TOOLS = ()
+
+    # Ask for "confirm" before a destructive tool runs.
+    TOOL_CONFIRM_DESTRUCTIVE = True
+
+    # Most tool calls one message may cause. Stops model loops.
+    TOOL_MAX_STEPS = 3
+
+    # How many earlier messages the tool chooser sees.
+    TOOL_HISTORY_MESSAGES = 6
+
+    # Tool calls kept in the in-memory log.
+    TOOL_AUDIT_LIMIT = 200
+
+    # Optional JSONL file for the tool log. Empty means memory only.
+    # Example: PROJECT_ROOT / "memory" / "tool_calls.log"
+    TOOL_AUDIT_PATH = ""
+
+
+    # ==========================================
     # WEB SEARCH
     # ==========================================
 

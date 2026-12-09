@@ -13,7 +13,12 @@ class LLMClient:
         self.model = Settings.LLM_MODEL
         self.timeout = Settings.LLM_TIMEOUT
 
-    def generate(self, messages, temperature=0.7):
+    def chat(self, messages, temperature=0.7, tools=None, tool_choice="auto"):
+        """The full reply message from LM Studio.
+
+        With `tools`, the OpenAI tool list is sent too. The model may answer
+        with `tool_calls`; it never runs anything.
+        """
 
         url = f"{self.base_url}/chat/completions"
 
@@ -23,6 +28,10 @@ class LLMClient:
             "temperature": temperature,
             "stream": False
         }
+
+        if tools:
+            payload["tools"] = list(tools)
+            payload["tool_choice"] = tool_choice
 
         data = json.dumps(payload).encode("utf-8")
 
@@ -45,7 +54,12 @@ class LLMClient:
                     response.read().decode("utf-8")
                 )
 
-                return result["choices"][0]["message"]["content"]
+                message = result["choices"][0]["message"]
+
+                if not isinstance(message, dict):
+                    raise ValueError("missing message")
+
+                return message
 
         except urllib.error.HTTPError as error:
             error_details = error.read().decode(
@@ -66,3 +80,19 @@ class LLMClient:
             raise RuntimeError(
                 f"Invalid response received from LM Studio: {error}"
             ) from error
+
+    def generate(self, messages, temperature=0.7):
+        """The reply text only, as before."""
+
+        message = self.chat(messages, temperature)
+        content = message.get("content")
+
+        if isinstance(content, str):
+            return content
+
+        if message.get("tool_calls"):
+            return ""
+
+        raise RuntimeError(
+            "Invalid response received from LM Studio: no content"
+        )

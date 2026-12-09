@@ -21,6 +21,7 @@ from monitoring.commands import MonitorController
 from news.commands import NewsController
 from news.service import NewsService
 from tasks.controller import TaskController
+from tools.pipeline import ToolPipeline
 from weather.commands import WeatherController
 from websearch.commands import WebController
 from websearch.service import WebSearchService
@@ -54,6 +55,7 @@ class JARVIS:
         workflows=None,
         history=None,
         control=None,
+        tools=None,
     ):
 
         self.llm = LLMClient()
@@ -177,6 +179,16 @@ class JARVIS:
             self.control = ControlController(llm=self.llm)
         else:
             self.control = None
+
+        if tools is not None:
+            self.tool_system = tools
+        elif Settings.TOOL_SYSTEM_ENABLED:
+            # One registry and executor for typed and spoken requests. It
+            # starts empty, so normal answers are unchanged until tools are
+            # registered.
+            self.tool_system = ToolPipeline(llm=self.llm)
+        else:
+            self.tool_system = None
 
         if modifications is not None:
             self.modifications = modifications
@@ -333,6 +345,17 @@ class JARVIS:
 
             if task_reply is not None:
                 return task_reply
+
+        # The unified tool path runs after the local commands, so an action
+        # already known by a controller keeps its exact reply. The model may
+        # only ask for a registered tool; the executor checks and runs it.
+        if getattr(self, "tool_system", None) is not None:
+            tools_reply = self.tool_system.handle(
+                message, history=self.conversation[1:]
+            )
+
+            if tools_reply is not None:
+                return tools_reply
 
         detection = detect_language(message)
 

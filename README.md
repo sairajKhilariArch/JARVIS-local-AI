@@ -122,6 +122,8 @@ JARVIS aims to become a useful programming companion.
   changed, which approvals were given and which checks passed.
 - Control the computer: move the mouse, click, scroll, type text, press
   keys and shortcuts, and read the text on the screen with OCR.
+- Ask the local model for one checked tool. A small tool registry and one
+  executor check every name and argument before anything runs.
 
 ## 🧠 6. Memory and Context
 
