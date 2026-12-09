@@ -65,6 +65,8 @@ CODE_TERMS = frozenset((
     "function", "class", "module", "script", "program", "code", "endpoint",
     "api", "example", "calculator", "component", "database", "connection",
     "method", "snippet", "file", "route", "handler", "validator",
+    "system", "login", "auth", "authentication", "application", "service",
+    "page", "form", "account", "signup",
 ))
 
 STOPWORDS = frozenset((
@@ -313,6 +315,58 @@ def strip_fences(code):
     return text.strip("\n")
 
 
+def select_project_files(service, root, instruction, limit=None, report=None):
+    """The project files that best match one request."""
+
+    from pathlib import Path
+
+    limit = limit if limit is not None else Settings.PROJECT_CODE_CONTEXT_FILES
+    root = Path(root)
+
+    words = {
+        word for word in re.findall(r"[a-z]{3,}", str(instruction).lower())
+        if word not in STOPWORDS
+    }
+
+    try:
+        files = service.scanner.scan(root).files
+    except ProjectError:
+        return ()
+
+    scored = []
+
+    for info in files:
+        if info.skipped:
+            continue
+
+        if info.language in ("", "Text") and not info.is_config:
+            continue
+
+        haystack = (
+            info.relative_path + " " + " ".join(info.functions)
+            + " " + " ".join(info.classes)
+        ).lower()
+        score = sum(1 for word in words if word in haystack)
+
+        if score:
+            scored.append((score, info))
+
+    scored.sort(key=lambda item: (-item[0], item[1].relative_path))
+    chosen = [info for _score, info in scored[:limit]]
+
+    if not chosen and report is not None:
+        for relative in report.entry_points[:limit]:
+            info = next(
+                (item for item in files if item.relative_path == relative),
+                None,
+            )
+
+            if info is not None:
+                chosen.append(info)
+
+    return tuple(chosen)
+
+
 def find_secret(code):
     """The kind of secret found in the code, or ''."""
 
@@ -469,44 +523,11 @@ class CodeGenerator:
             return (), ""
 
         root = Path(report.location)
-        words = {
-            word for word in re.findall(r"[a-z]{3,}", instruction.lower())
-            if word not in STOPWORDS
-        }
-
-        scored = []
-
-        try:
-            files = self.service.scanner.scan(root).files
-        except ProjectError:
-            return (), ""
-
-        for info in files:
-            if info.skipped:
-                continue
-
-            if info.language in ("", "Text") and not info.is_config:
-                continue
-
-            haystack = (info.relative_path + " " + " ".join(info.functions)
-                        + " " + " ".join(info.classes)).lower()
-            score = sum(1 for word in words if word in haystack)
-
-            if score:
-                scored.append((score, info))
-
-        scored.sort(key=lambda item: (-item[0], item[1].relative_path))
-        chosen = [info for _score, info in scored[: Settings.PROJECT_CODE_CONTEXT_FILES]]
-
-        if not chosen:
-            for relative in report.entry_points[: Settings.PROJECT_CODE_CONTEXT_FILES]:
-                info = next(
-                    (item for item in files
-                     if item.relative_path == relative), None
-                )
-
-                if info is not None:
-                    chosen.append(info)
+        chosen = list(
+            select_project_files(
+                self.service, root, instruction, report=report
+            )
+        )
 
         excerpts = []
         budget = Settings.PROJECT_CODE_CONTEXT_CHARS

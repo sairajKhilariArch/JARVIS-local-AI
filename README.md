@@ -114,6 +114,8 @@ JARVIS aims to become a useful programming companion.
 - Help debug errors.
 - Generate code that fits the current project, for review only.
 - Propose changes to project files, show a diff, and apply them only after approval (with backups and rollback).
+- Run a whole development task as a planned workflow: understand, inspect, plan, generate, propose, approve, verify.
+- Check a changed file and offer to run the project tests inside a Docker sandbox, only after you approve.
 - Assist with programming tasks.
 - Support software development workflows.
 

@@ -11,3 +11,15 @@ class ModificationError(ProjectError):
 
 class StaleProposalError(ModificationError):
     """The file changed after the proposal was made."""
+
+
+class WorkflowError(ProjectError):
+    """A development workflow cannot be planned or continued."""
+
+
+class ValidationError(ProjectError):
+    """Code cannot be validated or tested safely."""
+
+
+class SandboxUnavailable(ValidationError):
+    """No safe sandbox is available, so tests cannot run."""

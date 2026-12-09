@@ -8,6 +8,7 @@ from config.settings import Settings
 from development.code_commands import CodeController
 from development.commands import ProjectController
 from development.modification_commands import ModificationController
+from development.workflow_commands import WorkflowController
 from language.detector import detect_language
 from language.prompts import (
     CLARIFICATION_MESSAGE,
@@ -48,6 +49,7 @@ class JARVIS:
         projects=None,
         code=None,
         modifications=None,
+        workflows=None,
     ):
 
         self.llm = LLMClient()
@@ -145,6 +147,14 @@ class JARVIS:
         else:
             self.code = None
 
+        if workflows is not None:
+            self.workflows = workflows
+        elif Settings.WORKFLOW_ENABLED:
+            # A workflow plans the stages and stops for approval.
+            self.workflows = WorkflowController(llm=self.llm)
+        else:
+            self.workflows = None
+
         if modifications is not None:
             self.modifications = modifications
         elif Settings.MODIFICATION_ENABLED:
@@ -180,6 +190,15 @@ class JARVIS:
         ]
 
     def ask(self, message):
+
+        # A development workflow plans the whole task and stops for
+        # approval. It runs first so "run the tests" is not taken for an
+        # application launch.
+        if getattr(self, "workflows", None) is not None:
+            workflow_reply = self.workflows.handle(message)
+
+            if workflow_reply is not None:
+                return workflow_reply
 
         # Clipboard commands are answered locally and never reach the LLM,
         # so clipboard text is never sent to the language model by itself.

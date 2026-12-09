@@ -121,6 +121,14 @@ JARVIS can write one file of code for review, using the selected project's langu
 
 JARVIS can change one existing project file. It first shows a proposal with a diff, and writes only after a clear approval. Every applied change has a backup and a history entry, and it can be rolled back. See section 21.
 
+### Development workflows
+
+A single request such as "start a workflow to add a login system" becomes an ordered workflow. JARVIS plans the stages, reuses the development engines, shows the plan and the diff, and stops for approval before any file is written. See section 22.
+
+### Testing and validation
+
+After an approved change, JARVIS runs static checks and offers the project tests. Tests run only in a Docker sandbox with no network, and only after a second, explicit approval. See section 23.
+
 ## 5. How the system works
 
 A typical voice request follows this sequence:
@@ -811,6 +819,160 @@ Say "rollback app/calculator.py" or "restore app/calculator.py from backup <id>"
 - The model may return poor code. Review the diff before you approve.
 - Word matching chooses the file. A file with the same name in two folders needs the folder name.
 - The approval flow is text based. A spoken "apply" works through the same commands.
+
+## 22. Development workflow orchestration
+
+A workflow connects the existing engines into one ordered task. It is an orchestration layer only; it does not copy any engine logic.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `development/workflow.py` | Workflow state, stage names and the state text |
+| `development/workflow_plan.py` | Turns a request into a plan: intent, project, file, risks |
+| `development/workflow_engine.py` | Runs the stages, stops for approval, applies, verifies |
+| `development/workflow_commands.py` | Command parsing and the reply text |
+| `tests/test_workflow.py` | Automated tests with a fake model |
+
+### Stages
+
+Analysis only:
+
+1. understand the project
+2. identify the language and frameworks
+3. inspect the relevant files
+4. find existing code
+5. prepare the implementation plan
+
+Creating a new file adds:
+
+6. generate the code
+7. prepare the change for approval
+8. show the plan and the changes
+9. apply the approved change
+10. verify the result
+
+Changing an existing file uses the same list without step 6.
+
+### How the components communicate
+
+- The planner calls `ProjectService.analyze` and `ProjectService.scanner`.
+- Related files come from `select_project_files` in the code generation engine.
+- A new file is made by `CodeGenerator.generate`, then `CodeModifier.prepare`.
+- An existing file is changed by `CodeModifier.propose`.
+- Approval calls `CodeModifier.apply`, which checks the file, writes a backup and applies the change.
+- Verification reads the file back and compares it with the approved text.
+- No engine is duplicated and no code is run.
+
+### State
+
+Each workflow has an id, the request, the project, the language, the target file, the inspected files, the plan and stages, the completed and pending stages, the proposal, the approval state, warnings, errors and the result. Use "workflow status" to see it.
+
+A workflow is in one of these states: `planning`, `awaiting_approval`, `completed`, `rejected`, `cancelled` or `failed`.
+
+### Commands
+
+```text
+start a workflow to add a login system
+start a workflow to fix a bug in app/calculator.py
+start a workflow to explain how authentication works
+workflow status
+approve the workflow
+confirm approve the workflow   (for a critical file)
+reject the workflow
+cancel the workflow
+resume the workflow
+revise the workflow: add tests instead
+```
+
+### Approval
+
+- The plan and the full diff are shown before anything is written.
+- No file is written without "approve the workflow".
+- Reject and cancel leave every file as it was.
+- The approval applies only to the proposal that was shown.
+- If the file changed after the proposal, approval fails and the workflow stops. Start a new workflow for a fresh proposal.
+- A critical file needs the word "confirm".
+
+### Errors
+
+A missing project, a missing file, an unsupported language, a model failure, a bad model answer, a stale proposal and a write failure all produce a clear message. The workflow keeps its state and lists the failure under Errors. After a model or generation failure you can say "resume the workflow"; the remaining stages run again.
+
+### Limits
+
+- One workflow runs at a time. Workflows are kept in memory, so a JARVIS restart loses an unapproved workflow.
+- One file per workflow.
+- The workflow never runs the code and never installs a dependency.
+- The plan is rule based, not a second model call.
+- The approval command is text based. A spoken "approve the workflow" uses the same path.
+
+## 23. Testing and validation engine
+
+After a change is applied, JARVIS checks the new file and offers to run the project tests. Nothing is executed on this computer directly.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `development/validation.py` | Static checks: syntax, imports, risky calls, structure, secrets |
+| `development/test_discovery.py` | Test files and a fixed test command |
+| `development/sandbox.py` | Sandbox detection, project copy, Docker arguments |
+| `development/test_runner.py` | Approval check, safe run, output parsing |
+| `development/validation_report.py` | Check and test report objects |
+| `tests/test_validation.py` | Automated tests with mocks |
+
+### Static checks
+
+- Python syntax: the file is compiled in memory. The code is not run.
+- Imports: each import is compared with the standard library, the project files and the dependency files. An unknown import is a warning.
+- Risky calls: `eval`, `exec`, `compile`, `__import__` and `os.system` style calls are warnings. The code is never run.
+- Structure: an empty file fails. Other languages get a bracket-balance check only, and the report says "basic check only".
+- Secrets: a hard-coded key, password or token fails the check.
+- Lint: a tool such as `ruff` is detected but not run in this step.
+
+### Supported test frameworks
+
+| Project | Framework | Support |
+| --- | --- | --- |
+| Python with a `tests` folder | `unittest` | Runs in the sandbox |
+| Python with pytest configuration | `pytest` | Runs if the image has pytest |
+| Node, Rust, Go | npm, cargo, go | Found but not run |
+| Anything else | none | Not tested |
+
+A command is used only from a fixed allowlist: `python -m unittest ...` or `python -m pytest ...`. A command from a model or from a project file is never used.
+
+### Sandbox design and limits
+
+Tests run inside a Docker container:
+
+- a temporary copy of the project is mounted at `/work`;
+- the network is off (`--network none`);
+- memory is limited to 512 MB, one CPU and 128 processes;
+- a run is stopped after `VALIDATION_TIMEOUT` seconds (default 120);
+- the environment has no tokens or keys;
+- the copy is deleted after the run, and the original project is never mounted.
+
+This is a container, not a full operating-system sandbox. The Docker service must be installed and running on the computer. If it is not, JARVIS reports **blocked for safety** and keeps the static checks. A subprocess with a timeout is not used as a fake sandbox.
+
+### Approval workflow
+
+1. You approve the code change.
+2. JARVIS applies it, checks the file on disk and runs the static checks.
+3. JARVIS lists the tests it found.
+4. You say "run the tests" or "skip the tests".
+5. The tests run in the sandbox, and the report is shown.
+
+### Report format
+
+The report shows the project, the files, the methods used, every check with its result, the test command and counts, the output tail, the environment and the final status. The status is one of: passed, failed, partially validated, not tested or blocked for safety. The text also says in plain words what the result does and does not prove.
+
+### Unsupported environments
+
+- No Docker: static checks only.
+- No tests: the workflow finishes after the static checks.
+- Non-Python tests: found and reported, not run.
+- Lint tools: not run in this step.
+- A failed validation never changes a file. Ask for a correction; JARVIS waits for a new workflow.
 
 ---
 

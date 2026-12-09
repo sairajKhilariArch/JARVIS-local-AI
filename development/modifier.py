@@ -200,6 +200,80 @@ class CodeModifier:
         return proposal
 
     # ------------------------------------------------------------------
+    # proposal from code made elsewhere (workflow orchestration)
+    # ------------------------------------------------------------------
+
+    def prepare(self, instruction, project_path, file_name, code,
+                reason="", explanation="", impact="", risks=()):
+        """A proposal from code that was already generated."""
+
+        text = " ".join(str(instruction or "").split())
+
+        if not str(code or "").strip():
+            raise ModificationError("There is no new code to propose.")
+
+        report = self.service.analyze(project_path)
+        root = Path(report.location).resolve()
+        name = str(file_name or "").strip()
+
+        if not name:
+            raise ModificationError(
+                "I need a file name for the new code."
+            )
+
+        creation = not self._exists(root, name)
+        target = (
+            self._new_path(root, name)
+            if creation
+            else self._resolve_named(root, name)
+        )
+        relative = target.relative_to(root).as_posix()
+        self._guard(relative, target)
+
+        original = "" if creation else read_text_file(target)
+        proposed = strip_fences(code)
+
+        if find_secret(proposed):
+            raise ModificationError(
+                "I will not put a hard-coded secret into a file."
+            )
+
+        proposed = self._normalize(proposed, original)
+
+        if not creation and proposed.strip() == original.strip():
+            raise ModificationError(
+                "The new code is the same as the current file, so there is "
+                "nothing to apply."
+            )
+
+        proposal = ModificationProposal(
+            id=self._new_id(),
+            project=report.name,
+            location=str(root),
+            relative_path=relative,
+            instruction=text or f"Create {name}",
+            original=original,
+            proposed=proposed,
+            reason=self._text(reason, 300),
+            explanation=self._text(explanation, 600),
+            impact=self._text(impact, 300),
+            risks=self._risks(risks),
+            created_at=time.time(),
+            critical=self._critical(relative),
+            creation=creation,
+        )
+
+        self.proposals[proposal.id] = proposal
+
+        return proposal
+
+    def _exists(self, root, name):
+        try:
+            return self._new_path(root, name).exists()
+        except ModificationError:
+            return True
+
+    # ------------------------------------------------------------------
     # apply
     # ------------------------------------------------------------------
 

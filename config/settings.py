@@ -263,6 +263,33 @@ class Settings:
 
 
     # ==========================================
+    # TESTING AND VALIDATION
+    # ==========================================
+
+    # Allow static checks and sandboxed test runs after an approved change.
+    VALIDATION_ENABLED = True
+
+    # Tests run only inside a Docker container. "none" keeps tests off and
+    # leaves static checks only. A subprocess on this computer is not a
+    # sandbox and is never used.
+    VALIDATION_SANDBOX = "docker"
+    VALIDATION_DOCKER_IMAGE = "python:3.12-slim"
+
+    # Seconds before a test run is stopped.
+    VALIDATION_TIMEOUT = 120
+
+
+    # ==========================================
+    # DEVELOPMENT WORKFLOWS
+    # ==========================================
+
+    # Allow "start a workflow to add a login system" style requests.
+    # A workflow plans the stages, reuses the development engines, and
+    # stops for approval before any file is written.
+    WORKFLOW_ENABLED = True
+
+
+    # ==========================================
     # CODE MODIFICATION (APPROVAL REQUIRED)
     # ==========================================
 
