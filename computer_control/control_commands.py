@@ -72,10 +72,61 @@ NAME_PREFIX = re.compile(
 )
 
 
+POLITE_PREFIX = re.compile(
+    r"^(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"|please\s+|kindly\s+|i\s+want\s+you\s+to\s+"
+    r"|i\s+need\s+you\s+to\s+)+\s*",
+    re.IGNORECASE,
+)
+
+CORNER_WORD_MAP = {
+    "upper": "top",
+    "lower": "bottom",
+    "centre": "center",
+    "middle": "center",
+    "top": "top",
+    "bottom": "bottom",
+    "left": "left",
+    "right": "right",
+    "center": "center",
+}
+
+
 def strip_name(text):
     """'Jarvis, move the mouse' -> 'move the mouse'."""
 
     return NAME_PREFIX.sub("", str(text or "").strip())
+
+
+def strip_polite(text):
+    """'Can you move the mouse' -> 'move the mouse'."""
+
+    return POLITE_PREFIX.sub("", str(text or "").strip()).strip()
+
+
+def normalize_corner(value):
+    """'right bottom corner' / 'lower-right' -> 'bottom right'."""
+
+    words = str(value or "").lower().replace("-", " ").split()
+    words = [
+        CORNER_WORD_MAP.get(word, word) for word in words
+        if word not in ("corner", "of", "the", "screen")
+    ]
+
+    if "center" in words:
+        return "center"
+
+    vertical = next(
+        (word for word in words if word in ("top", "bottom")), None
+    )
+    horizontal = next(
+        (word for word in words if word in ("left", "right")), None
+    )
+
+    if vertical and horizontal:
+        return f"{vertical} {horizontal}"
+
+    return None
 
 
 def _clean(message):
@@ -108,18 +159,23 @@ MOVE = (
         r"^(?:move|put|place|take|bring|send)\s+(?:the\s+|my\s+)?"
         r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer|arrow)"
         r"\s+(?:to|into|in|at)\s+(?:the\s+)?"
-        r"(?P<corner>top[\s-]*(?:right|left)|bottom[\s-]*(?:right|left)|"
-        r"cent(?:er|re)|middle)"
-        r"(?:\s+corner)?(?:\s+of\s+(?:the\s+)?screen)?\s*$",
+                    r"(?P<corner>(?:top|bottom|upper|lower|left|right|"
+            r"cent(?:er|re)|middle)"
+            r"(?:[\s-]+(?:top|bottom|upper|lower|left|right|"
+            r"cent(?:er|re)))*)"
+            r"(?:\s+corner)?(?:\s+of\s+(?:the\s+)?screen)?\s*$",
         re.IGNORECASE,
     ),
     re.compile(
         r"^(?:move|put|place|take|bring|send)\s+(?:the\s+|my\s+)?"
         r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer|arrow)?\s*"
         r"(?:to|into|in|at)\s+(?:the\s+)?"
-        r"(?P<corner>top[\s-]*(?:right|left)|bottom[\s-]*(?:right|left)|"
-        r"cent(?:er|re)(?:\s+of\s+(?:the\s+)?screen)?)\s*"
-        r"(?:corner)?\s*$",
+                    r"(?P<corner>(?:top|bottom|upper|lower|left|right|"
+            r"cent(?:er|re)|middle)"
+            r"(?:[\s-]+(?:top|bottom|upper|lower|left|right|"
+            r"cent(?:er|re)))*)"
+            r"(?:\s+of\s+(?:the\s+)?screen)?\s*"
+            r"(?:corner)?\s*$",
         re.IGNORECASE,
     ),
     re.compile(
@@ -175,6 +231,10 @@ CLICK = (
         r"(?:\s+(?:at|on|in)\s+" + POINT + r")?\s*$",
         re.IGNORECASE,
     ),
+    re.compile(
+        r"^(?P<button>left|right|middle)[\s-]+click\s*[.!?]*$",
+        re.IGNORECASE,
+    ),
 )
 
 SCROLL = (
@@ -189,6 +249,15 @@ SCROLL = (
         r"(?P<direction>up|down)(?:\s+(?:by\s+)?(?P<amount>\d{1,2}))?\s*$",
         re.IGNORECASE,
     ),
+)
+
+TYPE_IN_APP = re.compile(
+    r"^(?:type|type\s+out|enter|write)\s+"
+    r"(?:this\s+|the\s+|following\s+)?(?:text\s+|words?\s+)?"
+    r"(?:\"(?P<quoted>[^\"]+)\"|(?P<text>.+?))\s+"
+    r"(?:in|into|inside|on|to)\s+(?:the\s+|my\s+)?"
+    r"(?P<app>[\w .+#&-]{1,60}?)\s*[.!?]*$",
+    re.IGNORECASE,
 )
 
 TYPE = (
@@ -264,6 +333,10 @@ READ_SCREEN = (
         r"|what\s+(?:can|do)\s+you\s+see(?:\s+on\s+(?:the\s+|my\s+)?screen)?"
         r"|read\s+(?:the\s+|my\s+)?screen"
         r"|read\s+(?:what(?:'s|\s+is)\s+on\s+)?(?:the\s+|my\s+)?screen"
+        r"|(?:can|could)\s+you\s+(?:see|read)\s+(?:the\s+|my\s+)?screen\s*"
+        r"(?:right\s+now|now)?"
+        r"|(?:see|check)\s+(?:the\s+|my\s+)?screen\s*"
+        r"(?:right\s+now|now)?"
         r"|(?:take|capture|grab)\s+(?:a\s+)?screenshot(?:\s+of\s+(?:the\s+|my\s+)?screen)?"
         r"|describe\s+(?:the\s+|my\s+)?screen"
         r"|what\s+does\s+(?:the\s+|my\s+)?screen\s+say)\s*$",
@@ -312,10 +385,44 @@ CONTROL_WORDS = frozenset((
 ))
 
 
+SEQUENCE_SPLIT = re.compile(
+    r"\s*(?:\?|!|\.)?\s*(?:if\s+so,?|and\s+then|then|and\s+also)\s+"
+    r"|\s+and\s+(?=(?:type|move|click|scroll|read|open|focus|switch|see)\b)",
+    re.IGNORECASE,
+)
+
+
+def parse_control_sequence(text):
+    """Two or more control commands in one sentence, or None."""
+
+    message = _sentence(strip_polite(strip_name(text)))
+
+    if not message:
+        return None
+
+    parts = [part.strip() for part in SEQUENCE_SPLIT.split(message)]
+    parts = [part for part in parts if part]
+
+    if len(parts) < 2:
+        return None
+
+    commands = []
+
+    for part in parts:
+        command = parse_control_command(part)
+
+        if command is None:
+            return None
+
+        commands.append(command)
+
+    return commands
+
+
 def parse_control_command(text):
     """A computer-control command, or None for every other sentence."""
 
-    message = _sentence(strip_name(text))
+    message = _sentence(strip_polite(strip_name(text)))
 
     if not message:
         return None
@@ -327,13 +434,15 @@ def parse_control_command(text):
             continue
 
         if "corner" in match.groupdict() and match.group("corner"):
-            corner = " ".join(
-                match.group("corner").lower().replace("-", " ").split()
-            )
-            return {
-                "tool": "move_mouse_to_corner",
-                "arguments": {"corner": corner},
-            }
+            corner = normalize_corner(match.group("corner"))
+
+            if corner is not None:
+                return {
+                    "tool": "move_mouse_to_corner",
+                    "arguments": {"corner": corner},
+                }
+
+            continue
 
         if match.groupdict().get("x") is not None:
             return {
@@ -395,6 +504,21 @@ def parse_control_command(text):
     for pattern, keys in SHORTCUTS:
         if pattern.match(message):
             return {"tool": "hotkey", "arguments": {"keys": keys}}
+
+    match = TYPE_IN_APP.match(message)
+
+    if match is not None:
+        value = match.groupdict().get("quoted") or match.groupdict().get(
+            "text"
+        )
+        value = str(value or "").strip()
+        application = str(match.group("app") or "").strip()
+
+        if value and application:
+            return {
+                "tool": "type_text_in_application",
+                "arguments": {"text": value, "application": application},
+            }
 
     for pattern in TYPE:
         match = pattern.match(message)
@@ -481,6 +605,18 @@ def is_capability_question(text):
     return CAPABILITY.match(_sentence(strip_name(text))) is not None
 
 
+FILE_OR_FOLDER_WORDS = frozenset((
+    "file", "files", "folder", "folders", "directory", "directories",
+    "downloads", "desktop", "pictures", "documents",
+))
+
+
+def _names_file_or_folder(text):
+    words = set(re.findall(r"[a-z]+", str(text or "").lower()))
+
+    return bool(words & FILE_OR_FOLDER_WORDS)
+
+
 UNIFIED_TOOLS = frozenset((
     "move_mouse",
     "move_mouse_to_corner",
@@ -489,6 +625,8 @@ UNIFIED_TOOLS = frozenset((
     "mouse_position",
     "screen_size",
     "type_text",
+    "type_text_in_application",
+    "focus_application",
     "press_key",
     "hotkey",
 ))
@@ -551,6 +689,11 @@ class ControlController:
         if not Settings.COMPUTER_CONTROL_ENABLED:
             return None
 
+        sequence = parse_control_sequence(message)
+
+        if sequence is not None:
+            return self._run_sequence(sequence)
+
         command = parse_control_command(message)
 
         if command is not None:
@@ -562,6 +705,14 @@ class ControlController:
 
             return self._run(command)
 
+        # A real capability question gets an explanation, never an action.
+        # A sentence that names a file or folder is a request, not a
+        # capability question, so the file controller can answer it.
+        if is_capability_question(message) and not _names_file_or_folder(
+            message
+        ):
+            return CAPABILITY_REPLY
+
         # With the unified executor, a loose request goes to the shared tool
         # pipeline later, so the model selects from the registered tools.
         if (
@@ -569,7 +720,6 @@ class ControlController:
             and self.llm is not None
             and self.executor is None
             and looks_like_control_request(message)
-            and not is_capability_question(message)
         ):
             model_command = self._choose_tool(message)
 
@@ -578,10 +728,102 @@ class ControlController:
 
             return CLARIFICATION
 
-        if is_capability_question(message):
-            return CAPABILITY_REPLY
-
         return None
+
+    # ------------------------------------------------------------------
+
+    def _run_sequence(self, commands):
+        """Run actions in order and stop at the first failure."""
+
+        replies = []
+        total = len(commands)
+
+        for index, command in enumerate(commands):
+            ok, reply = self._run_step(command)
+
+            if reply:
+                replies.append(reply)
+
+            if not ok:
+                if self.pending is not None and index < total - 1:
+                    # A confirmation is waiting. Keep the other steps for
+                    # after the answer.
+                    self.pending["sequence_rest"] = commands[index + 1:]
+                elif index < total - 1:
+                    replies.append("I stopped because that action failed.")
+                break
+
+        return "\n".join(replies)
+
+    def _run_step(self, command):
+        """(ok, reply) for one step of a multi-action request."""
+
+        name = command.get("tool")
+        arguments = command.get("arguments") or {}
+        question = command.get("question") or ""
+
+        if name == "read_screen":
+            return self._screen_step(question)
+
+        if self.executor is not None:
+            try:
+                call = self._unified_call(name, arguments)
+            except ControlError as error:
+                return False, str(error)
+
+            if call is not None and self.executor.registry.has(call[0]):
+                result = self.executor.execute(call[0], call[1])
+
+                return result.ok, result.message
+
+        try:
+            _spec, result = self.registry.execute(name, arguments)
+        except (
+            NeedsConfirmation, ToolError, ControlError, ControlUnavailable,
+            OcrUnavailable,
+        ) as error:
+            return False, str(error)
+
+        return True, str(result.get("message") or "Done.")
+
+    def _screen_step(self, question):
+        """Read the screen for a multi-action request."""
+
+        if (
+            self.executor is not None
+            and self.executor.registry.has("extract_screen_text")
+        ):
+            result = self.executor.execute("extract_screen_text", {})
+
+            if result.needs_confirmation:
+                self.pending = {
+                    "executor": True,
+                    "tool": "extract_screen_text",
+                    "arguments": {},
+                    "screen": True,
+                    "question": question,
+                }
+
+                return False, result.message
+
+            if not result.ok:
+                return False, result.message
+
+            return True, self._explain_screen(
+                (result.data or {}).get("text", ""), question
+            )
+
+        try:
+            _spec, result = self.registry.execute("read_screen", {})
+        except (
+            NeedsConfirmation, ToolError, ControlError, ControlUnavailable,
+            OcrUnavailable,
+        ) as error:
+            return False, str(error)
+
+        return True, self._explain_screen(
+            (result.get("data") or {}).get("text", ""), question
+        )
 
     # ------------------------------------------------------------------
 
@@ -721,6 +963,17 @@ class ControlController:
         if name == "type_text":
             return "type_text", {"text": arguments.get("text") or ""}
 
+        if name == "type_text_in_application":
+            return "type_text_in_application", {
+                "text": arguments.get("text") or "",
+                "application": arguments.get("application") or "",
+            }
+
+        if name == "focus_application":
+            return "focus_application", {
+                "application": arguments.get("application") or "",
+            }
+
         if name == "press_key":
             return "press_key", {"key": arguments.get("key") or ""}
 
@@ -752,10 +1005,18 @@ class ControlController:
                 )
 
                 if command.get("screen") and result.ok:
-                    return self._explain_screen(
+                    reply = self._explain_screen(
                         (result.data or {}).get("text", ""),
                         command.get("question") or "",
                     )
+                    rest = command.get("sequence_rest") or []
+
+                    if rest:
+                        more = self._run_sequence(rest)
+
+                        return reply + ("\n" + more if more else "")
+
+                    return reply
 
                 return result.message
 

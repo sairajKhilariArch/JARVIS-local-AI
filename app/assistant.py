@@ -9,8 +9,11 @@ from computer_control.mouse import MouseControl
 from computer_control.ocr import OcrEngine
 from computer_control.screen import ScreenCapture
 from computer_control.screen_toolset import build_screen_registry
+from computer_control.app_focus import AppFocus
+from computer_control.app_toolset import build_application_registry
 from computer_control.toolset import build_mouse_keyboard_registry
 from computer_control.file_commands import FileController
+from computer_control.file_toolset import build_file_registry
 from computer_control.launch_commands import LaunchController
 from computer_control.system_commands import SystemController
 from computer_control.window_commands import WindowController
@@ -29,6 +32,7 @@ from language.prompts import (
 from monitoring.commands import MonitorController
 from news.commands import NewsController
 from news.service import NewsService
+from app.model_commands import ModelController
 from tasks.controller import TaskController
 from weather.service import WeatherService
 from weather.toolset import build_weather_registry, looks_like_weather_request
@@ -79,6 +83,7 @@ class JARVIS:
         history=None,
         control=None,
         tools=None,
+        model_info=None,
     ):
 
         self.llm = LLMClient()
@@ -188,12 +193,22 @@ class JARVIS:
             self.screen_capture = None
             self.ocr_engine = None
 
+            self.app_focus = None
+
             if Settings.COMPUTER_CONTROL_ENABLED:
                 self.mouse_control = MouseControl()
                 self.keyboard_control = KeyboardControl()
                 build_mouse_keyboard_registry(
                     registry,
                     mouse=self.mouse_control,
+                    keyboard=self.keyboard_control,
+                )
+
+                # Typing in an application needs a verified target window.
+                self.app_focus = AppFocus()
+                build_application_registry(
+                    registry,
+                    focus=self.app_focus,
                     keyboard=self.keyboard_control,
                 )
 
@@ -213,6 +228,14 @@ class JARVIS:
                 build_weather_registry(
                     registry, service=self.weather_service
                 )
+
+            if Settings.FILE_MANAGEMENT_ENABLED:
+                file_manager = getattr(
+                    getattr(self, "files", None), "files", None
+                )
+
+                if file_manager is not None:
+                    build_file_registry(registry, manager=file_manager)
 
             self.web_service = None
 
@@ -303,6 +326,11 @@ class JARVIS:
             )
         else:
             self.tasks = None
+
+        # Model identity answers come from the real configuration.
+        self.model_info = (
+            model_info if model_info is not None else ModelController()
+        )
 
         # The reply language follows the latest message. The history itself
         # is kept, so a language switch does not lose the conversation.
@@ -400,6 +428,13 @@ class JARVIS:
 
             if window_reply is not None:
                 return window_reply
+
+        # "Which model are you using?" reads the real configuration.
+        if getattr(self, "model_info", None) is not None:
+            model_reply = self.model_info.handle(message)
+
+            if model_reply is not None:
+                return model_reply
 
         # Weather and news answers are built from retrieved data only.
         if self.weather is not None:

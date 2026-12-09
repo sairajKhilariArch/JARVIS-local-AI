@@ -8,7 +8,7 @@ FileManager, which refuses paths outside the allowed folders.
 import re
 from pathlib import Path
 
-from computer_control.files import FileAccessError, FileManager
+from computer_control.files import FileAccessError, FileManager, known_folder
 
 
 AFFIRMATIVE = frozenset((
@@ -76,15 +76,42 @@ MKDIR_COMMAND = re.compile(
 )
 
 LIST_COMMAND = re.compile(
-    r"^(?:list|show)\s+(?:me\s+)?(?:the\s+)?(?:files|folders|contents)"
-    r"\s*(?:in|inside|of)?\s*(.*)$",
+    r"^(?:list|show|see|display|view|read)\s+(?:me\s+)?(?:all\s+)?"
+    r"(?:the\s+)?(?:files|folders|contents|items)"
+    r"\s*(?:in|inside|of|under)?\s*(.*)$",
+    re.IGNORECASE,
+)
+
+LIST_NAMED_FOLDER = re.compile(
+    r"^(?:list|show|see)\s+(?:me\s+)?(?:my\s+|the\s+)?(.+?)\s+"
+    r"(?:files|folders|contents)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+LIST_SHORT = re.compile(
+    r"^(?:list|show|see)\s+(?:me\s+)?(?:my\s+|the\s+)?(.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
 
 LIST_WHATS_IN = re.compile(
-    r"^what(?:'s|\s+is)\s+in\s+(?:my\s+|the\s+)?(.+?)\s*[.!?]*$",
+    r"^(?:what(?:'s|\s+is)\s+in|what\s+files\s+are\s+in|"
+    r"which\s+files\s+are\s+in|what\s+is\s+inside)\s+"
+    r"(?:my\s+|the\s+)?(.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
+
+REQUEST_PREFIX = re.compile(
+    r"^(?:please\s+|hey\s+jarvis[\s,]*|jarvis[\s,]*)*"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?"
+    r"(?:also\s+)?|i\s+want\s+you\s+to\s+|i\s+need\s+you\s+to\s+)?",
+    re.IGNORECASE,
+)
+
+
+def strip_request_prefix(text):
+    """Remove 'can you', 'please' and the name from a request."""
+
+    return REQUEST_PREFIX.sub("", str(text or "").strip()).strip()
 
 OPEN_COMMAND = re.compile(
     r"^(?:open|show)\s+(?:me\s+)?(?:my\s+|the\s+)?(.+?)\s*[.!?]*$",
@@ -210,16 +237,33 @@ def _parse_search(text):
 
 def _parse_list(text):
 
-    match = LIST_COMMAND.match(text.strip())
+    message = text.strip()
+
+    match = LIST_COMMAND.match(message)
 
     if match is not None:
         folder = _clean(match.group(1))
         return {"action": "list", "folder": folder or None}
 
-    match = LIST_WHATS_IN.match(text.strip())
+    match = LIST_WHATS_IN.match(message)
 
     if match is not None:
         return {"action": "list", "folder": _clean(match.group(1))}
+
+    match = LIST_NAMED_FOLDER.match(message)
+
+    if match is not None:
+        return {"action": "list", "folder": _clean(match.group(1))}
+
+    match = LIST_SHORT.match(message)
+
+    if match is not None:
+        target = _clean(match.group(1))
+
+        if target.lower().endswith(("folder", "directory")) or known_folder(
+            target
+        ) is not None:
+            return {"action": "list", "folder": target}
 
     return None
 
@@ -288,7 +332,7 @@ def _parse_open(text):
 def parse_file_command(text):
     """A file command description, or None for every other sentence."""
 
-    message = str(text or "").strip()
+    message = strip_request_prefix(str(text or "").strip())
 
     if not message:
         return None
@@ -298,8 +342,15 @@ def parse_file_command(text):
     if lowered.startswith(SEARCH_PREFIXES):
         return _parse_search(message)
 
-    if lowered.startswith(("list ", "show files", "show folders", "what's in ", "what is in ")):
-        return _parse_list(message)
+    if lowered.startswith((
+        "list ", "show ", "see ", "view ", "display ", "read ",
+        "what files", "which files", "what's in ", "what is in ",
+        "what is inside",
+    )):
+        listing = _parse_list(message)
+
+        if listing is not None:
+            return listing
 
     if lowered.startswith(("create ", "make ", "new ")) and "folder" in lowered:
         return _parse_mkdir(message)

@@ -43,6 +43,13 @@ class WindowManager:
 
         return list(self.backend.list_windows())
 
+    def foreground(self):
+        """The window in front, or None when Windows does not report it."""
+
+        getter = getattr(self.backend, "foreground", None)
+
+        return getter() if getter is not None else None
+
     def focus(self, window):
         self.backend.focus(window)
 

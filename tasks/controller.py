@@ -29,9 +29,9 @@ REQUEST_STARTS = (
 )
 
 UNSUPPORTED = (
-    "I cannot do that yet. I can open applications and websites, work with "
-    "files, the clipboard and windows, control volume and brightness, and "
-    "report system information."
+    "I could not understand that as an action I can run. Please say the "
+    "action and the target, for example: open Downloads, or move the mouse "
+    "to 500, 300."
 )
 
 

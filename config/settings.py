@@ -17,6 +17,9 @@ class Settings:
     LLM_MODEL = "granite-4.2-8b"
     LLM_TIMEOUT = 180
 
+    # Seconds allowed when JARVIS asks LM Studio which models it serves.
+    LM_STUDIO_STATUS_TIMEOUT = 2
+
 
     # ==========================================
     # SPEECH RECOGNITION - WHISPER
@@ -143,12 +146,17 @@ class Settings:
 
     # JARVIS may only read and change files inside these folders.
     # The first entry is where new folders are created.
+    # The folder that holds the projects. It is the real parent of this
+    # project, so "open the programming folder" uses an existing path.
+    PROJECT_WORKSPACE_DIRECTORY = PROJECT_ROOT.parent
+
     FILE_ALLOWED_DIRECTORIES = (
         Path.home() / "Documents",
         Path.home() / "Downloads",
         Path.home() / "Desktop",
         Path.home() / "Pictures",
         PROJECT_ROOT,
+        PROJECT_WORKSPACE_DIRECTORY,
     )
 
     # Search limits keep voice commands fast.
@@ -375,6 +383,11 @@ class Settings:
 
     # Delay between typed characters. Small, so typing stays quick.
     CONTROL_TYPING_INTERVAL = 0.01
+
+    # Seconds allowed for an application to open and show a window before
+    # JARVIS gives up. The window is checked again before typing.
+    APP_LAUNCH_WAIT = 4.0
+    APP_LAUNCH_POLL = 0.2
 
     # Longest text JARVIS will type into a window.
     CONTROL_MAX_TYPED_CHARS = 400

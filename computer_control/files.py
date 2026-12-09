@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from computer_control.launcher import create_opener
-from config.settings import Settings
+from config.settings import PROJECT_ROOT, Settings
 
 
 # Folders that are never walked: they are huge, hidden or irrelevant.
@@ -25,6 +25,64 @@ FOLDER_SUFFIXES = (" folder", " directory", " path")
 
 class FileAccessError(Exception):
     """A request outside the allowed folders, or one that cannot be done."""
+
+
+KNOWN_FOLDER_NAMES = {
+    "downloads": Path.home() / "Downloads",
+    "download": Path.home() / "Downloads",
+    "documents": Path.home() / "Documents",
+    "document": Path.home() / "Documents",
+    "desktop": Path.home() / "Desktop",
+    "pictures": Path.home() / "Pictures",
+    "picture": Path.home() / "Pictures",
+}
+
+PROJECT_FOLDER_NAMES = frozenset((
+    "project", "projects", "project folder", "project directory",
+    "jarvis", "jarvis folder", "current project", "this project",
+))
+
+PROGRAMMING_FOLDER_NAMES = frozenset((
+    "programming", "programming folder", "programming directory",
+    "programming projects", "github", "github folder", "code folder",
+    "workspace", "workspace folder",
+))
+
+
+def known_folder(name):
+    """The real folder for a spoken name, or None.
+
+    Only real known folders and configured project paths are returned. The
+    caller still checks the result against the allowed roots.
+    """
+
+    cleaned = " ".join(str(name or "").strip().lower().split())
+
+    for article in ("the ", "my "):
+        if cleaned.startswith(article):
+            cleaned = cleaned[len(article):].strip()
+
+    for suffix in FOLDER_SUFFIXES:
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+
+    if cleaned in PROJECT_FOLDER_NAMES:
+        return Path(PROJECT_ROOT)
+
+    if cleaned in PROGRAMMING_FOLDER_NAMES:
+        # Use the real folder with this name above the project, when there
+        # is one. C:\programming\github\project -> C:\programming.
+        for word in cleaned.split():
+            if word in ("folder", "directory", "projects"):
+                continue
+
+            for parent in Path(PROJECT_ROOT).parents:
+                if parent.name.lower() == word:
+                    return parent
+
+        return Path(Settings.PROJECT_WORKSPACE_DIRECTORY)
+
+    return KNOWN_FOLDER_NAMES.get(cleaned)
 
 
 class FileManager:
@@ -98,6 +156,10 @@ class FileManager:
 
         cleaned = str(name).strip().strip(" .!?\"").lower()
 
+        for article in ("the ", "a "):
+            if cleaned.startswith(article):
+                cleaned = cleaned[len(article):].strip()
+
         for suffix in FOLDER_SUFFIXES:
             if cleaned.endswith(suffix):
                 cleaned = cleaned[: -len(suffix)].strip()
@@ -111,6 +173,18 @@ class FileManager:
         for root in self.roots:
             if root.name.lower() == cleaned:
                 return root
+
+        known = known_folder(cleaned)
+
+        if known is not None:
+            resolved = self.ensure_allowed(known)
+
+            if resolved.is_dir():
+                return resolved
+
+            raise FileAccessError(
+                f"The folder '{name}' does not exist on this computer."
+            )
 
         candidate = Path(str(name).strip()).expanduser()
 

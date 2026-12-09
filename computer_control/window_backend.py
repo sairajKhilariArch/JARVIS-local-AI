@@ -86,6 +86,11 @@ class WindowBackend:
 
         raise NotImplementedError
 
+    def foreground(self):
+        """The window in front, or None when it is unknown."""
+
+        return None
+
     def focus(self, window):
         raise NotImplementedError
 
@@ -149,6 +154,7 @@ def _user32():
         ]
         user32.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
         user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
         user32.PostMessageW.argtypes = [
             ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p,
         ]
@@ -225,6 +231,26 @@ class WindowsWindowBackend(WindowBackend):
             )
 
         return windows
+
+    def foreground(self):
+        """The window in front, or None."""
+
+        hwnd = _user32().GetForegroundWindow()
+
+        if not hwnd:
+            return None
+
+        process_id = self._process_id(hwnd)
+        user32 = _user32()
+
+        return WindowInfo(
+            handle=hwnd,
+            title=self._title(hwnd),
+            process_name=self._process_name(process_id),
+            process_id=process_id,
+            minimized=bool(user32.IsIconic(hwnd)),
+            maximized=bool(user32.IsZoomed(hwnd)),
+        )
 
     @staticmethod
     def _title(hwnd):
