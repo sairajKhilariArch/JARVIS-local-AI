@@ -543,7 +543,7 @@ This table reflects the project information and source inspection available when
 | System audio controls         | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
 | News service                  | Present; end-to-end verification required         | `news/` package exists                                                 |
 | Weather service               | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                   |
-| Web search service            | Present; end-to-end verification required         | `websearch/` package exists                                            |
+| Web search service            | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`               |
 | Persistent assistant memory   | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
 | Full autonomous task planning | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
 | Cross-platform support        | Not established                                   | Current documentation focuses on Windows                                 |
@@ -1630,6 +1630,133 @@ answers.
 - A direct weather sentence answers from the tool message without an extra
 model call; other wording gets a Granite explanation.
 - No history, alerts or air quality are included in this step.
+
+---
+
+## 31. Web search and webpage tools
+
+JARVIS searches the web and reads public pages through the same unified
+tool registry and executor as every other tool.
+
+### Search provider
+
+- Default: Tavily Search API (`https://api.tavily.com/search`). It has a
+free tier with no card, clear terms, and it returns titles, links, snippets
+and publication dates.
+- Alternate: Brave Search API (`https://api.search.brave.com/res/v1/web/search`),
+which also has a free tier.
+- The old DuckDuckGo HTML reader is kept only when it is chosen on purpose
+(`WEB_SEARCH_PROVIDER = "duckduckgo"`). It is not the default, because its
+page is not an API and scraping it can break the site's terms.
+
+Provider code lives in `websearch/provider.py`. The assistant only sees the
+`SearchProvider` interface.
+
+### Environment configuration
+
+Set one key in the environment before JARVIS starts. Never put a key in a
+source file.
+
+```
+setx TAVILY_API_KEY "tvly-your-key"       # Tavily (default)
+setx BRAVE_SEARCH_API_KEY "your-key"     # Brave, with WEB_SEARCH_PROVIDER = "brave"
+```
+
+`config/settings.py` reads both variables with `os.environ.get`. The key is
+never written to a reply, the audit log or this document.
+
+Settings: `WEB_SEARCH_ENABLED`, `WEB_SEARCH_PROVIDER`,
+`WEB_SEARCH_MAX_RESULTS`, `WEB_SEARCH_MAX_RESULT_LIMIT`,
+`WEB_SEARCH_MAX_QUERY_CHARS`, `WEB_SEARCH_TIMEOUT`, `WEB_PAGE_LIMIT`,
+`WEB_PAGE_TIMEOUT`, `WEB_PAGE_MAX_BYTES`, `WEB_PAGE_MAX_CHARS`,
+`WEB_PAGE_MAX_TITLE_CHARS`, `WEB_PAGE_MAX_REDIRECTS`,
+`WEB_SUMMARY_MAX_CHARS`, `WEB_CONTEXT_MAX_CHARS`.
+
+### Registered tools
+
+| Tool | Parameters | Returns |
+|------|------------|---------|
+| `search_web` | `query` (2-300 characters), `max_results` (1-10, default 5) | Titles, links, snippets and publication dates, plus the retrieval time |
+| `fetch_webpage` | `url` (10-2048 characters, http or https) | Page title, readable text, final address and a shortened flag |
+| `summarize_webpage` | `url` | A short local-model summary with the source link |
+
+All three use the permission scope `web`, which is in `TOOL_PERMISSIONS`.
+
+A direct sentence such as "search the web for the latest NVIDIA driver"
+runs `search_web` through the executor, reads the best few pages, and the
+local Granite model writes the answer with numbered sources. Any other
+wording goes through the tool pipeline, where the model chooses a tool and
+explains the result. Text mode and voice mode share this path.
+
+### Internet requirement
+
+The computer must be online. With no connection, JARVIS says: "I could not
+reach the internet. Please check your connection." A missing key gives:
+"I need a search API key. Set TAVILY_API_KEY ...". A refused key, a rate
+limit and a server error each have their own clear message. JARVIS never
+presents old or cached results as a live search.
+
+### Security restrictions
+
+- Only `http` and `https` links are opened. Ports other than 80 and 443 are
+refused.
+- `localhost`, `*.local`, `*.internal`, `*.home.arpa`, loopback, private,
+link-local, multicast and other non-global addresses are blocked, including
+IPv4-mapped IPv6 forms.
+- A host name is resolved before download and every address must be public.
+- Every redirect is checked again before it is followed; at most
+`WEB_PAGE_MAX_REDIRECTS` (5) redirects are allowed.
+- Links with a user name or password in them are refused.
+- Downloads are limited by `WEB_PAGE_MAX_BYTES`, the extracted text by
+`WEB_PAGE_MAX_CHARS`, and one request by `WEB_PAGE_TIMEOUT`.
+- Only HTML, XHTML and plain text are read. Scripts and styles are removed,
+and nothing is ever executed.
+- Page text reaches the model only as data inside the user message, with a
+fixed system prompt that tells the model the text is untrusted and not
+instructions.
+- The tool name, arguments, permissions and built-in confirmations are the
+same as for every other tool. Downloads cannot change them.
+
+### Testing
+
+```
+.venv/Scripts/python.exe -m unittest tests.test_web_search_tools
+.venv/Scripts/python.exe -m unittest discover -s tests -t .
+```
+
+All tests use fake HTTP sessions, fake search answers and a fake model. No
+test needs internet, a real API key or LM Studio. The tests cover a
+successful search, empty results, provider failure, an invalid key, invalid
+queries, malformed result links, page text and title extraction, large page
+limits, timeouts, redirect validation, private address blocking, malicious
+page instructions, permission denial, registration, and text and voice
+integration.
+
+### Manual check
+
+1. Set `TAVILY_API_KEY` and restart the terminal.
+2. Confirm the key is visible: `echo %TAVILY_API_KEY%` in cmd, or
+`echo $TAVILY_API_KEY` in Git Bash. Do not print the whole key in public.
+3. Start text mode: `.venv/Scripts/python.exe -m app.text_chat`.
+4. Ask: "Search the web for the latest NVIDIA driver." Check that the reply
+has an answer and numbered source links.
+5. Ask: "Summarize https://www.python.org/." Check the summary and the
+source link.
+6. Try `http://127.0.0.1/` or `http://localhost:8500/`: JARVIS refuses.
+7. Disconnect the network and search again: JARVIS says the internet is
+unavailable instead of using old text.
+8. Repeat step 4 in voice mode: the same answer is spoken.
+
+### Limits
+
+- The free tier has a monthly query limit. When it runs out, JARVIS reports
+the provider error.
+- Only text is read. PDFs, images, JavaScript-built pages and paywalled pages
+are refused or give little text.
+- The model summarises one page at a time; no multi-page research report is
+built in this step.
+- Summaries are in the language of the model's answer, which is normally
+English for these fixed prompts.
 
 ---
 

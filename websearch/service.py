@@ -71,17 +71,27 @@ class WebSearchService:
 
     # ------------------------------------------------------------------
 
-    def search(self, query):
+    def search(self, query, max_results=None):
 
-        return self.provider.search(query, max_results=self.max_results)
+        limit = (
+            int(max_results)
+            if max_results is not None
+            else self.max_results
+        )
+
+        return self.provider.search(query, max_results=limit)
 
     def gather(self, query):
         """Search results, plus the readable text of the best few pages."""
 
-        results = self.search(query)
+        return self._read_pages(self.search(query))
+
+    def _read_pages(self, results):
+        """Results, plus the readable text of the best few pages."""
+
         pages = []
 
-        for result in results[: self.page_limit]:
+        for result in list(results or [])[: self.page_limit]:
 
             if not is_safe_url(result.url):
                 continue
@@ -97,7 +107,7 @@ class WebSearchService:
             if text:
                 pages.append({"result": result, "text": text})
 
-        return results, pages
+        return list(results or []), pages
 
     def answer(self, query):
         """{'answer', 'sources', 'pages_read'} for one question."""
@@ -108,6 +118,23 @@ class WebSearchService:
             raise WebSearchError("What should I search the web for?")
 
         results, pages = self.gather(question)
+
+        return self._compose(question, results, pages)
+
+    def answer_from_results(self, query, results):
+        """Same answer, for results that another tool already found."""
+
+        question = str(query or "").strip()
+
+        if not question:
+            raise WebSearchError("What should I search the web for?")
+
+        found, pages = self._read_pages(list(results or []))
+
+        return self._compose(question, found, pages)
+
+    def _compose(self, question, results, pages):
+        """The answer, its sources, and how many pages were read."""
 
         if not results:
             raise WebSearchError(

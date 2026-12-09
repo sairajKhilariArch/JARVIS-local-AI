@@ -76,11 +76,15 @@ def parse_web_command(text):
 
 class WebController:
 
-    def __init__(self, service=None):
+    def __init__(self, service=None, executor=None):
 
         self.service = (
             service if service is not None else WebSearchService()
         )
+
+        # With the unified executor, the search runs as the registered
+        # search_web tool. The reply is still built from the real results.
+        self.executor = executor
 
     def handle(self, text):
         """Reply to a web search request, or None."""
@@ -95,12 +99,47 @@ class WebController:
         if command is None:
             return None
 
+        if (
+            self.executor is not None
+            and self.executor.registry.has("search_web")
+        ):
+            return self._tool_reply(command["query"])
+
         try:
             result = self.service.answer(command["query"])
         except WebSearchError as error:
             return str(error)
 
         return self._format(result)
+
+    def _tool_reply(self, query):
+        """Search through the registry, then summarise the real results."""
+
+        from websearch.provider import SearchResult
+
+        result = self.executor.execute("search_web", {"query": query})
+
+        if not result.ok:
+            return result.message
+
+        rows = (result.data or {}).get("results") or []
+        sources = [
+            SearchResult(
+                title=row.get("title", ""),
+                url=row.get("url", ""),
+                snippet=row.get("snippet", ""),
+                published=row.get("published", ""),
+            )
+            for row in rows
+            if isinstance(row, dict)
+        ]
+
+        try:
+            summary = self.service.answer_from_results(query, sources)
+        except WebSearchError as error:
+            return str(error)
+
+        return self._format(summary)
 
     @staticmethod
     def _format(result):

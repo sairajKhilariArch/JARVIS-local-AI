@@ -1,4 +1,5 @@
 ﻿
+import os
 from pathlib import Path
 
 
@@ -437,7 +438,7 @@ class Settings:
     # Permission scopes this session grants to tools. "computer" covers the
     # real mouse and keyboard tools; it is only used when
     # COMPUTER_CONTROL_ENABLED is True.
-    TOOL_PERMISSIONS = ("read_only", "computer", "screen", "weather")
+    TOOL_PERMISSIONS = ("read_only", "computer", "screen", "weather", "web")
 
     # Tool names that are always refused.
     TOOL_BLOCKED_TOOLS = ()
@@ -464,11 +465,20 @@ class Settings:
     # ==========================================
 
     # Allow "search the web for ..." / "google ..." commands.
-    # No API key is needed: DuckDuckGo's public HTML page is used.
+    # A search API key is read from the environment; it is never stored in
+    # this file. "tavily" and "brave" are the supported providers.
     WEB_SEARCH_ENABLED = True
-    WEB_SEARCH_PROVIDER = "duckduckgo"
+    WEB_SEARCH_PROVIDER = "tavily"
+
+    # Tavily: https://tavily.com (free tier, no card).
+    WEB_SEARCH_API_KEY = os.environ.get("TAVILY_API_KEY", "")
+
+    # Brave Search: https://brave.com/search/api (free tier).
+    BRAVE_SEARCH_API_KEY = os.environ.get("BRAVE_SEARCH_API_KEY", "")
 
     WEB_SEARCH_MAX_RESULTS = 5
+    WEB_SEARCH_MAX_RESULT_LIMIT = 10
+    WEB_SEARCH_MAX_QUERY_CHARS = 300
     WEB_SEARCH_TIMEOUT = 10
 
     # How many of the best pages are downloaded and read.
@@ -476,6 +486,13 @@ class Settings:
     WEB_PAGE_TIMEOUT = 10
     WEB_PAGE_MAX_BYTES = 2_000_000
     WEB_PAGE_MAX_CHARS = 4000
+    WEB_PAGE_MAX_TITLE_CHARS = 200
+
+    # Redirects are followed only after each new address is checked.
+    WEB_PAGE_MAX_REDIRECTS = 5
+
+    # Longest summary returned by summarize_webpage.
+    WEB_SUMMARY_MAX_CHARS = 1200
 
     # Total characters of page text sent to the model in one answer.
     WEB_CONTEXT_MAX_CHARS = 12000

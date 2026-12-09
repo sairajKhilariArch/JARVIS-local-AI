@@ -37,14 +37,16 @@ from tools.registry import ToolRegistry
 from weather.commands import WeatherController
 from websearch.commands import WebController
 from websearch.service import WebSearchService
+from websearch.toolset import build_web_registry, looks_like_web_request
 
 
 def tools_gate(text):
-    """True when a sentence may need a computer, screen or weather tool."""
+    """True when a sentence may need a computer, screen, weather or web tool."""
 
     return (
         looks_like_control_request(text)
         or looks_like_weather_request(text)
+        or looks_like_web_request(text)
     )
 
 
@@ -112,17 +114,6 @@ class JARVIS:
             self.system = SystemController()
         else:
             self.system = None
-
-        if web is not None:
-            self.web = web
-        elif Settings.WEB_SEARCH_ENABLED:
-            # Web answers are summarised by the same local LM Studio model,
-            # but they never touch the conversation history.
-            self.web = WebController(
-                service=WebSearchService(llm=self.llm)
-            )
-        else:
-            self.web = None
 
         if news is not None:
             self.news = news
@@ -223,6 +214,16 @@ class JARVIS:
                     registry, service=self.weather_service
                 )
 
+            self.web_service = None
+
+            if Settings.WEB_SEARCH_ENABLED:
+                self.web_service = WebSearchService(llm=self.llm)
+                build_web_registry(
+                    registry,
+                    service=self.web_service,
+                    llm=self.llm,
+                )
+
             # The gate keeps a normal question away from the model-based
             # tool choice, so an answer still costs one model call.
             self.tool_system = ToolPipeline(
@@ -232,6 +233,7 @@ class JARVIS:
                 if Settings.COMPUTER_CONTROL_ENABLED
                 or Settings.SCREEN_CAPTURE_ENABLED
                 or Settings.WEATHER_ENABLED
+                or Settings.WEB_SEARCH_ENABLED
                 else None,
             )
         else:
@@ -264,6 +266,20 @@ class JARVIS:
             )
         else:
             self.weather = None
+
+        if web is not None:
+            self.web = web
+        elif Settings.WEB_SEARCH_ENABLED:
+            # Web answers are summarised by the same local LM Studio model,
+            # but they never touch the conversation history. A direct
+            # search runs the search_web tool when the registry has it.
+            self.web = WebController(
+                service=getattr(self, "web_service", None)
+                or WebSearchService(llm=self.llm),
+                executor=getattr(self.tool_system, "executor", None),
+            )
+        else:
+            self.web = None
 
         if modifications is not None:
             self.modifications = modifications

@@ -214,6 +214,15 @@ class ProviderTests(unittest.TestCase):
 
 class PageTests(unittest.TestCase):
 
+    def setUp(self):
+        # Every page test uses a fake address, so no DNS lookup happens.
+        patcher = patch(
+            "websearch.security.resolve_addresses",
+            return_value=["93.184.216.34"],
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_extract_text(self):
         html_text = """
         <html><head><title>Title</title>
@@ -240,7 +249,7 @@ class PageTests(unittest.TestCase):
 
         self.assertLessEqual(len(text), 54)
 
-    @patch("websearch.pages.requests.get")
+    @patch("websearch.security.requests.get")
     def test_fetch_page_text(self, get):
         get.return_value = FakeHTTPResponse()
 
@@ -249,7 +258,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(text, "Hello page")
         self.assertTrue(get.return_value.closed)
 
-    @patch("websearch.pages.requests.get")
+    @patch("websearch.security.requests.get")
     def test_fetch_page_timeout(self, get):
         get.side_effect = requests.Timeout()
 
@@ -258,7 +267,7 @@ class PageTests(unittest.TestCase):
 
         self.assertIn("took too long", str(raised.exception))
 
-    @patch("websearch.pages.requests.get")
+    @patch("websearch.security.requests.get")
     def test_fetch_page_network_error(self, get):
         get.side_effect = requests.ConnectionError()
 
@@ -267,7 +276,7 @@ class PageTests(unittest.TestCase):
 
         self.assertIn("could not open", str(raised.exception))
 
-    @patch("websearch.pages.requests.get")
+    @patch("websearch.security.requests.get")
     def test_fetch_page_error_status(self, get):
         get.return_value = FakeHTTPResponse(status_code=404)
 
@@ -276,7 +285,7 @@ class PageTests(unittest.TestCase):
 
         self.assertIn("404", str(raised.exception))
 
-    @patch("websearch.pages.requests.get")
+    @patch("websearch.security.requests.get")
     def test_fetch_page_rejects_binary(self, get):
         get.return_value = FakeHTTPResponse(content_type="image/png")
 
