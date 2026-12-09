@@ -465,6 +465,10 @@ class Settings:
     # How many earlier messages the tool chooser sees.
     TOOL_HISTORY_MESSAGES = 6
 
+    # Most recent user and assistant messages kept in the assistant brain.
+    # The system message is always kept as well.
+    CHAT_HISTORY_MESSAGES = 40
+
     # Tool calls kept in the in-memory log.
     TOOL_AUDIT_LIMIT = 200
 

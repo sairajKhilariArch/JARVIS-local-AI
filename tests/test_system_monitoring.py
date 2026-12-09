@@ -496,7 +496,7 @@ class AssistantTests(unittest.TestCase):
 
         self.assertIn("RAM:", reply)
         jarvis.llm.generate.assert_not_called()
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
 
     def test_other_questions_reach_the_llm(self):
         jarvis = self.make_jarvis()

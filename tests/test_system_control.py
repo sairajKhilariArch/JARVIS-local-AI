@@ -457,7 +457,7 @@ class JarvisIntegrationTests(unittest.TestCase):
         )
         jarvis.llm.generate.assert_not_called()
         self.assertEqual(self.volume.sets, [25])
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
 
     def test_other_commands_still_work(self):
         jarvis = self.make_jarvis()

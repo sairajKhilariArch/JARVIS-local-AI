@@ -9,7 +9,7 @@ weather API returned, so no number, date or condition is ever invented.
 import re
 from datetime import date
 
-from weather.errors import WeatherError
+from weather.errors import LocationAmbiguous, WeatherError
 from weather.service import WeatherService
 
 
@@ -140,6 +140,10 @@ class WeatherController:
         # weather tool. The tool message is built from the API fields only.
         self.executor = executor
 
+        # The last weather question that asked for a place. A short answer
+        # such as "Maharashtra" continues that question.
+        self.pending = None
+
     def handle(self, text):
         """Reply to a weather question, or None for every other sentence."""
 
@@ -150,8 +154,29 @@ class WeatherController:
 
         command = parse_weather_command(message)
 
+        if command is None and self.pending is not None:
+            command = self._follow_up(message)
+
         if command is None:
             return None
+
+        try:
+            reply = self._answer(command)
+            self.pending = None
+
+            return reply
+        except LocationAmbiguous as error:
+            # Keep the question, so the next short message can settle it.
+            self.pending = command
+
+            return str(error)
+        except WeatherError as error:
+            self.pending = None
+
+            return str(error)
+
+    def _answer(self, command):
+        """Run one parsed weather command."""
 
         if (
             self.executor is not None
@@ -159,16 +184,37 @@ class WeatherController:
         ):
             return self._tool_reply(command)
 
-        try:
-            if command["action"] == "rain":
-                return self._rain_reply(command)
+        if command["action"] == "rain":
+            return self._rain_reply(command)
 
-            if command["action"] == "forecast":
-                return self._forecast_reply(command)
+        if command["action"] == "forecast":
+            return self._forecast_reply(command)
 
-            return self._current_reply(command)
-        except WeatherError as error:
-            return str(error)
+        return self._current_reply(command)
+
+    def _follow_up(self, message):
+        """The waiting question with the user's place added."""
+
+        answer = " ".join(message.strip().strip(" .!?").split())
+
+        # Only a short place answer continues the question. A new request,
+        # a question or a long sentence is handled normally.
+        if (
+            not answer
+            or len(answer) > 60
+            or len(answer.split()) > 6
+            or answer.lower().startswith(("what", "how", "will", "is"))
+        ):
+            return None
+
+        previous = self.pending or {}
+        asked = str(previous.get("location") or "").strip()
+        combined = f"{asked}, {answer}" if asked else answer
+
+        command = dict(previous)
+        command["location"] = combined
+
+        return command
 
     # ------------------------------------------------------------------
 

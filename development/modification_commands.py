@@ -56,6 +56,19 @@ REJECT = re.compile(
     re.IGNORECASE,
 )
 
+ACTIVE_FILE_TARGET = re.compile(
+    r"\b(?:in|into|inside)\s+(?:it|this\s+file|the\s+open\s+file|"
+    r"the\s+current\s+file|the\s+active\s+file|the\s+file)\b"
+    r"|\b(?:open|active|current)\s+file\b",
+    re.IGNORECASE,
+)
+
+ACTIVE_EDIT_ACTION = re.compile(
+    r"\b(?:write|create|add|make|build|implement|modify|edit|update|"
+    r"change|replace|put|insert)\b",
+    re.IGNORECASE,
+)
+
 REVISE = re.compile(
     r"^(?:please\s+)?(?:revise|request\s+revision|try\s+again|regenerate|"
     r"change\s+the\s+proposal|redo)"
@@ -184,15 +197,35 @@ def parse_modification_command(text):
     return None
 
 
+def looks_like_active_file_edit(text):
+    """True for 'write a Snake game in the file open in VS Code'."""
+
+    message = str(text or "").strip()
+
+    return bool(ACTIVE_EDIT_ACTION.search(message)) and bool(
+        ACTIVE_FILE_TARGET.search(message)
+    )
+
+
 class ModificationController:
     """Holds one proposal and applies it only after a clear approval."""
 
-    def __init__(self, llm=None, modifier=None):
+    def __init__(self, llm=None, modifier=None, active_editor=None):
         self.modifier = (
             modifier if modifier is not None else CodeModifier(llm=llm)
         )
+        self._active_editor = active_editor
         self.pending = None
         self.last_file = None
+
+    @property
+    def active_editor(self):
+        if self._active_editor is None:
+            from development.active_editor import ActiveEditor
+
+            self._active_editor = ActiveEditor()
+
+        return self._active_editor
 
     # ------------------------------------------------------------------
 
@@ -200,7 +233,12 @@ class ModificationController:
         command = parse_modification_command(text)
 
         if command is None:
-            return None
+            # No file name was given. A request about the file that is open
+            # in the editor uses the real window title to find that file.
+            if not looks_like_active_file_edit(text):
+                return None
+
+            command = {"action": "active", "instruction": str(text)}
 
         try:
             return self._dispatch(command)
@@ -219,6 +257,9 @@ class ModificationController:
                 command["instruction"], command.get("path"),
                 command.get("file"),
             )
+
+        if action == "active":
+            return self._active_propose(command["instruction"])
 
         if action == "apply":
             return self._apply(command)
@@ -242,6 +283,36 @@ class ModificationController:
             return self.modifier.history_text(command.get("path"))
 
         return None
+
+    def _active_propose(self, instruction):
+        """Propose a change to the file open in the front editor."""
+
+        from development.active_editor import ActiveEditorError
+
+        try:
+            active = self.active_editor.find()
+        except ActiveEditorError as error:
+            return str(error)
+
+        text = (
+            f"I found {active.relative_path} open in VS Code. "
+        )
+
+        proposal = self._propose(
+            instruction,
+            str(active.project_root),
+            active.relative_path,
+        )
+
+        if self.pending is None:
+            return proposal
+
+        return (
+            text
+            + proposal
+            + "\n\nNothing was saved yet. Say 'apply' to save the change and "
+            "keep a backup of the old file."
+        )
 
     def _propose(self, instruction, path, file_name):
         dropped = self.pending

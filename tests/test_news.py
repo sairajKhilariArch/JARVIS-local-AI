@@ -560,13 +560,13 @@ class AssistantTests(unittest.TestCase):
 
         return jarvis
 
-    def test_news_does_not_touch_conversation_history(self):
+    def test_news_reply_is_kept_in_the_conversation(self):
         jarvis = self.make_jarvis()
 
         reply = jarvis.ask("tech news")
 
         self.assertIn("Briefing [1].", reply)
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
         jarvis.llm.generate.assert_not_called()
 
     def test_normal_questions_still_reach_the_llm(self):

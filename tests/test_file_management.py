@@ -402,12 +402,12 @@ class JarvisIntegrationTests(FileTestCase):
         self.assertEqual(jarvis.ask("What is Python?"), "The answer.")
         jarvis.llm.generate.assert_called_once()
 
-    def test_conversation_history_only_gets_normal_turns(self):
+    def test_file_reply_is_kept_in_the_conversation(self):
         jarvis = self.make_jarvis()
 
         jarvis.ask("Find my Python files.")
 
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
 
 
 class SettingsTests(unittest.TestCase):

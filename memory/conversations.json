@@ -3,9 +3,41 @@
   "conversations": [
     {
       "id": "e02eff9c329544b7b2a71809d9857c90",
-      "title": "New conversation",
+      "title": "can you see the open window on the screen",
       "created": 1796852390.0612335,
-      "updated": 1796852390.0612335,
+      "updated": 1796852750.76442,
+      "messages": [
+        {
+          "role": "user",
+          "text": "can you see the open window on the screen",
+          "time": 1796852629.0725813,
+          "source": "text"
+        },
+        {
+          "role": "assistant",
+          "text": "Yes. I can move the mouse, click, double-click, scroll, type text, press keys and use shortcuts. I can also take one picture of the screen and read its text with OCR. Try: move the mouse to 500, 300. Or: what is on my screen?",
+          "time": 1796852629.0748703,
+          "source": "text"
+        },
+        {
+          "role": "user",
+          "text": "which are open apps",
+          "time": 1796852662.188103,
+          "source": "text"
+        },
+        {
+          "role": "assistant",
+          "text": "To see which applications are currently open on your Windows computer, you can:\n\n1. Press **Ctrl + Shift + Esc** – this opens Task Manager instantly.  \n   Under the \"Processes\" tab (or \"Apps\" tab in newer views), you’ll see all running apps and background processes.\n\n2. Run a quick command in PowerShell or Command Prompt:  \n   - In **PowerShell**: type `Get-Process` and press Enter.  \n   - In **CMD**: type `tasklist` and press Enter.  \n   Both commands list the currently running processes (apps/programs).\n\n> 🔍 *Note:* Task Manager shows apps you see on screen; `Get-Process`/`tasklist` includes background services too. If you only want visible desktop apps, Task Manager’s \"Apps\" tab is simplest.\n\nWould you like me to run `Get-Process` for you right now (via PowerShell), or do you prefer opening Task Manager? Just say \"run tasklist\" or \"open Task Manager\", and I’ll guide you step by step.",
+          "time": 1796852750.7644107,
+          "source": "text"
+        }
+      ]
+    },
+    {
+      "id": "bb8cb4fb749e4236a25df5694403ac86",
+      "title": "New conversation",
+      "created": 1796853859.6644526,
+      "updated": 1796853859.6644526,
       "messages": []
     }
   ]

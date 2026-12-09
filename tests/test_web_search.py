@@ -560,13 +560,13 @@ class AssistantTests(unittest.TestCase):
 
         return jarvis, llm
 
-    def test_web_search_does_not_touch_conversation_history(self):
+    def test_web_search_reply_is_kept_in_the_conversation(self):
         jarvis, llm = self.make_jarvis()
 
         reply = jarvis.ask("search the web for python asyncio")
 
         self.assertIn("Summary [1].", reply)
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
         jarvis.llm.generate.assert_not_called()
         self.assertEqual(llm.messages[0]["role"], "system")
 

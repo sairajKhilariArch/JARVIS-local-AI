@@ -79,6 +79,13 @@ def build_application_registry(
             raise ControlError("Please say what text I should type.")
 
         window = focus.open_or_focus(application)
+
+        # Check the foreground window again immediately before typing.
+        checker = getattr(focus, "check", None)
+
+        if checker is not None:
+            window = checker(window)
+
         typed = keyboard.type_text(value)
         preview = typed if len(typed) <= 60 else typed[:57] + "..."
 

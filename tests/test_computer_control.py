@@ -1024,11 +1024,19 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(mouse.calls, [])
         self.assertEqual(keyboard.calls, [])
 
-    def test_control_reply_is_not_added_to_the_conversation(self):
+    def test_control_reply_is_added_to_the_conversation(self):
         jarvis, control, mouse, keyboard = self.make_jarvis()
-        jarvis.ask("move the mouse to 5, 5")
+        reply = jarvis.ask("move the mouse to 5, 5")
 
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
+        self.assertEqual(
+            jarvis.conversation[1],
+            {"role": "user", "content": "move the mouse to 5, 5"},
+        )
+        self.assertEqual(
+            jarvis.conversation[2],
+            {"role": "assistant", "content": reply},
+        )
 
     def test_language_switch_still_works(self):
         jarvis, control, mouse, keyboard = self.make_jarvis(

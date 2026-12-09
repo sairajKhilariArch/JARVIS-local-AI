@@ -820,7 +820,7 @@ class AssistantTests(unittest.TestCase):
         self.assertIn("Sources:", reply)
         self.assertIn("https://www.nvidia.com/en-us/drivers/", reply)
         self.assertEqual(tools["audit"].last().tool, "search_web")
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
 
     def test_typed_search(self):
         llm = FakeLLM()

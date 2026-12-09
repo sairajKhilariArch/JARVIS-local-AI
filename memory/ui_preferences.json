@@ -1,0 +1,8 @@
+{
+  "theme": "blue",
+  "voice_mode": "text_voice",
+  "wake_word": false,
+  "animations": true,
+  "sidebar": true,
+  "right_panel": true
+}

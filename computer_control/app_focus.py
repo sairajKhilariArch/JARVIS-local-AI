@@ -182,6 +182,15 @@ class AppFocus:
 
         self.windows.focus(window)
 
+        return self.check(window)
+
+    def check(self, window):
+        """Prove `window` is still the foreground window.
+
+        This is called again directly before typing, so a focus change in
+        between can never send keys into an unknown window.
+        """
+
         getter = getattr(self.windows, "foreground", None)
 
         if getter is None:
@@ -197,8 +206,8 @@ class AppFocus:
 
         if current.handle != window.handle:
             raise ApplicationTargetError(
-                f"Windows did not switch to '{window.title}', so I did not "
-                "type anything."
+                f"Windows is no longer showing '{window.title}', so I did "
+                "not type anything."
             )
 
         return window

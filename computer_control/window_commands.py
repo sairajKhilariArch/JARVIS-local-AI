@@ -36,6 +36,25 @@ LIST_COMMANDS = (
     ),
 )
 
+ACTIVE_COMMANDS = (
+    re.compile(
+        r"^(?:what(?:'s|\s+is)|which|identify|tell\s+me|show\s+me|name)\s+"
+        r"(?:the\s+|my\s+)?(?:active|current|front|foreground)\s+"
+        r"(?:application\s+|app\s+)?window(?:\s+now)?\s*[.!?]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^which\s+(?:application\s+|app\s+)?window\s+is\s+"
+        r"(?:active|in\s+front|focused)\s*[.!?]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^what\s+(?:application\s+|app\s+)?is\s+(?:active|in\s+front|"
+        r"focused)\s*[.!?]*$",
+        re.IGNORECASE,
+    ),
+)
+
 FIND_COMMANDS = (
     re.compile(
         r"^(?:find|locate|search\s+for)\s+(?:the\s+)?window\s+"
@@ -163,6 +182,7 @@ def parse_window_command(text):
         return None
 
     for patterns, action in (
+        (ACTIVE_COMMANDS, "active"),
         (LIST_COMMANDS, "list"),
         (FIND_COMMANDS, "find"),
         (CLOSE_COMMANDS, "close"),
@@ -226,6 +246,9 @@ class WindowController:
         if action == "list":
             return self._list_reply()
 
+        if action == "active":
+            return self._active_reply()
+
         if action == "find":
             return self._find_reply(command["query"])
 
@@ -248,6 +271,16 @@ class WindowController:
         word = "window is" if len(windows) == 1 else "windows are"
 
         return f"{len(windows)} {word} open: " + ", ".join(titles) + more + "."
+
+    def _active_reply(self):
+        """The window Windows reports in front, read from the real API."""
+
+        window = self.windows.foreground()
+
+        if window is None:
+            return "Windows did not report which window is in front."
+
+        return f"The active window is '{window.label()}'."
 
     def _find_reply(self, query):
 

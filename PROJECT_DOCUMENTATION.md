@@ -550,6 +550,53 @@ The automated tests are in `tests/test_desktop_app.py`. They use fake audio,
 fake microphones and a fake assistant, and skip the Tk smoke test when no
 display exists.
 
+### 13.2 Request path repair
+
+The same pipeline now runs for every turn:
+
+```text
+message -> context -> intent -> controller or planner -> tool validation
+        -> execution -> result check -> reply -> conversation history
+```
+
+What was disconnected before, and what now connects it:
+
+- **Conversation history.** Local controllers answered and returned before
+  the turn was written to `JARVIS.conversation`. A follow-up such as
+  `Maharashtra.` had no context. `JARVIS.ask` now keeps every real turn
+  (system prompt plus the last `CHAT_HISTORY_MESSAGES` messages). A language
+  clarification question is not kept, because it is not an answer.
+- **Weather follow-up.** `WeatherController` keeps the waiting question when
+  a place name is ambiguous. A short next message is added to that place
+  name, so `Narayangaon` then `Maharashtra` becomes one lookup.
+- **Multi-step computer control.** `parse_control_sequence` now understands
+  `open VS Code and type hello world`. The first step is the existing
+  `focus_application` tool; the second becomes `type_text_in_application`
+  with the same application. The focus is checked again immediately before
+  typing, so keys never go to an unknown window.
+- **Active window question.** `WindowController` answers `which window is
+  active?` from `GetForegroundWindow`, the same backend used for focus.
+- **Tool loops.** `ToolPipeline` remembers the exact tool and arguments it
+  has run. The same call is never repeated; a repeated request ends the
+  loop and the real result is used for the answer.
+- **Ordinary conversation.** `TaskController` no longer claims every
+  sentence that starts with a verb. An action it cannot do is refused;
+  everything else falls through to the language model. The tool gate now
+  needs both an action word and a control target, so `What type of file is
+  this?` is not sent to the tool chooser.
+- **The file open in the editor.** `development/active_editor.py` reads the
+  VS Code window title, finds the file name, and resolves it only inside the
+  allowed project folders. `ModificationController` uses it when the request
+  names no file, for example `Write a Snake game in the open file`. The
+  existing `CodeModifier` reads the current content, asks the local model for
+  the complete new file, stores a proposal, and writes only after `apply`.
+  A backup is made first and the written text is read back and compared.
+  If no editor or file can be identified, JARVIS asks for the file instead
+  of guessing.
+
+A file change is still a two-step action: propose, then `apply`. The
+instruction itself is not treated as approval of code the user has not seen.
+
 ## 14. Testing and verification
 
 ### Dependency checks

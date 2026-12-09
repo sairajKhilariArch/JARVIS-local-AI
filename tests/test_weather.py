@@ -517,7 +517,7 @@ class ControllerTests(unittest.TestCase):
 
 class AssistantTests(unittest.TestCase):
 
-    def test_weather_commands_skip_the_llm_and_history(self):
+    def test_weather_commands_skip_the_llm_but_keep_the_history(self):
         jarvis = JARVIS(
             weather=self.make_controller(),
         )
@@ -529,7 +529,11 @@ class AssistantTests(unittest.TestCase):
 
         self.assertIn("9 degrees Celsius", reply)
         jarvis.llm.generate.assert_not_called()
-        self.assertEqual(len(jarvis.conversation), 1)
+        # The turn is kept, so "Maharashtra" can continue the question.
+        self.assertEqual(len(jarvis.conversation), 3)
+        self.assertEqual(
+            jarvis.conversation[1]["role"], "user"
+        )
 
     def test_normal_questions_still_reach_the_llm(self):
         from unittest.mock import MagicMock

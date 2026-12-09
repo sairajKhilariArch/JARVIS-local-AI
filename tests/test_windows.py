@@ -431,7 +431,7 @@ class JarvisIntegrationTests(unittest.TestCase):
 
         self.assertIn("Switched to", reply)
         jarvis.llm.generate.assert_not_called()
-        self.assertEqual(len(jarvis.conversation), 1)
+        self.assertEqual(len(jarvis.conversation), 3)
 
     def test_file_commands_still_work(self):
         jarvis = self.make_jarvis(

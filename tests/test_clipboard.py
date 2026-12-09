@@ -380,7 +380,8 @@ class JarvisIntegrationTests(ClipboardTestCase):
 
         self.assertIn("local text", reply)
         jarvis.llm.generate.assert_not_called()
-        self.assertEqual(len(jarvis.conversation), 1)
+        # The turn is kept for the next question.
+        self.assertEqual(len(jarvis.conversation), 3)
 
     def test_normal_questions_still_reach_the_llm(self):
         jarvis = self.make_jarvis(FakeClipboard("unused"))

@@ -125,11 +125,27 @@ class ToolPipeline:
 
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _call_key(request):
+        return request.name + "|" + json.dumps(
+            request.arguments, sort_keys=True, ensure_ascii=False
+        )
+
     def _run(self, message, history, request):
 
         results = []
+        seen = set()
 
         for _step in range(self.max_steps):
+
+            key = self._call_key(request)
+
+            if key in seen:
+                # The model asked for the same call again. Stop here and
+                # answer from the real results instead of repeating it.
+                return self._answer(message, history, results)
+
+            seen.add(key)
 
             result = self.executor.execute(
                 request.name, request.arguments

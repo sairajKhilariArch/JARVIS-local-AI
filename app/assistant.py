@@ -344,6 +344,40 @@ class JARVIS:
         ]
 
     def ask(self, message):
+        """One turn. Every reply is kept in the same conversation history."""
+
+        before = len(self.conversation)
+        reply = self._ask(message)
+
+        if (
+            len(self.conversation) == before
+            and str(reply or "").strip()
+            and str(reply).strip() != CLARIFICATION_MESSAGE
+        ):
+            # A local controller answered. Its turn is still part of the
+            # conversation, so a follow-up can use it. A language check
+            # question is not a real answer, so it is not kept.
+            self.conversation.append({
+                "role": "user",
+                "content": str(message),
+            })
+            self.conversation.append({
+                "role": "assistant",
+                "content": str(reply),
+            })
+            self._trim_conversation()
+
+        return reply
+
+    def _trim_conversation(self):
+        """Keep the system message and the most recent turns."""
+
+        limit = int(getattr(Settings, "CHAT_HISTORY_MESSAGES", 40))
+
+        if len(self.conversation) > limit + 1:
+            self.conversation = [self.conversation[0]] + self.conversation[-limit:]
+
+    def _ask(self, message):
 
         # A development workflow plans the whole task and stops for
         # approval. It runs first so "run the tests" is not taken for an
@@ -513,6 +547,7 @@ class JARVIS:
                 "role": "assistant",
                 "content": response
             })
+            self._trim_conversation()
 
             return response
 

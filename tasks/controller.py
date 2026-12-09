@@ -59,6 +59,23 @@ def looks_like_command(text):
     return False
 
 
+UNSUPPORTED_VERBS = frozenset((
+    "delete", "remove", "erase", "wipe", "kill", "shutdown", "restart",
+    "install", "download", "send", "upload",
+))
+
+
+def _looks_like_unsupported_action(text):
+    """True for an action request that no existing task can do."""
+
+    words = [
+        word.strip(",.!?\"'")
+        for word in str(text or "").lower().split()
+    ]
+
+    return any(word in UNSUPPORTED_VERBS for word in words[:4])
+
+
 class TaskController:
     """Understands and runs one natural-language task at a time."""
 
@@ -117,7 +134,12 @@ class TaskController:
             return str(error)
 
         if command is None:
-            return UNSUPPORTED
+            # A normal question must fall through to the language model.
+            # Only an action that this assistant cannot do is refused here.
+            if _looks_like_unsupported_action(message):
+                return UNSUPPORTED
+
+            return None
 
         action = command["action"]
         parameters = command["parameters"]

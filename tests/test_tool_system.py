@@ -964,7 +964,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("could not finish", reply)
         self.assertEqual(audit.last().status, "error")
 
-    def test_loop_limit(self):
+    def test_duplicate_tool_call_is_not_repeated(self):
         tool, recorder = echo_tool()
         selector = RequestingSelector()
         pipeline, registry, audit = self.make_pipeline(
@@ -973,10 +973,12 @@ class PipelineTests(unittest.TestCase):
 
         reply = pipeline.handle("echo hello")
 
-        self.assertEqual(len(recorder.calls), 2)
-        self.assertEqual(len(audit.entries()), 2)
-        self.assertIn("I stopped after 2 tool calls", reply)
-        self.assertEqual(selector.calls, 3)
+        # The same call twice is a loop. It runs once, then the real result
+        # is used for the answer.
+        self.assertEqual(len(recorder.calls), 1)
+        self.assertEqual(len(audit.entries()), 1)
+        self.assertNotIn("stopped after", reply)
+        self.assertEqual(selector.calls, 2)
 
     def test_loop_limit_one(self):
         tool, recorder = echo_tool()
@@ -1139,7 +1141,10 @@ class AssistantTests(unittest.TestCase):
 
         self.assertEqual(reply, "I echoed hello.")
         self.assertEqual(recorder.calls, [{"text": "hello"}])
-        self.assertEqual(len(jarvis.conversation), 1)
+        # The tool turn is part of the conversation, so a follow-up such as
+        # "save that in a file" can use it.
+        self.assertEqual(len(jarvis.conversation), 3)
+        self.assertEqual(jarvis.conversation[1]["role"], "user")
 
     def test_assistant_keeps_local_commands_first(self):
         tool, recorder = echo_tool()

@@ -385,6 +385,13 @@ CONTROL_WORDS = frozenset((
 ))
 
 
+OPEN_APP = re.compile(
+    r"^(?:open|launch|start|focus|activate|bring\s+up|switch\s+to)\s+"
+    r"(?:the\s+|my\s+)?(?P<application>[\w .+#&-]{1,60}?)\s*$",
+    re.IGNORECASE,
+)
+
+
 SEQUENCE_SPLIT = re.compile(
     r"\s*(?:\?|!|\.)?\s*(?:if\s+so,?|and\s+then|then|and\s+also)\s+"
     r"|\s+and\s+(?=(?:type|move|click|scroll|read|open|focus|switch|see)\b)",
@@ -407,12 +414,40 @@ def parse_control_sequence(text):
         return None
 
     commands = []
+    focused_app = None
 
     for part in parts:
         command = parse_control_command(part)
 
         if command is None:
-            return None
+            # "open VS Code and type hello" starts with an application
+            # action. It is only accepted inside a sequence, so a plain
+            # "open Notepad" keeps its existing launch reply.
+            opened = OPEN_APP.match(part)
+
+            if opened is None or commands:
+                return None
+
+            focused_app = opened.group("application").strip()
+            commands.append({
+                "tool": "focus_application",
+                "arguments": {"application": focused_app},
+            })
+            continue
+
+        if (
+            focused_app
+            and commands
+            and command.get("tool") == "type_text"
+        ):
+            # Type only into the app that was just focused and checked.
+            command = {
+                "tool": "type_text_in_application",
+                "arguments": {
+                    "text": command["arguments"].get("text", ""),
+                    "application": focused_app,
+                },
+            }
 
         commands.append(command)
 
@@ -591,14 +626,43 @@ def parse_control_command(text):
     return None
 
 
-def looks_like_control_request(text):
-    """True when the sentence is about the mouse, keys or the screen."""
+CONTROL_ACTION = re.compile(
+    r"\b(?:move|put|place|click|double|scroll|type|enter|press|hit|tap|"
+    r"read|see|capture|screenshot|describe|switch|focus|activate|drag|"
+    r"control|use)\b",
+    re.IGNORECASE,
+)
 
-    words = set(
-        re.findall(r"[a-z]+", str(text or "").lower())
+CONTROL_TARGET = re.compile(
+    r"\b(?:mouse|cursor|pointer|screen|screenshot|keyboard|keys?|"
+    r"shortcut|desktop|ocr)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_control_request(text):
+    """True for a computer action, not a mention of a word such as 'type'.
+
+    The tool pipeline uses this gate, so a normal question is not sent to
+    the model as a possible tool call.
+    """
+
+    message = str(text or "")
+
+    return bool(CONTROL_ACTION.search(message)) and bool(
+        CONTROL_TARGET.search(message)
     )
 
-    return bool(words & CONTROL_WORDS)
+
+def _loose_control_request(text):
+    """True for a short loose control request such as 'do something with
+    the mouse'. Only the direct controller uses this; normal questions do
+    not come here."""
+
+    message = str(text or "")
+    words = set(re.findall(r"[a-z]+", message.lower()))
+
+    return bool(words & CONTROL_WORDS) or looks_like_control_request(message)
 
 
 def is_capability_question(text):
@@ -719,7 +783,7 @@ class ControlController:
             Settings.CONTROL_LLM_TOOLS
             and self.llm is not None
             and self.executor is None
-            and looks_like_control_request(message)
+            and _loose_control_request(message)
         ):
             model_command = self._choose_tool(message)
 

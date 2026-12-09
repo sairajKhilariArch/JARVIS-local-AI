@@ -149,6 +149,10 @@ The desktop application puts text and voice in one window.
   message and JARVIS replies with the Piper voice.
 - Text and voice use the same assistant, the same history and the same tools.
 - Use the sidebar to search, rename, delete or start conversations.
+- Multi-step control works, for example "open VS Code and type hello
+  world". The window is focused and checked before typing.
+- Say "write a Snake game in the open file" to change the file shown in
+  VS Code. JARVIS proposes the change and saves it after you say "apply".
 - Tool cards appear only after the tool executor reports a real result.
 - The right panel shows the real status of LM Studio, the microphone,
   Whisper, Piper and the tool system.
