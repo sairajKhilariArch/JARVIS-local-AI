@@ -542,7 +542,7 @@ This table reflects the project information and source inspection available when
 | Window/application controls   | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
 | System audio controls         | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
 | News service                  | Present; end-to-end verification required         | `news/` package exists                                                 |
-| Weather service               | Present; end-to-end verification required         | `weather/` package exists                                              |
+| Weather service               | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                   |
 | Web search service            | Present; end-to-end verification required         | `websearch/` package exists                                            |
 | Persistent assistant memory   | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
 | Full autonomous task planning | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
@@ -1508,6 +1508,128 @@ The tests use a fake screen and a fake OCR reader. They never capture the real d
 - A locked screen or a protected window (some banking and video apps) blocks the capture; JARVIS says so.
 - No screenshot is saved to disk by default. There is no option yet to keep one.
 - Screen questions cost one extra model call for the explanation. A long screen text is cut at `TOOL_RESULT_MAX_CHARS` characters.
+
+---
+
+## 30. Weather tools (Open-Meteo)
+
+JARVIS answers weather questions with real data from Open-Meteo, through the
+same unified tool registry and executor as every other tool. No API key and no
+paid plan are needed for normal, non-commercial use.
+
+### Provider
+
+- Geocoding: `https://geocoding-api.open-meteo.com/v1/search` resolves a name
+to a city, region, country and coordinates.
+- Forecast: `https://api.open-meteo.com/v1/forecast` returns the current
+conditions and the daily forecast in Celsius, kilometres per hour, percent and
+millimetres.
+- Every request has a timeout (`WEATHER_TIMEOUT`, 10 seconds by default).
+- Nothing is hardcoded: no fixed locations and no fixed weather values.
+- A cached or missing value is never shown as live. If the provider does not
+send a field, the field stays out of the answer.
+
+### Available tools
+
+| Tool | Parameters | Returns |
+|------|------------|---------|
+| `get_current_weather` | `location` (string, 1-80 characters) | Temperature, apparent temperature, condition, humidity, wind speed and observation time |
+| `get_weather_forecast` | `location`, `days` (integer, 1 to `WEATHER_FORECAST_DAYS`, default 3) | Daily minimum and maximum temperature, condition, rain probability and date |
+
+Both tools use the permission scope `weather`. `TOOL_PERMISSIONS` includes it,
+so the tools are granted by default. The forecast length is limited to the
+provider range (5 days) by the parameter schema, and requests are clamped to
+it again before they leave the machine.
+
+The assistant registers the tools only when `WEATHER_ENABLED` is true. A direct
+weather sentence runs the matching tool in the `WeatherController`; any other
+weather wording goes through the tool pipeline, where Granite chooses the tool
+and writes the explanation from the tool result. Text mode and voice mode use
+the same assistant, so both reach the same tools.
+
+### Supported queries
+
+- "What is the weather in Vadodara?"
+- "What's the temperature in Vadodara?"
+- "Will it rain tomorrow in Mumbai?"
+- "What is the 3 day forecast for London?"
+- "Is it hot in Delhi right now?"
+
+### Location handling
+
+- A name is resolved through geocoding. The reply names the resolved city,
+region and country, for example `Vadodara, Gujarat, India`.
+- When several places share the name and none is clearly larger, JARVIS lists
+up to three choices and asks which one is meant. It never picks an unrelated
+place.
+- A larger city wins only when its population is clearly above the others
+(`WEATHER_AMBIGUITY_RATIO`, 3.0 by default).
+- An unknown name gives a plain "I could not find the place ..." message.
+- With no name in the question, `WEATHER_DEFAULT_LOCATION` is used when it is
+set.
+
+### Error handling
+
+- No internet or a blocked request: "I could not reach the weather service.
+Please check your connection."
+- Timeout: the message says the service took too long.
+- Provider error or unreadable answer: the status or parse problem is stated.
+- Unknown place and ambiguous place: as above, with no forecast request made.
+- Invalid `days` (0, 6, text): the executor rejects the call before any network
+request.
+- Current conditions always show the observation time; the forecast always
+shows its dates and is labelled as a forecast.
+
+Example current reply:
+
+```
+In Vadodara, Gujarat, India it is 31 degrees Celsius, feels like 34 degrees Celsius, with clear sky. Humidity 40 percent, wind 12 kilometres per hour. Observed at 14:30 local time.
+```
+
+Example forecast reply:
+
+```
+Forecast for Vadodara, Gujarat, India:
+Today, 9 December: 18 to 31 degrees Celsius, clear sky, 0 percent chance of rain.
+Tomorrow, 10 December: 19 to 32 degrees Celsius, clear sky, 10 percent chance of rain.
+```
+
+### Testing
+
+```
+.venv/Scripts/python.exe -m unittest tests.test_weather_tools
+.venv/Scripts/python.exe -m unittest discover -s tests -t .
+```
+
+The tests use a fake provider and a fake HTTP session, so they need no internet
+and no LM Studio. They cover geocoding, several matches, unknown places,
+current weather, forecast, invalid days, timeout, invalid response, permission
+and registration, plus text and voice integration.
+
+### Manual check
+
+1. Make sure the computer is online and `WEATHER_ENABLED` is true.
+2. Start JARVIS in text mode: `.venv/Scripts/python.exe -m app.text_chat`.
+3. Ask: "What's the temperature in Vadodara?" The reply names the place and
+the observation time.
+4. Ask: "What is the 3 day forecast for Vadodara?" The reply lists each date
+with minimum and maximum temperature and rain probability.
+5. Ask about a tiny place name shared by several towns: JARVIS asks which one
+is meant.
+6. Ask for a place that does not exist: JARVIS says it could not find it.
+7. Disconnect the network and ask again: JARVIS reports the connection
+problem instead of old data.
+8. Repeat step 3 in voice mode: the same answer is spoken.
+
+### Limits
+
+- Only the provider range of 5 days is available.
+- Units are fixed to Celsius, kilometres per hour, percent and millimetres.
+- Weather replies are in English, like the rest of the assistant's fixed
+answers.
+- A direct weather sentence answers from the tool message without an extra
+model call; other wording gets a Granite explanation.
+- No history, alerts or air quality are included in this step.
 
 ---
 

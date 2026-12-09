@@ -30,11 +30,22 @@ from monitoring.commands import MonitorController
 from news.commands import NewsController
 from news.service import NewsService
 from tasks.controller import TaskController
+from weather.service import WeatherService
+from weather.toolset import build_weather_registry, looks_like_weather_request
 from tools.pipeline import ToolPipeline
 from tools.registry import ToolRegistry
 from weather.commands import WeatherController
 from websearch.commands import WebController
 from websearch.service import WebSearchService
+
+
+def tools_gate(text):
+    """True when a sentence may need a computer, screen or weather tool."""
+
+    return (
+        looks_like_control_request(text)
+        or looks_like_weather_request(text)
+    )
 
 
 def default_language():
@@ -112,13 +123,6 @@ class JARVIS:
             )
         else:
             self.web = None
-
-        if weather is not None:
-            self.weather = weather
-        elif Settings.WEATHER_ENABLED:
-            self.weather = WeatherController()
-        else:
-            self.weather = None
 
         if news is not None:
             self.news = news
@@ -211,14 +215,23 @@ class JARVIS:
                     ocr=self.ocr_engine,
                 )
 
+            self.weather_service = None
+
+            if Settings.WEATHER_ENABLED:
+                self.weather_service = WeatherService()
+                build_weather_registry(
+                    registry, service=self.weather_service
+                )
+
             # The gate keeps a normal question away from the model-based
             # tool choice, so an answer still costs one model call.
             self.tool_system = ToolPipeline(
                 llm=self.llm,
                 registry=registry,
-                gate=looks_like_control_request
+                gate=tools_gate
                 if Settings.COMPUTER_CONTROL_ENABLED
                 or Settings.SCREEN_CAPTURE_ENABLED
+                or Settings.WEATHER_ENABLED
                 else None,
             )
         else:
@@ -239,6 +252,18 @@ class JARVIS:
             )
         else:
             self.control = None
+
+        if weather is not None:
+            self.weather = weather
+        elif Settings.WEATHER_ENABLED:
+            # The weather controller uses the same service and executor as
+            # the weather tools, so a direct question runs the tool too.
+            self.weather = WeatherController(
+                service=getattr(self, "weather_service", None),
+                executor=getattr(self.tool_system, "executor", None),
+            )
+        else:
+            self.weather = None
 
         if modifications is not None:
             self.modifications = modifications

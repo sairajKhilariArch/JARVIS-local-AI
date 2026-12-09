@@ -437,7 +437,7 @@ class Settings:
     # Permission scopes this session grants to tools. "computer" covers the
     # real mouse and keyboard tools; it is only used when
     # COMPUTER_CONTROL_ENABLED is True.
-    TOOL_PERMISSIONS = ("read_only", "computer", "screen")
+    TOOL_PERMISSIONS = ("read_only", "computer", "screen", "weather")
 
     # Tool names that are always refused.
     TOOL_BLOCKED_TOOLS = ()

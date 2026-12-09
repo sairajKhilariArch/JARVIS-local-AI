@@ -130,11 +130,15 @@ def parse_weather_command(text):
 
 class WeatherController:
 
-    def __init__(self, service=None):
+    def __init__(self, service=None, executor=None):
 
         self.service = (
             service if service is not None else WeatherService()
         )
+
+        # With the unified executor, a weather question runs the registered
+        # weather tool. The tool message is built from the API fields only.
+        self.executor = executor
 
     def handle(self, text):
         """Reply to a weather question, or None for every other sentence."""
@@ -149,6 +153,12 @@ class WeatherController:
         if command is None:
             return None
 
+        if (
+            self.executor is not None
+            and self.executor.registry.has("get_current_weather")
+        ):
+            return self._tool_reply(command)
+
         try:
             if command["action"] == "rain":
                 return self._rain_reply(command)
@@ -159,6 +169,72 @@ class WeatherController:
             return self._current_reply(command)
         except WeatherError as error:
             return str(error)
+
+    # ------------------------------------------------------------------
+
+    def _tool_reply(self, command):
+        """Run the weather tool through the shared executor."""
+
+        action = command.get("action")
+        location = command.get("location") or self.service.default_location
+
+        if action == "current":
+            return self.executor.execute(
+                "get_current_weather", {"location": location}
+            ).message
+
+        if action == "forecast":
+            days = command.get("days") or self.service.max_days
+            days = max(1, min(int(days), int(self.service.max_days)))
+
+            return self.executor.execute(
+                "get_weather_forecast",
+                {"location": location, "days": days},
+            ).message
+
+        result = self.executor.execute(
+            "get_weather_forecast", {"location": location, "days": 2}
+        )
+
+        if not result.ok:
+            return result.message
+
+        return self._rain_from_data(result.data, command.get("when"))
+
+    @staticmethod
+    def _rain_from_data(data, when):
+        """A rain sentence from the forecast tool data."""
+
+        data = data or {}
+        days = data.get("days") or []
+        place = (data.get("location") or {}).get("label", "that place")
+
+        if not days:
+            return "I do not have a forecast for that day."
+
+        index = 1 if when == "tomorrow" and len(days) > 1 else 0
+        day = days[index]
+        label = "Tomorrow" if index == 1 else "Today"
+
+        chance = day.get("rain_probability_percent")
+        precipitation = day.get("precipitation_mm")
+
+        if chance is None and precipitation is None:
+            return f"I do not have rain data for {place} {label.lower()}."
+
+        pieces = []
+
+        if chance is not None:
+            pieces.append(f"a {int(round(chance))} percent chance of rain")
+
+        if precipitation is not None:
+            pieces.append(
+                f"about {float(precipitation):.1f} millimetres expected"
+            )
+
+        return (
+            f"{label} in {place} there is " + ", with ".join(pieces) + "."
+        )
 
     # ------------------------------------------------------------------
 
