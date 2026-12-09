@@ -141,11 +141,13 @@ class LocalFixture(unittest.TestCase):
         self.base = Path(self._folder.name)
         self.addCleanup(self._folder.cleanup)
 
-        patcher = patch.object(
-            Settings, "PROJECT_ALLOWED_DIRECTORIES", (self.base,)
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (
+            ("PROJECT_ALLOWED_DIRECTORIES", (self.base,)),
+            ("DEVELOPMENT_MEMORY_ENABLED", False),
+        ):
+            patcher = patch.object(Settings, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def project(self, **options):
         return make_project(self.base, **options)

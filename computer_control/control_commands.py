@@ -1,0 +1,754 @@
+"""
+Natural-language computer control for JARVIS.
+
+Three ways a request becomes a real Windows action:
+
+1. A direct command ("move the mouse to 500, 300") is read by rules here.
+   This is fast, works without the language model, and is fully predictable.
+2. A looser request ("put the pointer in the top corner") may be given to
+   the local model, which must answer with one registered tool name and
+   checked arguments.
+3. A question about the screen ("what error is displayed?") captures one
+   picture, reads its text with OCR, and sends only that text to the model.
+
+The model never runs code, shell commands or PowerShell. It can only name a
+tool from computer_control.tools, and every argument is checked before use.
+"""
+
+import json
+import re
+
+from computer_control.control_errors import (
+    ControlError,
+    ControlUnavailable,
+    OcrUnavailable,
+)
+from computer_control.file_commands import AFFIRMATIVE, NEGATIVE
+from computer_control.keyboard import KeyboardControl
+from computer_control.mouse import MouseControl
+from computer_control.ocr import OCR_UNAVAILABLE, OcrEngine
+from computer_control.screen import ScreenCapture
+from computer_control.tools import (
+    NeedsConfirmation,
+    ToolError,
+    default_registry,
+)
+from config.settings import Settings
+
+
+CAPABILITY_REPLY = (
+    "Yes. I can move the mouse, click, double-click, scroll, type text, "
+    "press keys and use shortcuts. I can also take one picture of the "
+    "screen and read its text with OCR. Try: move the mouse to 500, 300. "
+    "Or: what is on my screen?"
+)
+
+CLARIFICATION = (
+    "I can move the mouse, click, scroll, type text, press keys and read "
+    "the screen. Tell me the action and the detail, for example: move the "
+    "mouse to 500, 300."
+)
+
+NO_MODEL_ANSWER = (
+    "I can do that, but I did not understand the detail. Please give the "
+    "numbers or the text, for example: move the mouse to 500, 300."
+)
+
+UNSAFE = (
+    "I did not do that. I only run the registered computer-control tools, "
+    "and I never run code or shell commands."
+)
+
+
+# ----------------------------------------------------------------------
+# small helpers
+# ----------------------------------------------------------------------
+
+
+NAME_PREFIX = re.compile(
+    r"^(?:hey\s+|ok\s+|okay\s+|hi\s+)?jarvis\b[\s,:.!-]*",
+    re.IGNORECASE,
+)
+
+
+def strip_name(text):
+    """'Jarvis, move the mouse' -> 'move the mouse'."""
+
+    return NAME_PREFIX.sub("", str(text or "").strip())
+
+
+def _clean(message):
+    return " ".join(str(message or "").strip().split())
+
+
+def _sentence(message):
+    """Message without the final punctuation, for pattern matching."""
+
+    return re.sub(r"[.!?\s]+$", "", _clean(message))
+
+
+def _direction(name):
+    value = name.lower()
+
+    if value in {"up", "above", "forward", "top"}:
+        return "up"
+
+    return "down"
+
+
+# ----------------------------------------------------------------------
+# the rules
+# ----------------------------------------------------------------------
+
+POINT = r"(?P<x>\d{1,5})\s*(?:,|and|by)?\s*(?P<y>\d{1,5})"
+
+MOVE = (
+    re.compile(
+        r"^(?:move|put|place|take|bring|send)\s+(?:the\s+|my\s+)?"
+        r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer|arrow)"
+        r"\s+(?:to|into|in|at)\s+(?:the\s+)?"
+        r"(?P<corner>top[\s-]*(?:right|left)|bottom[\s-]*(?:right|left)|"
+        r"cent(?:er|re)|middle)"
+        r"(?:\s+corner)?(?:\s+of\s+(?:the\s+)?screen)?\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:move|put|place|take|bring|send)\s+(?:the\s+|my\s+)?"
+        r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer|arrow)?\s*"
+        r"(?:to|into|in|at)\s+(?:the\s+)?"
+        r"(?P<corner>top[\s-]*(?:right|left)|bottom[\s-]*(?:right|left)|"
+        r"cent(?:er|re)(?:\s+of\s+(?:the\s+)?screen)?)\s*"
+        r"(?:corner)?\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:move|put|place|take|bring|send)\s+(?:the\s+|my\s+)?"
+        r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer|arrow)"
+        r"\s+(?:to|into|in|at)\s+(?:the\s+)?"
+        r"(?:position|coordinates?|point)?\s*" + POINT + r"\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:move|put|place|take|bring|send)\s+"
+        r"(?:the\s+|my\s+)?(?:mouse\s+)?(?:cursor|pointer|mouse)\s+"
+        r"(?:to\s+)?(?:position|coordinates?|point)\s+" + POINT + r"\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:move|go|jump)\s+(?:the\s+|my\s+)?(?:mouse|pointer|cursor)\s+"
+        r"(?:to|at)\s+" + POINT + r"\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+CORNER_WORDS = {
+    "top right": "top right",
+    "top-right": "top right",
+    "topright": "top right",
+    "top left": "top left",
+    "top-left": "top left",
+    "topleft": "top left",
+    "bottom right": "bottom right",
+    "bottom-right": "bottom right",
+    "bottomright": "bottom right",
+    "bottom left": "bottom left",
+    "bottom-left": "bottom left",
+    "bottomleft": "bottom left",
+    "center": "center",
+    "centre": "center",
+    "middle": "center",
+}
+
+CLICK = (
+    re.compile(
+        r"^(?:(?P<button>left|right|middle)\s+)?"
+        r"(?:(?P<clicks>double|triple|single)\s+)?"
+        r"click(?:\s+(?:here|there|now))?"
+        r"(?:\s+(?:at|on|in)\s+" + POINT + r")?\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:(?P<clicks>double|triple|single)\s+)?"
+        r"(?:(?P<button>left|right|middle)\s+)?"
+        r"click(?:\s+(?:here|there|now))?"
+        r"(?:\s+(?:at|on|in)\s+" + POINT + r")?\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+SCROLL = (
+    re.compile(
+        r"^(?:scroll|page)\s+(?P<direction>up|down|above|below|forward|back|"
+        r"backward)(?:\s+(?:by\s+)?(?P<amount>\d{1,2}))?"
+        r"(?:\s+(?:steps?|lines?|notches?|times?))?\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^scroll\s+(?:the\s+)?(?:page|window|screen)\s+"
+        r"(?P<direction>up|down)(?:\s+(?:by\s+)?(?P<amount>\d{1,2}))?\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+TYPE = (
+    re.compile(
+        r"^(?:type|type\s+out|enter)\s+(?:this\s+|the\s+|following\s+)?"
+        r"(?:text\s+|words?\s+)?(?:\"(?P<quoted>[^\"]+)\"|(?P<text>.+))$",
+        re.IGNORECASE,
+    ),
+)
+
+PRESS = (
+    re.compile(
+        r"^(?:press|hit|tap|push)\s+(?:the\s+)?(?P<key>.+?)"
+        r"(?:\s+key|\s+button)?\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+SHORTCUTS = (
+    (re.compile(
+        r"^(?:copy|copy\s+the)\s+(?:selected\s+text|selection|this\s+text)$",
+        re.IGNORECASE), "ctrl+c"),
+    (re.compile(r"^(?:paste|paste\s+it|paste\s+the\s+text)$", re.IGNORECASE),
+     "ctrl+v"),
+    (re.compile(r"^cut\s+(?:the\s+)?(?:selected\s+text|selection)$",
+                re.IGNORECASE), "ctrl+x"),
+    (re.compile(r"^select\s+all(?:\s+the\s+text)?$", re.IGNORECASE), "ctrl+a"),
+    (re.compile(r"^undo(?:\s+that|\s+my\s+last\s+change)?$", re.IGNORECASE),
+     "ctrl+z"),
+    (re.compile(r"^redo(?:\s+that)?$", re.IGNORECASE), "ctrl+y"),
+    (re.compile(
+        r"^(?:switch|change)\s+(?:between\s+)?windows$|"
+        r"^switch\s+to\s+the\s+next\s+window$|^next\s+window$",
+        re.IGNORECASE), "alt+tab"),
+    (re.compile(
+        r"^(?:show|go\s+to)\s+the\s+desktop$|"
+        r"^(?:minimi[sz]e|hide)\s+all\s+(?:windows|applications)$",
+        re.IGNORECASE), "win+d"),
+    (re.compile(
+        r"^close\s+(?:this|the\s+current)\s+window$", re.IGNORECASE),
+     "alt+f4"),
+)
+
+POSITION_QUESTION = (
+    re.compile(
+        r"^(?:where\s+(?:is|are)\s+(?:the\s+|my\s+)?"
+        r"(?:mouse|mouse\s+(?:pointer|cursor)|cursor|pointer)"
+        r"(?:\s+(?:now|at\s+the\s+moment|right\s+now))?"
+        r"|what(?:'s|\s+is)\s+(?:the\s+|my\s+)?(?:mouse\s+)?"
+        r"(?:position|cursor\s+position|mouse\s+position)"
+        r"(?:of\s+the\s+mouse)?"
+        r"|read\s+(?:the\s+|my\s+)?(?:mouse\s+)?(?:position|cursor\s+position)"
+        r"|tell\s+me\s+(?:the\s+|my\s+)?(?:mouse|cursor)\s+position)\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+SIZE_QUESTION = (
+    re.compile(
+        r"^(?:what(?:'s|\s+is)\s+(?:the\s+|my\s+)?screen"
+        r"(?:\s+(?:size|resolution|dimensions?))?"
+        r"|how\s+big\s+is\s+(?:the\s+|my\s+)?screen"
+        r"|(?:screen|display)\s+(?:size|resolution|dimensions?)"
+        r"|what(?:'s|\s+is)\s+(?:the\s+|my\s+)?(?:screen\s+)?resolution)\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+READ_SCREEN = (
+    re.compile(
+        r"^(?:what(?:'s|\s+is)\s+(?:on|showing\s+on)\s+(?:the\s+|my\s+)?"
+        r"screen(?:\s+right\s+now|\s+now)?"
+        r"|what\s+(?:can|do)\s+you\s+see(?:\s+on\s+(?:the\s+|my\s+)?screen)?"
+        r"|read\s+(?:the\s+|my\s+)?screen"
+        r"|read\s+(?:what(?:'s|\s+is)\s+on\s+)?(?:the\s+|my\s+)?screen"
+        r"|(?:take|capture|grab)\s+(?:a\s+)?screenshot(?:\s+of\s+(?:the\s+|my\s+)?screen)?"
+        r"|describe\s+(?:the\s+|my\s+)?screen"
+        r"|what\s+does\s+(?:the\s+|my\s+)?screen\s+say)\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+READ_CONTENT = (
+    re.compile(
+        r"^(?:read|check|look\s+at|examine|analyse|analyze)\s+"
+        r"(?:the\s+|this\s+|my\s+)?(?P<what>.+)$",
+        re.IGNORECASE,
+    ),
+)
+
+ERROR_QUESTION = (
+    re.compile(
+        r"^(?:what|which)\s+(?:error|errors|message)\s+"
+        r"(?:is|are)\s+(?:displayed|shown|on\s+(?:the\s+)?screen)"
+        r"|what\s+error\s+(?:do\s+you\s+see|is\s+there)"
+        r"|is\s+there\s+an?\s+error(?:\s+on\s+(?:the\s+)?screen)?"
+        r"|read\s+(?:the\s+|this\s+)?(?:terminal|console)\s+output"
+        r"|what\s+does\s+(?:the\s+|this\s+)?(?:terminal|console)\s+say"
+        r"\s*$",
+        re.IGNORECASE,
+    ),
+)
+
+CAPABILITY = re.compile(
+    r"^(?:can|could|are|do|will)\s+you\s+(?:please\s+)?"
+    r"(?:really\s+)?(?:move|control|use|click|type|see|read|look\s+at|"
+    r"take|press|scroll|access|operate|touch)\b",
+    re.IGNORECASE,
+)
+
+# Content read from the screen that is not a full-screen request.
+READABLE_TARGETS = (
+    "code", "terminal", "console", "error", "message", "text", "window",
+    "editor", "output", "screen", "browser", "page", "chat", "log",
+)
+
+CONTROL_WORDS = frozenset((
+    "mouse", "cursor", "pointer", "click", "double-click", "scroll",
+    "type", "typing", "keyboard", "keys", "key", "screen", "screenshot",
+    "ocr", "desktop", "press", "shortcut", "drag", "move",
+))
+
+
+def parse_control_command(text):
+    """A computer-control command, or None for every other sentence."""
+
+    message = _sentence(strip_name(text))
+
+    if not message:
+        return None
+
+    for pattern in MOVE:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        if "corner" in match.groupdict() and match.group("corner"):
+            corner = " ".join(
+                match.group("corner").lower().replace("-", " ").split()
+            )
+            return {
+                "tool": "move_mouse_to_corner",
+                "arguments": {"corner": corner},
+            }
+
+        if match.groupdict().get("x") is not None:
+            return {
+                "tool": "move_mouse",
+                "arguments": {
+                    "x": match.group("x"),
+                    "y": match.group("y"),
+                },
+            }
+
+    for pattern in CLICK:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        clicks = (match.groupdict().get("clicks") or "single").lower()
+        button = (match.groupdict().get("button") or "left").lower()
+        arguments = {
+            "button": button,
+            "clicks": {"single": 1, "double": 2, "triple": 3}[clicks],
+        }
+
+        if match.groupdict().get("x") is not None:
+            arguments["x"] = int(match.group("x"))
+            arguments["y"] = int(match.group("y"))
+
+        return {"tool": "click_mouse", "arguments": arguments}
+
+    for pattern in SCROLL:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        arguments = {"direction": _direction(match.group("direction"))}
+
+        if match.groupdict().get("amount"):
+            arguments["amount"] = int(match.group("amount"))
+
+        return {"tool": "scroll", "arguments": arguments}
+
+    for pattern in ERROR_QUESTION:
+        if pattern.match(message):
+            return {"tool": "read_screen", "arguments": {}, "question": message}
+
+    for pattern in READ_SCREEN:
+        if pattern.match(message):
+            return {"tool": "read_screen", "arguments": {}, "question": message}
+
+    for pattern in POSITION_QUESTION:
+        if pattern.match(message):
+            return {"tool": "mouse_position", "arguments": {}}
+
+    for pattern in SIZE_QUESTION:
+        if pattern.match(message):
+            return {"tool": "screen_size", "arguments": {}}
+
+    for pattern, keys in SHORTCUTS:
+        if pattern.match(message):
+            return {"tool": "hotkey", "arguments": {"keys": keys}}
+
+    for pattern in TYPE:
+        match = pattern.match(message)
+
+        if match is not None:
+            value = match.groupdict().get("quoted") or match.groupdict().get(
+                "text"
+            )
+            value = str(value or "").strip()
+
+            if value.lower().startswith(
+                ("a function", "the function", "a script", "a program",
+                 "a python", "some code", "the code")
+            ):
+                # "type a function that ..." is a code request, not typing.
+                return None
+
+            return {
+                "tool": "type_text",
+                "arguments": {"text": value},
+            }
+
+    for pattern in READ_CONTENT:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        target = match.group("what").strip().lower()
+
+        if any(word in target for word in READABLE_TARGETS):
+            if "file" not in target and "folder" not in target:
+                return {
+                    "tool": "read_screen",
+                    "arguments": {},
+                    "question": message,
+                }
+
+    for pattern in PRESS:
+        match = pattern.match(message)
+
+        if match is None:
+            continue
+
+        key = match.group("key").strip().lower()
+
+        if "+" in key or " and " in key:
+            return {"tool": "hotkey", "arguments": {"keys": key}}
+
+        modifiers = ("ctrl", "control", "alt", "shift", "win", "windows")
+
+        if len(key.split()) > 1 and key.split()[0] in modifiers:
+            return {"tool": "hotkey", "arguments": {"keys": key}}
+
+        if " " in key and all(
+            part in {
+                "ctrl", "control", "alt", "shift", "win", "windows",
+                "enter", "return", "tab", "escape", "esc", "space",
+                "delete", "backspace", "home", "end",
+            }
+            for part in key.split()
+        ):
+            if any(part in {"ctrl", "control", "alt", "shift", "win",
+                            "windows"} for part in key.split()):
+                return {"tool": "hotkey", "arguments": {"keys": key}}
+
+        if len(key.split()) <= 2:
+            return {"tool": "press_key", "arguments": {"key": key}}
+
+    return None
+
+
+def looks_like_control_request(text):
+    """True when the sentence is about the mouse, keys or the screen."""
+
+    words = set(
+        re.findall(r"[a-z]+", str(text or "").lower())
+    )
+
+    return bool(words & CONTROL_WORDS)
+
+
+def is_capability_question(text):
+    return CAPABILITY.match(_sentence(strip_name(text))) is not None
+
+
+class ControlController:
+    """Runs real computer-control tools from a spoken request."""
+
+    def __init__(
+        self,
+        llm=None,
+        mouse=None,
+        keyboard=None,
+        screen=None,
+        ocr=None,
+        registry=None,
+    ):
+
+        self.llm = llm
+        self.mouse = mouse if mouse is not None else MouseControl()
+        self.keyboard = (
+            keyboard if keyboard is not None else KeyboardControl()
+        )
+        self.screen = screen if screen is not None else ScreenCapture()
+        self.ocr = ocr if ocr is not None else OcrEngine()
+
+        self.registry = (
+            registry
+            if registry is not None
+            else default_registry(
+                mouse=self.mouse,
+                keyboard=self.keyboard,
+                screen=self.screen,
+                ocr=self.ocr,
+            )
+        )
+
+        # A risky tool call that waits for "confirm".
+        self.pending = None
+
+    # ------------------------------------------------------------------
+
+    def handle(self, text):
+        """A reply, or None when the sentence is not about computer control."""
+
+        message = _clean(strip_name(text))
+
+        if not message:
+            return None
+
+        if self.pending is not None:
+            return self._confirmation_reply(message)
+
+        if not Settings.COMPUTER_CONTROL_ENABLED:
+            return None
+
+        command = parse_control_command(message)
+
+        if command is not None:
+            return self._run(command)
+
+        if (
+            Settings.CONTROL_LLM_TOOLS
+            and self.llm is not None
+            and looks_like_control_request(message)
+            and not is_capability_question(message)
+        ):
+            model_command = self._choose_tool(message)
+
+            if model_command is not None:
+                return self._run(model_command)
+
+            return CLARIFICATION
+
+        if is_capability_question(message):
+            return CAPABILITY_REPLY
+
+        return None
+
+    # ------------------------------------------------------------------
+
+    def _run(self, command):
+        name = command.get("tool")
+        arguments = command.get("arguments") or {}
+        question = command.get("question") or ""
+
+        try:
+            spec, result = self.registry.execute(name, arguments)
+        except NeedsConfirmation as waiting:
+            self.pending = {
+                "tool": waiting.name,
+                "arguments": waiting.arguments,
+            }
+
+            return waiting.question
+        except OcrUnavailable:
+            return OCR_UNAVAILABLE
+        except (ToolError, ControlError, ControlUnavailable) as error:
+            return str(error)
+        except OSError:
+            return (
+                "I could not control the mouse or keyboard. Windows refused "
+                "the action, or no desktop is available."
+            )
+
+        if name == "read_screen":
+            return self._explain_screen(
+                (result.get("data") or {}).get("text", ""), question
+            )
+
+        return str(result.get("message") or "Done.")
+
+    def _confirmation_reply(self, message):
+        normalized = " ".join(
+            "".join(
+                character if character.isalnum() else " "
+                for character in message.lower()
+            ).split()
+        )
+
+        command = self.pending
+        self.pending = None
+
+        if normalized in AFFIRMATIVE:
+            try:
+                spec, result = self.registry.execute(
+                    command["tool"], command["arguments"], confirmed=True
+                )
+            except OcrUnavailable:
+                return OCR_UNAVAILABLE
+            except (ToolError, ControlError, ControlUnavailable) as error:
+                return str(error)
+            except OSError:
+                return (
+                    "I could not control the mouse or keyboard. Windows "
+                    "refused the action."
+                )
+
+            return str(result.get("message") or "Done.")
+
+        if normalized in NEGATIVE:
+            return "Okay, I cancelled that."
+
+        # Keep waiting only for a clear answer.
+        self.pending = command
+
+        return None
+
+    # ------------------------------------------------------------------
+    # the model as a tool chooser
+    # ------------------------------------------------------------------
+
+    def _choose_tool(self, message):
+        """A registered tool call from the model, or None."""
+
+        example = json.dumps(
+            {"tool": "tool_name", "arguments": {"name": "value"}}
+        )
+        no_tool = json.dumps({"tool": None})
+
+        system = (
+            "You choose one computer-control tool for a Windows computer. "
+            "Reply with JSON only, in this exact form: "
+            + example
+            + ". Use only the tools and argument names in the list. "
+            "If no tool fits, reply "
+            + no_tool
+            + ". Never write code, shell commands or PowerShell.\n"
+            "Examples: 'move the mouse to the top right corner' -> "
+            '{"tool": "move_mouse_to_corner", "arguments": '
+            '{"corner": "top right"}}. '
+            "'where is my pointer' -> "
+            '{"tool": "mouse_position", "arguments": {}}.\n\n'
+            "Tools:\n"
+            + self.registry.describe()
+        )
+
+        try:
+            answer = self.llm.generate(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": message},
+                ],
+                temperature=0.0,
+            )
+        except Exception:
+            return None
+
+        data = self._parse_json(answer)
+
+        if not isinstance(data, dict):
+            return None
+
+        name = data.get("tool")
+
+        if not name:
+            return None
+
+        arguments = data.get("arguments") or {}
+
+        try:
+            self.registry.validate(name, arguments)
+        except ToolError:
+            return None
+
+        return {"tool": name, "arguments": arguments, "question": message}
+
+    @staticmethod
+    def _parse_json(answer):
+        text = str(answer or "").strip()
+
+        if text.startswith("```"):
+            text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+            text = re.sub(r"\s*```$", "", text)
+
+        start = text.find("{")
+        end = text.rfind("}")
+
+        if start == -1 or end == -1 or end < start:
+            return None
+
+        try:
+            return json.loads(text[start:end + 1])
+        except (ValueError, TypeError):
+            return None
+
+    # ------------------------------------------------------------------
+    # screen reading and explanation
+    # ------------------------------------------------------------------
+
+    def _explain_screen(self, text, question):
+        text = str(text or "").strip()
+
+        if not text:
+            return (
+                "I captured the screen, but I did not find readable text in "
+                "the picture."
+            )
+
+        if self.llm is None:
+            return "Here is the text I read from the screen:\n" + text
+
+        system = (
+            "You are JARVIS. The text below was read from the user's screen "
+            "with OCR. Answer the user's question with only this text. You "
+            "cannot see a picture, so do not describe images, colours or "
+            "layout. If the text is unclear or cut, say so."
+        )
+
+        prompt = (
+            (question or "What is on the screen?")
+            + "\n\nScreen text:\n"
+            + text
+        )
+
+        try:
+            answer = self.llm.generate(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.2,
+            )
+        except Exception:
+            spoken = text
+
+            if len(spoken) > Settings.CONTROL_SCREEN_SPOKEN_CHARS:
+                spoken = (
+                    spoken[: Settings.CONTROL_SCREEN_SPOKEN_CHARS].rstrip()
+                    + "... The text is long, so I read only the start."
+                )
+
+            return "Here is the text I read from the screen:\n" + spoken
+
+        reply = str(answer or "").strip()
+
+        return reply if reply else "The model gave an empty answer."

@@ -974,6 +974,240 @@ The report shows the project, the files, the methods used, every check with its 
 - Lint tools: not run in this step.
 - A failed validation never changes a file. Ask for a correction; JARVIS waits for a new workflow.
 
+## 24. Development task memory and history
+
+Every development task is saved in a small local database. The history answers questions about past work and lets an interrupted task start again. The history is context only: JARVIS never treats saved text as a command.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `development/task_history.py` | SQLite store: schema, writes, retrieval, cleanup |
+| `development/history_commands.py` | Command parser and history answers |
+| `development/workflow_engine.py` | Saves each stage while a workflow runs |
+| `tests/test_task_history.py` | Automated tests with a temporary database |
+
+### Database
+
+The database file is `memory/development_history.db`. It is separate from `memory/jarvis_memory.db`, so development work and the future general conversation memory never mix. The file is ignored by git.
+
+- `tasks`: one row per task. Columns: `id` (same as the workflow id), `project`, `location`, `request`, `goal`, `intent`, `status`, `created_at`, `updated_at`, and JSON text columns for `completed_stages`, `pending_stages`, `files_inspected`, `files_generated`, `files_modified`, `approvals`, `validation`, `errors`, `warnings`.
+- `task_events`: the timeline. Columns: `task_id`, `kind`, `message`, `created_at`.
+- `schema_version`: the current schema number (`1`).
+- Indexes on project, status, update time and created time.
+
+All queries use parameters, never string building. The schema is created or migrated when the database opens, so an old file keeps working.
+
+### Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `created` | The task was accepted. |
+| `planned` | A plan exists and no change was made. |
+| `in_progress` | A change was applied or tests are pending. |
+| `waiting_for_approval` | JARVIS waits for your approval. |
+| `completed` | The work finished. |
+| `failed` | A step failed. |
+| `cancelled` | You rejected or cancelled the task. |
+
+A workflow status is mapped to one of these statuses when it is saved. A `rejected` or `cancelled` workflow becomes `cancelled`. A workflow that waits for test approval stays `in_progress`.
+
+### What is saved
+
+Requests, the plan stages, the project and its checked path, file paths, approval decisions with time, validation results, errors and warnings.
+
+What is never saved: source code, full file contents, credentials, tokens, private keys or `.env` content. Text is cleaned before it is written. A value that looks like a secret is replaced with `[removed: a secret was in this text]` and long text is cut. A project path is checked against the allowed directories, so a task from outside them is stored as `unknown`.
+
+### Retrieval commands
+
+| You say | JARVIS shows |
+| --- | --- |
+| "show development history" | The recent tasks |
+| "show unfinished development tasks" | Tasks that did not finish |
+| "what did we change in this project" | Files changed by the last task |
+| "what errors occurred" | Errors and warnings of the last task |
+| "what modifications were approved" | Approved changes |
+| "what remains to be completed" | Pending stages |
+| "show task 1a2b3c4d" | One task in full |
+| "continue my previous development task" | Starts a new workflow for the old request |
+| "delete task 1a2b3c4d" | Removes the record after a confirmation text |
+
+You can also find tasks by project, status, text, id, recent order and validation failures in the module API.
+
+### Continuing an interrupted task
+
+"Continue the previous task" finds the newest unfinished task. JARVIS shows the old request and starts a new workflow with it.
+
+- The old plan, proposal and approval are not reused.
+- The file is read again and checked again.
+- A new proposal is created and you approve it again.
+- Tests need a new permission.
+
+### Privacy and recovery
+
+- The database is local and needs no network.
+- A memory problem never stops a workflow. JARVIS says a warning and continues.
+- If the file is corrupt, JARVIS reports it and keeps the old file. Move the file away to start a new one.
+- If the storage is not available, the task runs without memory.
+- Records are deleted only when you ask. Deletion is permanent and JARVIS says so.
+- History text is shown as text. It is never run and never used as an instruction.
+
+### Commands
+
+```bash
+.venv/Scripts/python.exe -m unittest tests.test_task_history
+```
+
+## 25. Computer control (mouse, keyboard, screen and OCR)
+
+JARVIS now performs real Windows actions instead of saying it cannot. A spoken command becomes a checked tool call, and only listed tools can run.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `computer_control/mouse.py` | Move, click, double-click, scroll, read the pointer and screen size |
+| `computer_control/keyboard.py` | Type text, press one key, press a shortcut; key allowlist |
+| `computer_control/screen.py` | One screen capture on request, into the temp folder |
+| `computer_control/ocr.py` | Tesseract OCR: picture to text |
+| `computer_control/tools.py` | The tool allowlist, argument checks and dispatch |
+| `computer_control/control_commands.py` | Command rules, model tool choice, screen answers |
+| `computer_control/control_errors.py` | Safe control errors |
+| `tests/test_computer_control.py` | 107 tests with a fake mouse, keyboard, screen and OCR |
+
+### How a request becomes an action
+
+1. Whisper turns speech into text. The wake word name ("Jarvis,") is removed.
+2. A fixed rule parser reads direct commands: "move the mouse to 500, 300", "click here", "scroll down 3", "type Hello", "press Enter", "read my screen".
+3. A looser request may go to the local model. The model must answer with JSON: one tool name and its arguments.
+4. JARVIS checks the tool name and every argument. An unknown tool, an unknown argument, a missing argument or a wrong type is refused.
+5. The tool runs the real Windows action.
+6. JARVIS says what happened.
+
+A screen question captures one picture, reads its text with OCR, deletes the picture, and sends only that text to the model.
+
+### Tools
+
+| Tool | Arguments | Action |
+| --- | --- | --- |
+| `move_mouse` | x, y | Move the pointer |
+| `move_mouse_to_corner` | corner | Move to top right, top left, bottom right, bottom left or center |
+| `click_mouse` | x?, y?, button?, clicks? | Click, right-click or double-click |
+| `scroll` | direction, amount? | Scroll up or down |
+| `mouse_position` | none | Read the pointer position |
+| `screen_size` | none | Read the screen size |
+| `type_text` | text | Type text into the focused window |
+| `press_key` | key | Press one key |
+| `hotkey` | keys | Press a shortcut |
+| `read_screen` | all_screens? | Capture once and read the text |
+
+### Safety
+
+- Only these tools exist. A model answer can never add a tool, write code or start a shell command.
+- Coordinates must be numbers and must be inside the screen, before any action.
+- Key names come from a fixed list. A shortcut needs Control, Alt, Shift or the Windows key, and at most four keys.
+- Alt+F4, Win+L, Win+X and Control+Shift+Escape need the word "confirm" before they run.
+- Typed text is limited to `CONTROL_MAX_TYPED_CHARS` characters.
+- One picture per request, only when asked, in the temp folder, deleted after the answer. No recording in the background.
+- A failed capture or OCR gives a spoken message. It never crashes the voice loop.
+
+### The important limit: the model is text only
+
+The local Granite model cannot look at an image. JARVIS does not send pictures to it. OCR turns the screen into text, and only that text goes to the model. So "what is on my screen?" means "what text is on my screen?". Pictures, icons, colours and layout are not understood.
+
+### Dependencies
+
+- Python: `pyautogui`, `pillow`, `pytesseract` (in `requirements.txt`).
+- Program: Tesseract OCR for Windows (`tesseract.exe`). JARVIS looks on PATH and in `C:\Program Files\Tesseract-OCR`. Set `CONTROL_TESSERACT_PATH` if it is somewhere else.
+
+```powershell
+.venv\Scripts\python.exe -m pip install pyautogui pillow pytesseract
+winget install --id UB-Mannheim.TesseractOCR
+```
+
+### Settings
+
+`COMPUTER_CONTROL_ENABLED`, `CONTROL_LLM_TOOLS`, `CONTROL_SCROLL_AMOUNT`, `CONTROL_TYPING_INTERVAL`, `CONTROL_MAX_TYPED_CHARS`, `CONTROL_CONFIRM_DESTRUCTIVE`, `CONTROL_CAPTURE_ALL_SCREENS`, `CONTROL_OCR_LANGUAGES`, `CONTROL_OCR_CONFIG`, `CONTROL_SCREEN_MAX_CHARS`, `CONTROL_SCREEN_SPOKEN_CHARS`, `CONTROL_TESSERACT_PATH`.
+
+### Limits
+
+- The command rules are English. Hindi and Marathi speech still reaches the model, but the tool-choice step is not trained on them.
+- No drag and drop, no click on a named button, no window-relative coordinates.
+- OCR reads letters. It can miss small or unusual fonts, and it does not know where on the screen the text was.
+- OCR language is English (`eng`) by default. Other Tesseract language files can be added in `CONTROL_OCR_LANGUAGES`.
+- The screen is sent as seen: a password field or a private message on screen becomes text for the local model.
+- When no desktop is available (locked screen, service session), an action fails with a spoken message.
+- The model choice is best effort. The rule parser handles the common spoken commands without it.
+
+### Commands
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_computer_control
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+.venv\Scripts\python.exe -m app.voice_assistant
+```
+
+## 26. Text mode
+
+JARVIS has a typed conversation window as well as the voice pipeline. Both use the same `JARVIS` class and the same `LLMClient`, so answers, tools, permissions, language handling and conversation context are shared.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `app/text_chat.py` | Conversation for text mode: send, messages, reset, error text. No window code. |
+| `app/text_ui.py` | Tkinter window: chat view, input field, Send button, loading line, New conversation button |
+| `tests/test_text_mode.py` | 25 tests with a faked model |
+
+Tkinter is part of Python, so no new dependency is needed. `app/voice_assistant.py` is unchanged.
+
+### How to start it
+
+```powershell
+cd C:\programming\github\JARVIS-local-AI
+.venv\Scripts\python.exe -m app.text_ui
+```
+
+Voice mode stays as it was:
+
+```powershell
+.venv\Scripts\python.exe -m app.voice_assistant
+```
+
+### The window
+
+- Your messages are shown in blue with the name "You". JARVIS replies are shown in dark text with the name "JARVIS". An error is shown in red.
+- Enter in the input field sends. The Send button does the same. Shift is not needed.
+- While an answer is on the way, the status line says "JARVIS is thinking...", the Send button is disabled, and the input field waits.
+- "New conversation" clears the window and calls `JARVIS.reset()`, which clears the context and the language. Tools and settings stay the same. Control+N and Control+L do the same.
+- The window starts at 720 by 560 pixels, can be resized, and keeps a minimum of 420 by 340. The chat area grows with the window.
+- If LM Studio does not answer, the reply says which address failed and asks you to start the local server. The window stays open and the failed message is not kept in the context.
+
+### Shared brain
+
+Text mode does not copy assistant logic. `TextChat` holds one `JARVIS` instance and calls its `ask()` method, exactly like `VoiceAssistant` does. Every existing stage runs in the same order: workflows, task history, computer control, clipboard, windows, files, tasks, then the language model. A typed "move the mouse to 500, 300" performs the real action, and a typed "नमस्ते" is answered in Hindi.
+
+### Threading
+
+A model answer can take many seconds, so the window calls `ask()` on a worker thread. Results return through a queue and are drawn on the window thread. The window never freezes while it waits.
+
+### Tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_text_mode
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+The tests cover one message, many messages, reset, LM Studio failure, other errors, empty input, all three languages, and the shared assistant. The voice pipeline is checked by importing it and by confirming that it still calls the same `JARVIS.ask()`.
+
+### Limits
+
+- The window is one conversation at a time. There is no saved chat list.
+- Text mode and voice mode cannot run in one process together. Start the one you want.
+- A typed answer is displayed, not spoken. A spoken answer is not shown in the window.
+- Very long replies are wrapped in the chat area; the text is not split into separate pages.
+- The window needs a desktop. On a session without one, `main()` prints the error and suggests voice mode.
+
 ---
 
 ## Documentation maintenance

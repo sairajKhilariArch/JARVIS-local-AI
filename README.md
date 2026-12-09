@@ -118,6 +118,10 @@ JARVIS aims to become a useful programming companion.
 - Check a changed file and offer to run the project tests inside a Docker sandbox, only after you approve.
 - Assist with programming tasks.
 - Support software development workflows.
+- Keep a local history of development tasks: what was asked, which files
+  changed, which approvals were given and which checks passed.
+- Control the computer: move the mouse, click, scroll, type text, press
+  keys and shortcuts, and read the text on the screen with OCR.
 
 ## 🧠 6. Memory and Context
 
@@ -133,6 +137,22 @@ A future memory system will allow JARVIS to retain useful information across con
 An important project objective is to support locally running AI models.
 
 This can reduce dependence on external AI services and provide greater control over personal data.
+
+## ⌨️ 8. Text Mode
+
+A small text window works next to the voice assistant.
+
+- Type a message and press Enter, or use the Send button.
+- See your messages and the JARVIS replies in one conversation.
+- Start a new conversation with one button.
+- Both modes use the same assistant, so tools, permissions and languages
+  are shared.
+
+Start it with:
+
+```bash
+python -m app.text_ui
+```
 
 # ⚙️ How JARVIS Works
 

@@ -263,6 +263,21 @@ class Settings:
 
 
     # ==========================================
+    # DEVELOPMENT TASK MEMORY (SEPARATE FROM CHAT MEMORY)
+    # ==========================================
+
+    # Remember development tasks, their stages, approvals and validation
+    # results in a local SQLite file. This is not the general conversation
+    # memory.
+    DEVELOPMENT_MEMORY_ENABLED = True
+
+    DEVELOPMENT_DB_PATH = PROJECT_ROOT / "memory" / "development_history.db"
+
+    # How many tasks a history answer lists.
+    DEVELOPMENT_HISTORY_LIMIT = 10
+
+
+    # ==========================================
     # TESTING AND VALIDATION
     # ==========================================
 
@@ -339,6 +354,50 @@ class Settings:
     # The local model only chooses one allowlisted action; it never runs
     # commands or code.
     TASK_EXECUTION_ENABLED = True
+
+
+    # ==========================================
+    # COMPUTER CONTROL (MOUSE, KEYBOARD, SCREEN)
+    # ==========================================
+
+    # Allow "move the mouse to 500, 300" / "type Hello" / "what is on my
+    # screen?" commands. Only the listed tools can run; the model never
+    # runs code or shell commands.
+    COMPUTER_CONTROL_ENABLED = True
+
+    # Let the local model choose one registered tool for a loose request.
+    # A direct command still uses the fast rule parser first.
+    CONTROL_LLM_TOOLS = True
+
+    # How many lines one scroll command moves.
+    CONTROL_SCROLL_AMOUNT = 3
+
+    # Delay between typed characters. Small, so typing stays quick.
+    CONTROL_TYPING_INTERVAL = 0.01
+
+    # Longest text JARVIS will type into a window.
+    CONTROL_MAX_TYPED_CHARS = 400
+
+    # Ask for "confirm" before a shortcut that can close a window or lock
+    # the computer, such as Alt+F4 or Win+L.
+    CONTROL_CONFIRM_DESTRUCTIVE = True
+
+    # Capture every display instead of only the main one.
+    CONTROL_CAPTURE_ALL_SCREENS = True
+
+    # OCR program. Empty means JARVIS looks in the usual install folders
+    # and on PATH (C:\Program Files\Tesseract-OCR\tesseract.exe).
+    CONTROL_TESSERACT_PATH = ""
+
+    # Language and page-segmentation settings for Tesseract.
+    CONTROL_OCR_LANGUAGES = "eng"
+    CONTROL_OCR_CONFIG = "--psm 6"
+
+    # How much screen text is sent to the model in one answer.
+    CONTROL_SCREEN_MAX_CHARS = 4000
+
+    # How much of the answer is spoken when the model is not available.
+    CONTROL_SCREEN_SPOKEN_CHARS = 900
 
 
     # ==========================================

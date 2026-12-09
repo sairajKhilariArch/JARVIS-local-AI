@@ -90,6 +90,9 @@ class Workflow:
     validation: object = None
     test_plan: object = None
     written: bool = False
+    approvals: list = field(default_factory=list)
+    files_generated: list = field(default_factory=list)
+    files_modified: list = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
 
@@ -233,6 +236,9 @@ class Workflow:
                 self.validation.to_dict()
                 if self.validation is not None else None
             ),
+            "approvals": list(self.approvals),
+            "files_generated": list(self.files_generated),
+            "files_modified": list(self.files_modified),
             "warnings": list(self.warnings),
             "errors": list(self.errors),
         }

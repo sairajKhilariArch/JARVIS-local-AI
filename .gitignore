@@ -225,3 +225,6 @@ __marimo__/
 
 # Code modification backups
 .jarvis_backups/
+
+# Local development task memory
+memory/development_history.db

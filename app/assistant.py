@@ -1,5 +1,6 @@
 ﻿from app.llm_client import LLMClient
 from computer_control.clipboard_commands import ClipboardController
+from computer_control.control_commands import ControlController
 from computer_control.file_commands import FileController
 from computer_control.launch_commands import LaunchController
 from computer_control.system_commands import SystemController
@@ -7,6 +8,7 @@ from computer_control.window_commands import WindowController
 from config.settings import Settings
 from development.code_commands import CodeController
 from development.commands import ProjectController
+from development.history_commands import HistoryController
 from development.modification_commands import ModificationController
 from development.workflow_commands import WorkflowController
 from language.detector import detect_language
@@ -50,6 +52,8 @@ class JARVIS:
         code=None,
         modifications=None,
         workflows=None,
+        history=None,
+        control=None,
     ):
 
         self.llm = LLMClient()
@@ -155,6 +159,25 @@ class JARVIS:
         else:
             self.workflows = None
 
+        if history is not None:
+            self.history = history
+        elif Settings.DEVELOPMENT_MEMORY_ENABLED:
+            # Development task memory only; chat memory is a later phase.
+            self.history = HistoryController(
+                engine=getattr(self.workflows, "engine", None)
+            )
+        else:
+            self.history = None
+
+        if control is not None:
+            self.control = control
+        elif Settings.COMPUTER_CONTROL_ENABLED:
+            # Real mouse, keyboard and screen actions. The local model may
+            # only choose a registered tool; it never runs code.
+            self.control = ControlController(llm=self.llm)
+        else:
+            self.control = None
+
         if modifications is not None:
             self.modifications = modifications
         elif Settings.MODIFICATION_ENABLED:
@@ -199,6 +222,22 @@ class JARVIS:
 
             if workflow_reply is not None:
                 return workflow_reply
+
+        # Questions about saved development work come from the task history.
+        if getattr(self, "history", None) is not None:
+            history_reply = self.history.handle(message)
+
+            if history_reply is not None:
+                return history_reply
+
+        # Mouse, keyboard and screen commands run real Windows actions.
+        # A direct rule runs first; a loose request may use the local model
+        # to choose one registered tool.
+        if getattr(self, "control", None) is not None:
+            control_reply = self.control.handle(message)
+
+            if control_reply is not None:
+                return control_reply
 
         # Clipboard commands are answered locally and never reach the LLM,
         # so clipboard text is never sent to the language model by itself.

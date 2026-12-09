@@ -215,6 +215,7 @@ class WorkflowFixture(unittest.TestCase):
         for name, value in (
             ("PROJECT_ALLOWED_DIRECTORIES", (self.base,)),
             ("MODIFICATION_BACKUP_DIR", self.backups),
+            ("DEVELOPMENT_MEMORY_ENABLED", False),
         ):
             patcher = patch.object(Settings, name, value)
             patcher.start()

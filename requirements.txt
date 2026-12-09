@@ -28,3 +28,10 @@ psutil
 # Windows System and Audio Control
 pycaw
 comtypes
+
+# Real Computer Control (mouse, keyboard, screen)
+pyautogui
+pillow
+pytesseract
+# OCR also needs the Tesseract program (Windows installer):
+# https://github.com/UB-Mannheim/tesseract/wiki

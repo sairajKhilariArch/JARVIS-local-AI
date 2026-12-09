@@ -10,7 +10,9 @@ import secrets
 import time
 from pathlib import Path
 
+from config.settings import Settings
 from development.errors import (
+    HistoryError,
     ModificationError,
     ProjectError,
     SandboxUnavailable,
@@ -22,6 +24,7 @@ from development.file_edit import read_text_file
 from development.generator import CodeGenerator
 from development.modifier import CodeModifier
 from development.service import ProjectService
+from development.task_history import DevelopmentHistory
 from development.test_discovery import discover_tests
 from development.test_runner import TestRunner
 from development.validation import StaticValidator
@@ -65,7 +68,7 @@ class WorkflowEngine:
     """Plans and runs one development workflow at a time."""
 
     def __init__(self, llm=None, service=None, generator=None, modifier=None,
-                 planner=None, validator=None, runner=None):
+                 planner=None, validator=None, runner=None, history=None):
         self.service = service if service is not None else ProjectService(llm=llm)
         self.generator = (
             generator if generator is not None
@@ -83,6 +86,16 @@ class WorkflowEngine:
             else StaticValidator(self.service)
         )
         self.runner = runner if runner is not None else TestRunner()
+
+        if history is not None:
+            self.history = history
+        elif Settings.DEVELOPMENT_MEMORY_ENABLED:
+            # The database opens when the first task is saved, so a lazy
+            # start does not create files.
+            self.history = DevelopmentHistory()
+        else:
+            self.history = None
+
         self.workflows = {}
         self.current_id = None
         self._generated = {}
@@ -116,8 +129,12 @@ class WorkflowEngine:
 
         self.workflows[workflow.id] = workflow
         self.current_id = workflow.id
+        self._remember(workflow, "created", workflow.goal)
 
-        return self._run(workflow)
+        result = self._run(workflow)
+        self._remember(workflow)
+
+        return result
 
     def status(self, workflow_id=None):
         workflow = self._select(workflow_id)
@@ -150,6 +167,8 @@ class WorkflowEngine:
             self._drop_proposal(workflow)
             workflow.fail(APPLY, str(error))
             workflow.approval = "stale"
+            self._note(workflow, "stale_proposal", str(error))
+            self._remember(workflow)
 
             raise WorkflowError(
                 f"Workflow {workflow.id} stopped: {error} Start a new "
@@ -166,12 +185,22 @@ class WorkflowEngine:
         workflow.approval = "approved"
         workflow.written = True
         workflow.proposal = None
+        workflow.approvals.append({
+            "decision": "approved",
+            "proposal": result.proposal_id,
+            "time": time.time(),
+        })
+        workflow.files_modified.append(result.relative_path)
         workflow.finish(APPLY, f"Wrote {result.relative_path}")
         workflow.result = result.to_text()
         workflow.status = COMPLETED
+        self._note(workflow, "approved", result.relative_path)
+        self._note(workflow, "modification_applied", result.relative_path)
         self._verify(workflow, proposal)
 
         if workflow.status == FAILED:
+            self._remember(workflow)
+
             return workflow
 
         try:
@@ -183,6 +212,7 @@ class WorkflowEngine:
             )
         except ProjectError as error:
             workflow.fail(workflow.current or VALIDATE, str(error))
+            self._remember(workflow)
 
             return workflow
 
@@ -197,11 +227,14 @@ class WorkflowEngine:
                 " I found no tests to run, so I stopped after the static "
                 "checks."
             )
+            self._note(workflow, "no_tests", "the workflow finished")
+            self._remember(workflow)
 
             return workflow
 
         workflow.status = AWAITING_TESTS
         workflow.begin(AWAIT_TESTS)
+        self._remember(workflow)
 
         return workflow
 
@@ -252,6 +285,11 @@ class WorkflowEngine:
         workflow.finish(REPORT, report.status)
         workflow.status = COMPLETED
         workflow.result += "\n" + result.summary()
+        self._note(
+            workflow, "tests_run",
+            f"{report.status}: {result.summary()}",
+        )
+        self._remember(workflow)
 
         return workflow
 
@@ -284,6 +322,8 @@ class WorkflowEngine:
         workflow.result += (
             " I did not run the tests, so this code is not tested."
         )
+        self._note(workflow, "tests_skipped", "the user skipped the tests")
+        self._remember(workflow)
 
         return workflow
 
@@ -302,10 +342,15 @@ class WorkflowEngine:
         self._drop_proposal(workflow)
         workflow.approval = "rejected"
         workflow.status = REJECTED
+        workflow.approvals.append({
+            "decision": "rejected", "time": time.time(),
+        })
         workflow.finish(PRESENT, "Rejected by the user")
         workflow.result = (
             f"I rejected workflow {workflow.id}. No file was changed."
         )
+        self._note(workflow, "rejected", "the user rejected the proposal")
+        self._remember(workflow)
 
         return workflow
 
@@ -331,6 +376,8 @@ class WorkflowEngine:
         workflow.result = (
             f"I cancelled workflow {workflow.id}. No file was changed."
         )
+        self._note(workflow, "cancelled", "the user cancelled the workflow")
+        self._remember(workflow)
 
         return workflow
 
@@ -346,6 +393,8 @@ class WorkflowEngine:
             workflow.warn(
                 "The proposal was checked again against the file on disk."
             )
+            self._note(workflow, "resumed", "the proposal was rechecked")
+            self._remember(workflow)
 
             return workflow
 
@@ -362,8 +411,11 @@ class WorkflowEngine:
                 )
 
             workflow.warn("Resumed after a failure.")
+            self._note(workflow, "resumed", "after a failure")
+            result = self._run(workflow)
+            self._remember(result)
 
-            return self._run(workflow)
+            return result
 
         raise WorkflowError(
             f"Workflow {workflow.id} is {workflow.status}, so there is "
@@ -390,10 +442,13 @@ class WorkflowEngine:
             self._stage(workflow, INSPECT, lambda: self._inspect(workflow))
             self._stage(workflow, ANALYZE, lambda: self._analyze(workflow))
             self._stage(workflow, PLAN, lambda: self._plan(workflow))
+            self._note(workflow, "planned", f"{len(workflow.plan_steps)} steps")
+            self._remember(workflow)
 
             if workflow.intent == "explain":
                 workflow.status = COMPLETED
                 workflow.result = self._explanation_text(workflow)
+                self._remember(workflow, "explained")
 
                 return workflow
 
@@ -411,6 +466,8 @@ class WorkflowEngine:
             )
         except ProjectError as error:
             workflow.fail(workflow.current or "workflow", str(error))
+            self._note(workflow, "failed", str(error))
+            self._remember(workflow)
         except OSError:
             workflow.fail(
                 workflow.current or "workflow",
@@ -533,11 +590,22 @@ class WorkflowEngine:
         workflow.proposal_id = proposal.id
         workflow.target_file = proposal.relative_path
 
+        if proposal.creation:
+            workflow.files_generated.append(proposal.relative_path)
+
+        self._note(
+            workflow, "proposal_created",
+            f"{proposal.id} for {proposal.relative_path}",
+        )
+        self._remember(workflow)
+
         return f"proposal {proposal.id} for {proposal.relative_path}"
 
     def _present(self, workflow):
         workflow.status = AWAITING_APPROVAL
         workflow.approval = "pending"
+        self._note(workflow, "waiting_for_approval", "the proposal was shown")
+        self._remember(workflow)
 
         return "waiting for your approval"
 
@@ -608,6 +676,89 @@ class WorkflowEngine:
     # ------------------------------------------------------------------
     # state helpers
     # ------------------------------------------------------------------
+
+    def continue_task(self, task_id=None):
+        """Start a fresh workflow for an unfinished saved task.
+
+        The old proposal is never reused: a new plan and a new proposal are
+        made from the current files, and approval is needed again.
+        """
+
+        if self.history is None:
+            raise WorkflowError(
+                "I have no development history, so I cannot continue a task."
+            )
+
+        task = self._saved_task(task_id)
+
+        if task.status in ("completed", "cancelled"):
+            raise WorkflowError(
+                f"Task {task.id} is already {task.status}. Ask for a new "
+                "workflow instead."
+            )
+
+        location = Path(task.location)
+
+        if not location.is_dir():
+            raise WorkflowError(
+                f"The project folder for task {task.id} is gone: {location}"
+            )
+
+        workflow = self.start(task.request, str(location))
+        self._note(workflow, "continued", f"from task {task.id}")
+        self._remember(workflow)
+
+        return workflow
+
+    def _saved_task(self, task_id=None):
+        try:
+            if task_id:
+                task = self.history.get_task(task_id)
+
+                if task is None:
+                    raise WorkflowError(f"I found no task called {task_id}.")
+
+                return task
+
+            unfinished = self.history.tasks(unfinished=True, limit=1)
+
+            if unfinished:
+                return unfinished[0]
+
+            recent = self.history.tasks(limit=1)
+
+            if recent:
+                return recent[0]
+        except HistoryError as error:
+            raise WorkflowError(str(error)) from error
+
+        raise WorkflowError(
+            "I have no saved development task to continue."
+        )
+
+    def _note(self, workflow, kind, detail=""):
+        if self.history is None:
+            return
+
+        try:
+            self.history.add_event(workflow.id, kind, detail)
+        except HistoryError:
+            pass
+
+    def _remember(self, workflow, kind=None, detail=""):
+        if self.history is None:
+            return
+
+        try:
+            self.history.record_workflow(workflow)
+
+            if kind:
+                self.history.add_event(workflow.id, kind, detail)
+        except HistoryError as error:
+            if not any("history" in warning for warning in workflow.warnings):
+                workflow.warn(
+                    f"I could not save this task to the history: {error}"
+                )
 
     def _select(self, workflow_id=None):
         if workflow_id:

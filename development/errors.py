@@ -23,3 +23,7 @@ class ValidationError(ProjectError):
 
 class SandboxUnavailable(ValidationError):
     """No safe sandbox is available, so tests cannot run."""
+
+
+class HistoryError(ProjectError):
+    """The development history cannot be read or written."""
