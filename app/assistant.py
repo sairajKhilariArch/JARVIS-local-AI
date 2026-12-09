@@ -7,6 +7,7 @@ from computer_control.window_commands import WindowController
 from config.settings import Settings
 from development.code_commands import CodeController
 from development.commands import ProjectController
+from development.modification_commands import ModificationController
 from language.detector import detect_language
 from language.prompts import (
     CLARIFICATION_MESSAGE,
@@ -46,6 +47,7 @@ class JARVIS:
         launch=None,
         projects=None,
         code=None,
+        modifications=None,
     ):
 
         self.llm = LLMClient()
@@ -143,6 +145,14 @@ class JARVIS:
         else:
             self.code = None
 
+        if modifications is not None:
+            self.modifications = modifications
+        elif Settings.MODIFICATION_ENABLED:
+            # Changes need an explicit approval and always make a backup.
+            self.modifications = ModificationController(llm=self.llm)
+        else:
+            self.modifications = None
+
         if tasks is not None:
             self.tasks = tasks
         elif Settings.TASK_EXECUTION_ENABLED:
@@ -199,6 +209,15 @@ class JARVIS:
 
             if project_reply is not None:
                 return project_reply
+
+        # A change to an existing file goes through the approval flow.
+        # It runs before code generation, because "create a new file"
+        # would otherwise look like a code request.
+        if getattr(self, "modifications", None) is not None:
+            modification_reply = self.modifications.handle(message)
+
+            if modification_reply is not None:
+                return modification_reply
 
         # "Create a Python calculator" asks for code, not for a task.
         if getattr(self, "code", None) is not None:

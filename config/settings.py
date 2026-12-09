@@ -263,6 +263,22 @@ class Settings:
 
 
     # ==========================================
+    # CODE MODIFICATION (APPROVAL REQUIRED)
+    # ==========================================
+
+    # Allow "add a function ... in helper.py" style requests. JARVIS shows
+    # a proposal and a diff, and writes only after a clear approval.
+    # Every applied change has a backup and a history entry.
+    MODIFICATION_ENABLED = True
+
+    # One folder per changed file, inside this backup folder.
+    MODIFICATION_BACKUP_DIR = PROJECT_ROOT / ".jarvis_backups"
+
+    # Files listed here need the word "confirm" in the approval.
+    MODIFICATION_CRITICAL_CONFIRM = True
+
+
+    # ==========================================
     # APPLICATION LAUNCHING (ALLOWLIST)
     # ==========================================
 

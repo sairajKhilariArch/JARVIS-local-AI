@@ -113,6 +113,7 @@ JARVIS aims to become a useful programming companion.
 - Explain source code.
 - Help debug errors.
 - Generate code that fits the current project, for review only.
+- Propose changes to project files, show a diff, and apply them only after approval (with backups and rollback).
 - Assist with programming tasks.
 - Support software development workflows.
 

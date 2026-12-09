@@ -117,6 +117,10 @@ Separate packages are present for news, weather, and web search. These keep info
 
 JARVIS can write one file of code for review, using the selected project's language, structure and style. The `development` package holds the engine. Nothing is written to a file and nothing is run. See section 20 for the details.
 
+### Code modification with approval
+
+JARVIS can change one existing project file. It first shows a proposal with a diff, and writes only after a clear approval. Every applied change has a backup and a history entry, and it can be rolled back. See section 21.
+
 ## 5. How the system works
 
 A typical voice request follows this sequence:
@@ -734,6 +738,79 @@ The engine returns a `CodeResult` with these fields:
 - Language detection is keyword based. Unclear requests fall back to the project language.
 - The reply is long. Read the code on screen; the spoken reply reads the text too.
 - File writing, code execution and dependency installation are not part of this step.
+
+## 21. Code modification and file management
+
+JARVIS can change one project file at a time. It never writes without a clear approval, and every change can be undone.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `development/proposals.py` | The proposal object, the unified diff and the review text |
+| `development/modifier.py` | Target check, model prompt, apply, rollback, history |
+| `development/file_edit.py` | Safe read, atomic write, backups and the history file |
+| `development/modification_commands.py` | Command parsing and the approval state |
+| `tests/test_code_modification.py` | Automated tests with a fake model |
+
+### How a proposal works
+
+1. The request must name a file, for example "add a function that splits a list in helper.py". A bare file name is matched to one file inside the project. If two files have that name, JARVIS asks for the folder.
+2. The Project Understanding Engine finds the project. The engine then reads the target file and builds a prompt with the project report and the current code.
+3. The model returns JSON with the complete new file, a reason, an explanation, the expected impact and the risks.
+4. The engine checks the answer: no secret values, real text, and different from the current file. A bad answer is retried once, then refused.
+5. The proposal is held in memory. A unified diff and the review text are shown to the user.
+
+### How approval works
+
+- Apply: "apply", "approve it", "apply the change", "apply <proposal id>".
+- Reject: "reject", "discard it", "no, cancel".
+- Revision: "revise: <new wish>". The old proposal is dropped and a new one is made.
+- Silence, plain "yes" and unrelated sentences are not approval. The proposal stays open.
+- Only the waiting proposal can be applied. A different id is refused.
+- If the file changed after the proposal was made, the proposal is stale. JARVIS refuses it and asks for a new request.
+- Critical files (for example `config/settings.py`, `requirements.txt`, lock files) need the word "confirm" in the approval.
+
+### Where backups are stored
+
+One folder per change, inside `MODIFICATION_BACKUP_DIR` (default `.jarvis_backups/` at the project root):
+
+```text
+.jarvis_backups/
+  20261209-101010-abc123/
+    meta.json      project, file, hashes, time, proposal id
+    original.txt   the file before the change
+  history.jsonl    one line per apply or rollback
+```
+
+### How rollback works
+
+Say "rollback app/calculator.py" or "restore app/calculator.py from backup <id>". JARVIS:
+
+1. Finds the newest backup for that file.
+2. Checks that the file still matches the version it wrote. If the file has newer work, it refuses and keeps the newer file.
+3. Checks the backup against its own hash, then writes it back and verifies the result.
+4. Adds a rollback line to the history.
+
+### Security restrictions
+
+- Path traversal (`..`) is refused.
+- Files outside the selected project are refused.
+- Symbolic links are refused. A link that points outside the project is refused.
+- `.env`, credentials, key files and secret-looking names are refused.
+- Existing files are never replaced by a new-file proposal.
+- Writes use a temporary file and one atomic replace. A failed write keeps the old file.
+- Modified code is never run. Dependencies are never installed.
+- Project files are marked as untrusted data in the prompt.
+
+### Limits
+
+- One file per proposal, and one proposal at a time.
+- Only existing text files can be edited, plus a new file when the name is free. No file deletion and no folder changes.
+- The proposal lives in memory. If JARVIS restarts, an unapproved proposal is lost (the backups stay).
+- The model may return poor code. Review the diff before you approve.
+- Word matching chooses the file. A file with the same name in two folders needs the folder name.
+- The approval flow is text based. A spoken "apply" works through the same commands.
 
 ---
 
