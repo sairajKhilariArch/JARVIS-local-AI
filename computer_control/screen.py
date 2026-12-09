@@ -55,8 +55,71 @@ class PyAutoGuiBackend:
     def grab(self, all_screens=False):
         return self._gui.screenshot(allScreens=all_screens)
 
+    def grab_region(self, rect):
+        left, top, width, height = rect
+
+        return self._gui.screenshot(
+            region=(int(left), int(top), int(width), int(height))
+        )
+
     def save(self, image, path):
         image.save(str(path))
+
+    def active_window_rect(self):
+        """(left, top, width, height) of the window in front."""
+
+        try:
+            import pygetwindow as windows
+        except Exception as error:  # pragma: no cover - needs the library
+            raise ControlError(
+                "Reading the active window needs the pygetwindow library."
+            ) from error
+
+        try:
+            window = windows.getActiveWindow()
+        except Exception as error:
+            raise ControlError(
+                "I cannot read the active window on this desktop."
+            ) from error
+
+        if window is None:
+            raise ControlError(
+                "I cannot see an active window. Click the window you want, "
+                "then ask again."
+            )
+
+        width = int(getattr(window, "width", 0) or 0)
+        height = int(getattr(window, "height", 0) or 0)
+
+        if width <= 0 or height <= 0:
+            raise ControlError(
+                "The active window is minimized or has no visible area."
+            )
+
+        return (
+            int(getattr(window, "left", 0) or 0),
+            int(getattr(window, "top", 0) or 0),
+            width,
+            height,
+        )
+
+    def screens(self):
+        """Every display as (left, top, width, height). Best effort."""
+
+        try:
+            import pygetwindow as windows
+
+            return [
+                (
+                    int(screen.left),
+                    int(screen.top),
+                    int(screen.width),
+                    int(screen.height),
+                )
+                for screen in windows.getAllScreens()
+            ]
+        except Exception:  # pragma: no cover - depends on the desktop
+            return []
 
 
 class ScreenCapture:
@@ -81,6 +144,62 @@ class ScreenCapture:
         if all_screens and not Settings.CONTROL_CAPTURE_ALL_SCREENS:
             all_screens = False
 
+        try:
+            image = self.backend.grab(all_screens)
+        except ControlError:
+            raise
+        except Exception as error:
+            raise ControlError(CAPTURE_FAILED) from error
+
+        return self._save(image)
+
+    def capture_window(self):
+        """A new PNG file for the window in front, or ControlError.
+
+        This is best effort: a few Windows apps do not report their frame
+        position, and a minimized window has no visible area.
+        """
+
+        rect = self.backend.active_window_rect()
+        grab_region = getattr(self.backend, "grab_region", None)
+
+        if grab_region is None:
+            raise ControlError(
+                "This screen backend cannot capture one window."
+            )
+
+        try:
+            image = grab_region(rect)
+        except ControlError:
+            raise
+        except Exception as error:
+            raise ControlError(CAPTURE_FAILED) from error
+
+        return self._save(image)
+
+    def information(self):
+        """Size data for the main screen and every display."""
+
+        width, height = self.backend.size()
+        screens = []
+
+        getter = getattr(self.backend, "screens", None)
+
+        if getter is not None:
+            try:
+                screens = list(getter())
+            except Exception:
+                screens = []
+
+        return {
+            "width": int(width),
+            "height": int(height),
+            "screens": screens,
+        }
+
+    def _save(self, image):
+        """One picture from an image, as a temporary PNG file."""
+
         directory = Path(
             self.directory
             if self.directory is not None
@@ -89,7 +208,6 @@ class ScreenCapture:
 
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            image = self.backend.grab(all_screens)
             handle, name = tempfile.mkstemp(
                 prefix="jarvis-screen-", suffix=".png", dir=str(directory)
             )

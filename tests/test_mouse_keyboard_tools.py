@@ -555,7 +555,9 @@ class SafetyTests(unittest.TestCase):
             jarvis = JARVIS()
 
         self.assertIsNone(jarvis.control)
-        self.assertEqual(len(jarvis.tool_system.registry), 0)
+        names = jarvis.tool_system.registry.names()
+        self.assertNotIn("move_mouse", names)
+        self.assertNotIn("press_shortcut", names)
 
     def test_master_switch_on_registers_tools(self):
         jarvis = JARVIS()

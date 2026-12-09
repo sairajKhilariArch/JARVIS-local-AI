@@ -33,6 +33,7 @@ from computer_control.tools import (
     ToolError,
     default_registry,
 )
+
 from config.settings import Settings
 
 
@@ -553,6 +554,12 @@ class ControlController:
         command = parse_control_command(message)
 
         if command is not None:
+            if (
+                command.get("tool") == "read_screen"
+                and not Settings.SCREEN_CAPTURE_ENABLED
+            ):
+                return "Screen access is turned off in the settings."
+
             return self._run(command)
 
         # With the unified executor, a loose request goes to the shared tool
@@ -582,6 +589,13 @@ class ControlController:
         name = command.get("tool")
         arguments = command.get("arguments") or {}
         question = command.get("question") or ""
+
+        if (
+            self.executor is not None
+            and name == "read_screen"
+            and self.executor.registry.has("extract_screen_text")
+        ):
+            return self._run_screen_tool(question)
 
         if self.executor is not None and name in UNIFIED_TOOLS:
             try:
@@ -622,6 +636,29 @@ class ControlController:
             )
 
         return str(result.get("message") or "Done.")
+
+    def _run_screen_tool(self, question):
+        """One screenshot and one OCR pass through the shared executor."""
+
+        result = self.executor.execute("extract_screen_text", {})
+
+        if result.needs_confirmation:
+            self.pending = {
+                "executor": True,
+                "tool": "extract_screen_text",
+                "arguments": {},
+                "screen": True,
+                "question": question,
+            }
+
+            return result.message
+
+        if not result.ok:
+            return result.message
+
+        return self._explain_screen(
+            (result.data or {}).get("text", ""), question
+        )
 
     def _run_through_executor(self, call):
         tool_name, tool_arguments = call
@@ -713,6 +750,12 @@ class ControlController:
                 result = self.executor.execute(
                     command["tool"], command["arguments"], confirmed=True
                 )
+
+                if command.get("screen") and result.ok:
+                    return self._explain_screen(
+                        (result.data or {}).get("text", ""),
+                        command.get("question") or "",
+                    )
 
                 return result.message
 

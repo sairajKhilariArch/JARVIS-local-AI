@@ -6,6 +6,9 @@ from computer_control.control_commands import (
 )
 from computer_control.keyboard import KeyboardControl
 from computer_control.mouse import MouseControl
+from computer_control.ocr import OcrEngine
+from computer_control.screen import ScreenCapture
+from computer_control.screen_toolset import build_screen_registry
 from computer_control.toolset import build_mouse_keyboard_registry
 from computer_control.file_commands import FileController
 from computer_control.launch_commands import LaunchController
@@ -187,6 +190,8 @@ class JARVIS:
             registry = ToolRegistry()
             self.mouse_control = None
             self.keyboard_control = None
+            self.screen_capture = None
+            self.ocr_engine = None
 
             if Settings.COMPUTER_CONTROL_ENABLED:
                 self.mouse_control = MouseControl()
@@ -197,6 +202,15 @@ class JARVIS:
                     keyboard=self.keyboard_control,
                 )
 
+            if Settings.SCREEN_CAPTURE_ENABLED:
+                self.screen_capture = ScreenCapture()
+                self.ocr_engine = OcrEngine()
+                build_screen_registry(
+                    registry,
+                    screen=self.screen_capture,
+                    ocr=self.ocr_engine,
+                )
+
             # The gate keeps a normal question away from the model-based
             # tool choice, so an answer still costs one model call.
             self.tool_system = ToolPipeline(
@@ -204,6 +218,7 @@ class JARVIS:
                 registry=registry,
                 gate=looks_like_control_request
                 if Settings.COMPUTER_CONTROL_ENABLED
+                or Settings.SCREEN_CAPTURE_ENABLED
                 else None,
             )
         else:
@@ -218,6 +233,8 @@ class JARVIS:
                 llm=self.llm,
                 mouse=getattr(self, "mouse_control", None),
                 keyboard=getattr(self, "keyboard_control", None),
+                screen=getattr(self, "screen_capture", None),
+                ocr=getattr(self, "ocr_engine", None),
                 executor=getattr(self.tool_system, "executor", None),
             )
         else:

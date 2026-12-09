@@ -1410,6 +1410,105 @@ The tests use a fake mouse and a fake keyboard. They never move the real pointer
 - A locked screen or a session without a desktop makes an action fail with a clear message.
 - Loose phrases depend on the model choice. A tool may be chosen when a plain answer was enough.
 
+## 29. Screen capture and OCR
+
+JARVIS can take one picture of the screen and read its text. Everything runs on this computer. No picture or text leaves the machine.
+
+### Files
+
+| File | Role |
+| --- | --- |
+| `computer_control/screen_toolset.py` | The five screen and OCR tools, with the permission and consent checks |
+| `computer_control/screen.py` | One capture, one window capture, screen information, temp file cleanup |
+| `computer_control/ocr.py` | Tesseract OCR, structured text result |
+| `computer_control/control_commands.py` | Direct screen phrases now use the `extract_screen_text` tool |
+| `app/assistant.py` | Registers the screen tools when `SCREEN_CAPTURE_ENABLED` is on |
+| `tools/pipeline.py` | Sends the OCR text in the tool data to the model |
+| `tests/test_screen_tools.py` | 40 tests with a fake screen and a fake OCR reader |
+
+### OCR engine
+
+Tesseract OCR, through the `pytesseract` library. It is already installed on this computer (`C:\Program Files\Tesseract-OCR\tesseract.exe`). It works offline, needs no model download and is not a vision model. The default language is English (`CONTROL_OCR_LANGUAGES = "eng"`); other Tesseract language files can be added.
+
+Tesseract reads letters and numbers. It does not see pictures, colours, icons, buttons or layout. The Granite model is text only, so JARVIS never sees the picture: it only reads the OCR text.
+
+### The tools
+
+| Tool | Arguments | Action |
+| --- | --- | --- |
+| `capture_screen` | none | One capture of the main screen; the picture is deleted at once and no text is read |
+| `capture_active_window` | none | One capture of the window in front; best effort; deleted at once |
+| `get_screen_information` | none | Size of the main screen and number of displays; no capture |
+| `extract_screen_text` | none | One capture, OCR, then delete; returns the text in the tool data |
+| `extract_text_from_image` | image (a path) | OCR one local image file |
+
+Every tool needs the `screen` permission. A capture tool also asks for a spoken `confirm` the first time in a session.
+
+### How a screen question works
+
+1. You say or type "read my screen".
+2. The fast rules send the request to `extract_screen_text`.
+3. The executor checks the permission, then the consent question: "May I take one picture?" Answer `confirm`.
+4. The picture is captured locally, read with Tesseract, and deleted before the reply.
+5. Only the text goes to Granite, and JARVIS explains it.
+
+A loose phrase such as "read the error in the terminal" goes to the model, which can ask for `extract_screen_text`. The result text is sent back in the tool data, not in a spoken message.
+
+### Privacy and controls
+
+- `SCREEN_CAPTURE_ENABLED` is the master switch. False removes the tools and makes a direct screen request answer "Screen access is turned off in the settings."
+- `SCREEN_CONFIRM_FIRST_CAPTURE` asks for permission before the first capture of a session. One yes is remembered for that session.
+- `TOOL_PERMISSIONS` must include `screen`.
+- A picture is written only to the system temp folder, and deleted before the reply. No picture is kept by default.
+- No capture runs in the background. JARVIS captures only after a request.
+- The audit log keeps the tool name, status, size and duration. The OCR text is kept out of the message and the arguments, so screen content does not reach the log.
+- No cloud service and no network request is used for capture or OCR.
+- An OCR image path is checked: the file must exist, have an image suffix and stay under `SCREEN_MAX_IMAGE_BYTES`.
+
+### Dependencies
+
+- Python: `pyautogui`, `pillow` (capture), `pytesseract` (OCR). They are in `requirements.txt`.
+- Program: Tesseract OCR for Windows. JARVIS looks on PATH and in `C:\Program Files\Tesseract-OCR`; set `CONTROL_TESSERACT_PATH` when it lives elsewhere.
+
+```powershell
+.venv\Scripts\python.exe -m pip install pyautogui pillow pytesseract
+winget install --id UB-Mannheim.TesseractOCR
+```
+
+### Tests
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_screen_tools
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+```
+
+The tests use a fake screen and a fake OCR reader. They never capture the real desktop, never call Tesseract and never keep a picture.
+
+### Manual checklist
+
+1. Start LM Studio with Granite. Start `python -m app.text_ui`.
+2. Type `what is on my screen`. JARVIS must ask for confirmation.
+3. Answer `confirm`. JARVIS must read the visible text and explain it. The answer must match what you see.
+4. Check the temp folder: no `jarvis-screen-*.png` file must stay.
+5. Type `read my screen` again. This time JARVIS must not ask again in the same session.
+6. Open Notepad with a known sentence. Ask `read the text on my screen` and check that the sentence appears in the answer.
+7. Type `how big is my screen` and check the size.
+8. Put a window in front and ask `read the active window`. Check that its text is read. Try a minimized window and check the clear error message.
+9. Save a picture with text. Ask `read the text from C:\Users\<you>\Pictures\note.png` and check the result.
+10. Set `SCREEN_CAPTURE_ENABLED = False`, restart, and ask `what is on my screen`. JARVIS must answer that screen access is off.
+11. Repeat step 2 by voice: "Hey Jarvis, what is on my screen?"
+
+### Limits
+
+- Only text is read. Icons, images, colours, charts and layout are invisible to JARVIS.
+- OCR makes small mistakes, especially with tiny fonts, dark themes, handwriting or unusual scripts.
+- Reading order is top to bottom and left to right as Tesseract sees it; columns and tables can be mixed.
+- English is the only OCR language in the default configuration.
+- The active window is best effort. Some applications, and every minimized window, cannot be captured.
+- A locked screen or a protected window (some banking and video apps) blocks the capture; JARVIS says so.
+- No screenshot is saved to disk by default. There is no option yet to keep one.
+- Screen questions cost one extra model call for the explanation. A long screen text is cut at `TOOL_RESULT_MAX_CHARS` characters.
+
 ---
 
 ## Documentation maintenance

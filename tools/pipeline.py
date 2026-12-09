@@ -15,6 +15,8 @@ never loop for ever. When the registry is empty, the pipeline does nothing
 and the normal assistant answer runs as before.
 """
 
+import json
+
 from computer_control.file_commands import AFFIRMATIVE, NEGATIVE
 from config.settings import Settings
 from tools.audit import ToolAuditLog
@@ -193,10 +195,24 @@ class ToolPipeline:
         if not results:
             return None
 
-        lines = [
-            f"- {result.tool}: {result.status}: {result.message}"
-            for result in results
-        ]
+        lines = []
+
+        for result in results:
+            line = f"- {result.tool}: {result.status}: {result.message}"
+            data = result.data or {}
+
+            if data:
+                text = json.dumps(data, ensure_ascii=False)
+
+                if len(text) > Settings.TOOL_RESULT_MAX_CHARS:
+                    text = (
+                        text[: Settings.TOOL_RESULT_MAX_CHARS].rstrip()
+                        + "..."
+                    )
+
+                line += f"\n  data: {text}"
+
+            lines.append(line)
 
         messages = [{"role": "system", "content": ANSWER_SYSTEM}]
 

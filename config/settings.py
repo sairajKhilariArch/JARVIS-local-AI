@@ -396,6 +396,25 @@ class Settings:
     # How much screen text is sent to the model in one answer.
     CONTROL_SCREEN_MAX_CHARS = 4000
 
+
+    # ==========================================
+    # SCREEN CAPTURE AND OCR TOOLS
+    # ==========================================
+
+    # Master switch for screen access. False removes the capture and OCR
+    # tools completely.
+    SCREEN_CAPTURE_ENABLED = True
+
+    # Ask for "confirm" before the first capture of a session. The picture
+    # is deleted at once and never leaves this computer.
+    SCREEN_CONFIRM_FIRST_CAPTURE = True
+
+    # Largest image file the OCR tool will read.
+    SCREEN_MAX_IMAGE_BYTES = 20_000_000
+
+    # How much tool data is sent back to the model in one answer.
+    TOOL_RESULT_MAX_CHARS = 4000
+
     # How much of the answer is spoken when the model is not available.
     CONTROL_SCREEN_SPOKEN_CHARS = 900
 
@@ -418,7 +437,7 @@ class Settings:
     # Permission scopes this session grants to tools. "computer" covers the
     # real mouse and keyboard tools; it is only used when
     # COMPUTER_CONTROL_ENABLED is True.
-    TOOL_PERMISSIONS = ("read_only", "computer")
+    TOOL_PERMISSIONS = ("read_only", "computer", "screen")
 
     # Tool names that are always refused.
     TOOL_BLOCKED_TOOLS = ()

@@ -132,6 +132,19 @@ class OcrEngine:
 
         return cleaned
 
+    def read_detailed(self, capture):
+        """Structured OCR output: text, characters and lines."""
+
+        text = self.read(capture)
+        lines = [line for line in text.splitlines() if line.strip()]
+
+        return {
+            "text": text,
+            "characters": len(text),
+            "lines": len(lines),
+            "words": len(text.split()),
+        }
+
     @staticmethod
     def clean(text):
         """One line per line, no runs of blank lines, inside the size limit."""
