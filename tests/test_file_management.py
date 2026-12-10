@@ -307,6 +307,51 @@ class EditToolTests(unittest.TestCase):
         folder.cleanup()
 
 
+class ControlFileWriteGuardTests(unittest.TestCase):
+    def test_file_writes_are_not_typing_commands(self):
+        from computer_control.control_commands import ControlController
+
+        controller = ControlController()
+
+        for message in (
+            "write the file in the documents",
+            "write the game in the file and put it in the documents folder",
+            "write the snake code to snake.html in Documents",
+        ):
+            self.assertIsNone(
+                controller.handle(message), message
+            )
+
+    def test_task_controller_does_not_run_file_writes(self):
+        from tasks.controller import TaskController
+
+        controller = TaskController(llm=None)
+        reply = controller.handle(
+            "make a x o game and put that file in documents"
+        )
+
+        self.assertIsNone(reply)
+
+    def test_modification_controller_does_not_hang_on_file_writes(self):
+        from development.modification_commands import ModificationController
+
+        controller = ModificationController(llm=None)
+        reply = controller.handle(
+            "write the game in the file and put it in the documents folder"
+        )
+
+        self.assertIsNone(reply)
+
+    def test_typing_still_works(self):
+        from computer_control.control_commands import ControlController
+
+        controller = ControlController()
+        reply = controller.handle("type hello")
+
+        self.assertIsNotNone(reply)
+        self.assertIn("Typed", reply)
+
+
 class HomeAccessTests(unittest.TestCase):
     def test_home_is_blocked_by_default(self):
         from computer_control.files import FileManager, FileAccessError

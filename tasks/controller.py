@@ -123,6 +123,14 @@ class TaskController:
         if self.pending is not None:
             return self._continue_pending(message)
 
+        # "make a game and put it in Documents" is a file-writing request.
+        # The file tools and the model own that; the fixed task list should
+        # not try to run it (and must not call the model here).
+        from computer_control.control_commands import _looks_like_file_write
+
+        if _looks_like_file_write(message):
+            return None
+
         if not looks_like_command(message):
             return None
 

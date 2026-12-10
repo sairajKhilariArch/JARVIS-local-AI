@@ -252,7 +252,7 @@ SCROLL = (
 )
 
 TYPE_IN_APP = re.compile(
-    r"^(?:type|type\s+out|enter|write)\s+"
+    r"^(?:type|type\s+out|enter)\s+"
     r"(?:this\s+|the\s+|following\s+)?(?:text\s+|words?\s+)?"
     r"(?:\"(?P<quoted>[^\"]+)\"|(?P<text>.+?))\s+"
     r"(?:in|into|inside|on|to)\s+(?:the\s+|my\s+)?"
@@ -696,6 +696,19 @@ UNIFIED_TOOLS = frozenset((
 ))
 
 
+FILE_WRITE_INTENT = re.compile(
+    r"\b(?:write|save|put|create)\b[^.]{0,80}\b(?:file|files|folder|folders|documents|downloads|desktop|pictures)\b"
+    r"|\b(?:write|save|put)\b[^.]{0,40}\.[A-Za-z0-9]{1,8}\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_file_write(message):
+    """True when the sentence asks JARVIS to create or edit a file."""
+
+    return bool(FILE_WRITE_INTENT.search(str(message or "")))
+
+
 class ControlController:
     """Runs real computer-control tools from a spoken request."""
 
@@ -751,6 +764,11 @@ class ControlController:
             return self._confirmation_reply(message)
 
         if not Settings.COMPUTER_CONTROL_ENABLED:
+            return None
+
+        # "write the game to a file in Documents" is a file task, not
+        # keyboard typing. The file controller and the tool pipeline own it.
+        if _looks_like_file_write(message):
             return None
 
         sequence = parse_control_sequence(message)

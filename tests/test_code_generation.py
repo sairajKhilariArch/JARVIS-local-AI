@@ -514,6 +514,19 @@ class CommandParsingTests(unittest.TestCase):
             self.assertIsNotNone(command, text)
             self.assertEqual(command["action"], "generate", text)
 
+    def test_sorting_files_is_still_a_code_request(self):
+        command = parse_code_command("please write a python script to sort files")
+        self.assertIsNotNone(command)
+        self.assertEqual(command["action"], "generate")
+
+    def test_file_write_requests_defer_to_the_file_tools(self):
+        for text in (
+            "write the file in the documents",
+            "write the game in the file and put it in the documents folder",
+            "save this code as snake.html in Documents",
+        ):
+            self.assertIsNone(parse_code_command(text), text)
+
     def test_file_target_requests_defer_to_the_file_tools(self):
         # Naming the destination file is a file-writing job, not code review.
         for text in (

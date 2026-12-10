@@ -46,6 +46,18 @@ FILE_TASK = re.compile(
     r"\bfile\s+(?:named|called|with|containing)\b", re.IGNORECASE
 )
 
+# A request to write or save a file is handled by the file tools, not by
+# the code generator.
+FILE_WRITE_INTENT = re.compile(
+    r"\b(?:write|save|put)\b"
+    r"(?:[^.]{0,40}?\b(?:to|in|into|as|at|under)\s+"
+    r"\b(?:[\w-]+\.[A-Za-z0-9]{1,8}|file|files|folder|folders|documents|downloads|desktop|pictures)\b"
+    r"|[^.]{0,40}?\b(?:file|files|folder|folders|documents|downloads|desktop|pictures)\b"
+    r"[^.]{0,40}?\b(?:to|in|into|as|at|under)\b)"
+    r"|\b(?:write|save|put|create)\b[^.]{0,40}\.[A-Za-z0-9]{1,8}\b",
+    re.IGNORECASE,
+)
+
 # A request that names a file to write (snake.html in Documents) is handled
 # by the file tools, not by the code generator.
 FILE_TARGET = re.compile(
@@ -86,6 +98,8 @@ def parse_code_command(text):
         NOT_CODE.search(lowered)
         or FILE_TASK.search(lowered)
         or FILE_TARGET.search(lowered)
+        or FILE_WRITE_INTENT.search(message)
+        or FILE_WRITE_INTENT.search(lowered)
     ):
         return None
 

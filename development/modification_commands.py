@@ -230,6 +230,13 @@ class ModificationController:
     # ------------------------------------------------------------------
 
     def handle(self, text):
+        # A request to create a new file in a named folder belongs to the
+        # file tools, not to the code modifier (which edits existing files).
+        from computer_control.control_commands import _looks_like_file_write
+
+        if _looks_like_file_write(text):
+            return None
+
         command = parse_modification_command(text)
 
         if command is None:
