@@ -21,6 +21,9 @@ piper-tts
 # News, Weather and Web Search
 requests
 
+# Desktop GUI
+PySide6>=6.6
+
 # Clipboard and Process Management
 pyperclip
 psutil

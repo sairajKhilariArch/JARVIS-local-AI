@@ -39,32 +39,31 @@ def main():
     check_dependencies()
 
     try:
-        import tkinter as tk
+        from PySide6.QtWidgets import QApplication
+
+        from app.ui.qt_window import QtJarvisWindow
     except ImportError:
-        print("I cannot start the window: Tkinter is not available.")
-        print("Use the text mode instead: python -m app.text_ui")
+        print(
+            "I cannot start the JARVIS window: PySide6 is not installed.\n"
+            "Install the desktop GUI with:\n"
+            "    .venv/Scripts/python.exe -m pip install -r requirements.txt\n"
+            "or run the text mode with: python -m app.text_ui"
+        )
         return 1
 
-    try:
-        root = tk.Tk()
-    except Exception as error:
-        print(f"I cannot start the JARVIS window: {error}")
-        print("Use the text mode instead: python -m app.text_ui")
-        return 1
+    application = QApplication.instance() or QApplication([])
+    application.setApplicationName("JARVIS")
+    application.setOrganizationName("JARVIS")
 
-    from app.ui.window import JarvisWindow
-
-    window = JarvisWindow(root)
+    window = QtJarvisWindow()
 
     try:
-        root.mainloop()
+        return application.exec()
     except KeyboardInterrupt:
-        pass
+        return 0
     finally:
         if not window._closed:
             window.close()
-
-    return 0
 
 
 if __name__ == "__main__":

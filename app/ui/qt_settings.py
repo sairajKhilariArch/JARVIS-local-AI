@@ -1,0 +1,1090 @@
+"""
+PySide6 settings dialog for JARVIS.
+
+Six pages: General, AI, Voice, Computer, Access and About. The Access page
+lists the persistent folder grants, toggles read/modify access, and lets the
+user add, repoint or remove a folder. Values come from the same Preferences
+and FolderAccessStore objects used by the main window.
+"""
+
+import threading
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui import qt_theme
+from app.ui.prefs import VOICE_MODES
+from app.ui.services import probe_lmstudio
+from computer_control.folder_access import FolderAccessError
+from config.settings import Settings
+
+
+LANGUAGES = {
+    "auto": "Automatic (match my message)",
+    "en": "English",
+    "hi": "Hindi",
+    "mr": "Marathi",
+}
+
+PAGES = (
+    ("general", "General", "⚙"),
+    ("ai", "AI", "✦"),
+    ("voice", "Voice", "●"),
+    ("computer", "Computer", "⌘"),
+    ("access", "Access", "🔒"),
+    ("about", "About", "ℹ"),
+)
+
+
+class FolderPathDialog(QDialog):
+    """Small modal for editing one stored folder path."""
+
+    def __init__(self, parent=None, title="Folder path", initial=""):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(540)
+        self.resize(600, 160)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.path_edit = QLineEdit(initial)
+        self.path_edit.setPlaceholderText("C:\\Users\\YourName\\Folder")
+        form.addRow("Folder path:", self.path_edit)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.path_edit.setFocus()
+        self.path_edit.selectAll()
+
+    def path(self):
+        return self.path_edit.text().strip()
+
+
+class QtSettingsDialog(QDialog):
+    models_ready = Signal(list, str)
+    mics_ready = Signal(list, str)
+
+    def __init__(self, app, access_store=None):
+        super().__init__(app)
+
+        self.app = app
+        self.colors = app.colors
+        self.fonts = app.fonts
+        self.access_store = access_store
+        if self.access_store is None:
+            self.access_store = getattr(
+                getattr(app, "service", None), "folder_access", None
+            )
+
+        self.setWindowTitle("JARVIS settings")
+        self.resize(1020, 740)
+        self.setMinimumSize(860, 620)
+        self.setModal(True)
+        self.setObjectName("settingsDialog")
+
+        self._pages = {}
+        self._nav_buttons = {}
+        self._closed = False
+
+        self._build()
+
+        page_builders = (
+            ("general", "General", "Appearance, language and startup.", self._build_general),
+            ("ai", "AI", "The local model and its connection.", self._build_ai),
+            ("voice", "Voice", "Microphone, speech and wake word.", self._build_voice),
+            (
+                "computer",
+                "Computer",
+                "Mouse, keyboard, screen and risky actions.",
+                self._build_computer,
+            ),
+            ("access", "Access", "Folder grants and permissions.", self._build_access),
+            ("about", "About", "Version, privacy and shortcuts.", self._build_about),
+        )
+        for key, title, description, builder in page_builders:
+            layout = self._page(key, title, description)
+            builder(layout)
+
+        self._show_page("general")
+
+        QShortcut(QKeySequence("Escape"), self).activated.connect(self.reject)
+
+    # ------------------------------------------------------------------
+    # layout
+    # ------------------------------------------------------------------
+
+    def _build(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("headerBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(22, 16, 22, 16)
+        header_layout.setSpacing(10)
+
+        logo = QFrame()
+        logo.setObjectName("logo")
+        logo.setFixedSize(38, 38)
+        logo_layout = QVBoxLayout(logo)
+        logo_label = QLabel("J")
+        logo_label.setAlignment(Qt.AlignCenter)
+        logo_label.setStyleSheet(
+            f"color:{self.colors['background']}; background:transparent;"
+        )
+        logo_layout.addWidget(logo_label)
+        header_layout.addWidget(logo)
+
+        titles = QWidget()
+        titles_layout = QVBoxLayout(titles)
+        titles_layout.setContentsMargins(0, 0, 0, 0)
+        titles_layout.setSpacing(0)
+        title = QLabel("Settings")
+        title.setFont(self.fonts["title"])
+        subtitle = QLabel("Preferences for this computer")
+        subtitle.setFont(self.fonts["tiny"])
+        subtitle.setStyleSheet(f"color:{self.colors['muted']};")
+        titles_layout.addWidget(title)
+        titles_layout.addWidget(subtitle)
+        header_layout.addWidget(titles, 1)
+
+        close = QPushButton("✕")
+        close.setObjectName("iconButton")
+        close.setFixedSize(32, 32)
+        close.clicked.connect(self.reject)
+        header_layout.addWidget(close)
+
+        outer.addWidget(header)
+
+        body = QWidget()
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(18, 0, 18, 18)
+        body_layout.setSpacing(14)
+
+        nav = QListWidget()
+        nav.setObjectName("history")
+        nav.setFixedWidth(190)
+        nav.setWordWrap(True)
+        for key, label, icon in PAGES:
+            item = QListWidgetItem(f"{icon}   {label}")
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            nav.addItem(item)
+        nav.currentItemChanged.connect(self._show_page)
+        self.nav = nav
+        body_layout.addWidget(nav, 0)
+
+        self.stack = QStackedWidget()
+        body_layout.addWidget(self.stack, 1)
+
+        outer.addWidget(body, 1)
+
+    def _page(self, key, title, description=""):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(22, 20, 22, 24)
+        layout.setSpacing(14)
+
+        scroll.setWidget(inner)
+        self.stack.addWidget(scroll)
+        self._pages[key] = (scroll, layout, title, description)
+        return layout
+
+    def _section(self, parent, title, description=""):
+        box = QFrame()
+        box.setObjectName("section")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(16, 14, 16, 16)
+        box_layout.setSpacing(6)
+
+        heading = QLabel(title)
+        heading.setFont(self.fonts["bold"])
+        box_layout.addWidget(heading)
+
+        if description:
+            note = QLabel(description)
+            note.setFont(self.fonts["small"])
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color:{self.colors['muted']};")
+            box_layout.addWidget(note)
+
+        parent.addWidget(box)
+        return box_layout
+
+    def _row(self, parent, label, description="", widget=None):
+        row = QFrame()
+        row.setObjectName("row")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(14)
+
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(1)
+        label_widget = QLabel(label)
+        label_widget.setFont(self.fonts["bold"])
+        left_layout.addWidget(label_widget)
+
+        if description:
+            note = QLabel(description)
+            note.setFont(self.fonts["tiny"])
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color:{self.colors['subtle']};")
+            left_layout.addWidget(note)
+
+        row_layout.addWidget(left, 1)
+
+        if widget is not None:
+            row_layout.addWidget(
+                widget, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+
+        parent.addWidget(row)
+        return row
+
+    def _check(self, parent, label, description, checkbox):
+        self._row(parent, label, description, checkbox)
+
+    def _combo(self, parent, values, current, command, width=260):
+        box = QComboBox()
+        box.addItems(values)
+        box.setEditable(False)
+        box.setMinimumWidth(width)
+        box.currentTextChanged.connect(command)
+        parent.addWidget(box, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        return box
+
+    # ------------------------------------------------------------------
+    # pages
+    # ------------------------------------------------------------------
+
+    def _build_general(self, layout):
+        layout_page = self._section(
+            layout,
+            "Appearance",
+            "Make JARVIS look the way you like.",
+        )
+
+        names = list(qt_theme.PALETTES)
+        current = self.app.prefs.get("theme", "cyan")
+        self.theme_box = self._combo(
+            layout_page,
+            [qt_theme.PALETTES[name]["name"] for name in names],
+            qt_theme.PALETTES.get(current, qt_theme.PALETTES["cyan"])["name"],
+            self._theme_changed,
+        )
+        index = (
+            names.index(current)
+            if current in names
+            else 0
+        )
+        self.theme_box.setCurrentIndex(index)
+
+        self.animation_var = QCheckBox("Smooth animations")
+        self.animation_var.setChecked(bool(self.app.prefs.get("animations", True)))
+        self.animation_var.toggled.connect(self._animation_changed)
+        self._check(
+            layout_page,
+            "Smooth animations",
+            "Show small motion while thinking or recording.",
+            self.animation_var,
+        )
+
+        layout_page = self._section(
+            layout,
+            "Language",
+            "JARVIS can answer in English, Hindi or Marathi.",
+        )
+
+        stored = self.app.prefs.get("language")
+        if stored is None:
+            label = (
+                LANGUAGES["auto"]
+                if Settings.LANGUAGE_AUTO_DETECT
+                else LANGUAGES.get(
+                    Settings.DEFAULT_REPLY_LANGUAGE, LANGUAGES["auto"]
+                )
+            )
+        else:
+            label = LANGUAGES.get(stored, LANGUAGES["auto"])
+
+        self.language_box = self._combo(
+            layout_page,
+            list(LANGUAGES.values()),
+            label,
+            self._language_changed,
+            width=360,
+        )
+
+        layout_page = self._section(
+            layout,
+            "Startup",
+            "Choose how the window opens. Saved for the next start.",
+        )
+
+        self.sidebar_var = QCheckBox(
+            "Show the conversation sidebar"
+        )
+        self.sidebar_var.setChecked(bool(self.app.prefs.get("sidebar", True)))
+        self.sidebar_var.toggled.connect(self._sidebar_changed)
+        self._check(
+            layout_page,
+            "Conversation sidebar",
+            "Hide it for a wider chat area.",
+            self.sidebar_var,
+        )
+
+        self.panel_var = QCheckBox("Show the activity panel")
+        self.panel_var.setChecked(bool(self.app.prefs.get("right_panel", True)))
+        self.panel_var.toggled.connect(self._panel_changed)
+        self._check(
+            layout_page,
+            "Activity panel",
+            "See the connection and voice status at a glance.",
+            self.panel_var,
+        )
+
+        layout.addWidget(
+            QLabel(
+                "JARVIS keeps all conversations on this computer."
+            )
+        )
+
+    def _build_ai(self, layout):
+        page = self._section(
+            layout,
+            "Local AI model",
+            "JARVIS talks to LM Studio on this computer. Nothing is sent "
+            "to an online service.",
+        )
+
+        self.model_box = QComboBox()
+        self.model_box.addItem(str(Settings.LLM_MODEL))
+        self.model_box.setEditable(False)
+        self.model_box.setMinimumWidth(380)
+        self.model_box.currentTextChanged.connect(self._model_changed)
+        self._row(page, "Current model", "Used for new answers.", self.model_box)
+
+        self.ai_status = QLabel("Checking the connection…")
+        self.ai_status.setFont(self.fonts["small"])
+        self.ai_status.setWordWrap(True)
+        self.ai_status.setStyleSheet(
+            f"color:{self.colors['muted']}; background:transparent;"
+        )
+        page.addWidget(self.ai_status)
+
+        buttons = QWidget()
+        buttons_layout = QHBoxLayout(buttons)
+        buttons_layout.setContentsMargins(0, 0, 0, 0)
+        buttons_layout.setSpacing(8)
+
+        self.refresh_button = QPushButton("Refresh models")
+        self.refresh_button.clicked.connect(self.refresh_models)
+        buttons_layout.addWidget(self.refresh_button)
+
+        test_button = QPushButton("Test connection")
+        test_button.clicked.connect(self.refresh_models)
+        buttons_layout.addWidget(test_button)
+
+        page.addWidget(buttons)
+
+        page = self._section(
+            layout,
+            "Connection",
+            "LM Studio must be running with a model loaded.",
+        )
+        self._row(page, "Address", str(Settings.LM_STUDIO_BASE_URL))
+        self._row(
+            page,
+            "How to change it",
+            "Edit LM_STUDIO_BASE_URL in config/settings.py, then restart.",
+        )
+
+        self.refresh_models()
+
+    def _build_voice(self, layout):
+        page = self._section(
+            layout,
+            "Voice",
+            "Speak to JARVIS and hear its answers. Speech runs on this "
+            "computer.",
+        )
+
+        try:
+            status = self.app.voice.status()
+        except Exception:
+            status = {}
+
+        recognition = "Ready" if status.get("whisper") else "Unavailable"
+        output = "Ready" if status.get("piper") else "Unavailable"
+
+        self._row(page, "Speech recognition", recognition)
+        self._row(page, "Spoken answers", output)
+
+        row = self._row(
+            page,
+            "Microphone",
+            "Choose the microphone JARVIS should listen to.",
+        )
+        self.microphones = []
+        self.mic_box = QComboBox()
+        self.mic_box.addItem("Default microphone")
+        self.mic_box.setMinimumWidth(360)
+        self.mic_box.currentIndexChanged.connect(self._mic_changed)
+        row.layout().addWidget(self.mic_box, 0, Qt.AlignmentFlag.AlignLeft)
+
+        refresh_mics = QPushButton("Refresh microphones")
+        refresh_mics.clicked.connect(self.load_microphones)
+        page.addWidget(refresh_mics)
+
+        page = self._section(
+            layout,
+            "Output",
+            "Choose when JARVIS speaks its answers.",
+        )
+
+        row = self._row(
+            page,
+            "Voice output",
+            "Text always stays in the chat.",
+        )
+        self.mode_box = QComboBox()
+        self.mode_box.addItems(list(VOICE_MODES.values()))
+        self.mode_box.setCurrentText(VOICE_MODES[self.app.prefs.voice_mode])
+        self.mode_box.currentTextChanged.connect(self._mode_changed)
+        row.layout().addWidget(self.mode_box, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.wake_var = QCheckBox("Listen for “Hey Jarvis”")
+        self.wake_var.setChecked(bool(self.app.prefs.get("wake_word")))
+        self.wake_var.toggled.connect(self._wake_changed)
+        self._check(
+            page,
+            "Wake word",
+            "When on, you can start talking without pressing Speak.",
+            self.wake_var,
+        )
+
+        test_voice = QPushButton("Test voice")
+        test_voice.clicked.connect(self.test_voice)
+        page.addWidget(test_voice)
+
+        self.load_microphones()
+
+    def _build_computer(self, layout):
+        page = self._section(
+            layout,
+            "Computer control",
+            "Let JARVIS use the mouse, keyboard, applications and screen. "
+            "Changes to the two permission switches apply after a restart.",
+        )
+
+        self.control_var = QCheckBox("Allow computer control")
+        self.control_var.setChecked(bool(Settings.COMPUTER_CONTROL_ENABLED))
+        self.control_var.toggled.connect(self._control_changed)
+        self._check(
+            page,
+            "Computer control",
+            "Mouse, keyboard and application windows.",
+            self.control_var,
+        )
+
+        self.screen_var = QCheckBox("Allow screen reading")
+        self.screen_var.setChecked(bool(Settings.SCREEN_CAPTURE_ENABLED))
+        self.screen_var.toggled.connect(self._screen_changed)
+        self._check(
+            page,
+            "Screen reading",
+            "JARVIS takes one picture only when you ask, reads the text, "
+            "then deletes the picture.",
+            self.screen_var,
+        )
+
+        self.confirm_var = QCheckBox("Ask before a risky action")
+        self.confirm_var.setChecked(bool(Settings.TOOL_CONFIRM_DESTRUCTIVE))
+        self.confirm_var.toggled.connect(self._confirm_changed)
+        self._check(
+            page,
+            "Risky actions",
+            "Shortcuts that can close a window or lock the computer need "
+            "your confirmation.",
+            self.confirm_var,
+        )
+
+        page.addWidget(
+            QLabel(
+                "JARVIS never runs shell commands, PowerShell or code from "
+                "the model. Only registered tools can run."
+            )
+        )
+
+    def _build_access(self, layout):
+        page = self._section(
+            layout,
+            "Folders JARVIS can access",
+            "These grants are stored in this app's database and remembered "
+            "between restarts. Turn off Access or Modify for a folder, or "
+            "remove it to stop using it.",
+        )
+
+        if self.access_store is None:
+            page.addWidget(
+                QLabel(
+                    "Access storage is unavailable. Restart JARVIS."
+                )
+            )
+            return
+
+        self.access_table = QTableWidget(0, 4, self)
+        self.access_table.setObjectName("accessTable")
+        self.access_table.setHorizontalHeaderLabels(
+            ["Folder", "Access", "Modify", "Status"]
+        )
+        self.access_table.verticalHeader().setVisible(False)
+        self.access_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.access_table.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+        header = self.access_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in (1, 2, 3):
+            header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents
+            )
+        page.addWidget(self.access_table, 1)
+
+        buttons = QWidget()
+        buttons_layout = QHBoxLayout(buttons)
+        buttons_layout.setContentsMargins(0, 0, 0, 0)
+        buttons_layout.setSpacing(8)
+
+        edit_button = QPushButton("Edit path")
+        edit_button.clicked.connect(self._edit_selected_path)
+        buttons_layout.addWidget(edit_button)
+
+        remove_button = QPushButton("Remove")
+        remove_button.clicked.connect(self._remove_selected)
+        buttons_layout.addWidget(remove_button)
+
+        buttons_layout.addStretch(1)
+        page.addWidget(buttons)
+
+        add_section = self._section(
+            page,
+            "Add a folder",
+            "Choose a folder JARVIS may read and change. Use Modify only "
+            "when you want JARVIS to create, rename, move or copy files "
+            "there.",
+        )
+
+        self.access_path_var = QLineEdit()
+        self.access_path_var.setPlaceholderText("C:\\Users\\You\\Documents")
+        self.access_path_var.setMinimumWidth(420)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_folder)
+        add_section.addWidget(self.access_path_var)
+        add_section.addWidget(browse)
+
+        options = QWidget()
+        options_layout = QHBoxLayout(options)
+        options_layout.setContentsMargins(0, 0, 0, 0)
+        options_layout.setSpacing(16)
+
+        self.access_read_var = QCheckBox("Access (read, list, search, open)")
+        self.access_read_var.setChecked(True)
+        self.access_modify_var = QCheckBox("Modify (create, write, rename, move, copy)")
+        self.access_modify_var.setChecked(True)
+        options_layout.addWidget(self.access_read_var)
+        options_layout.addWidget(self.access_modify_var)
+        add_section.addWidget(options)
+
+        add_button = QPushButton("Add folder")
+        add_button.setObjectName("primary")
+        add_button.clicked.connect(self._add_folder)
+        add_section.addWidget(add_button)
+
+        self.access_status = QLabel("")
+        self.access_status.setFont(self.fonts["tiny"])
+        self.access_status.setWordWrap(True)
+        self.access_status.setStyleSheet(
+            f"color:{self.colors['muted']}; background:transparent;"
+        )
+        add_section.addWidget(self.access_status)
+
+        self._refresh_access()
+
+    def _refresh_access(self):
+        if not hasattr(self, "access_table"):
+            return
+
+        self.access_table.setRowCount(0)
+        self._access_paths = []
+
+        if self.access_store is None:
+            self.access_status.setText("Access storage is unavailable.")
+            return
+
+        entries = self.access_store.entries()
+
+        if not entries:
+            self.access_status.setText("No folders yet. Add one above.")
+            return
+
+        for row, entry in enumerate(entries):
+            self.access_table.insertRow(row)
+            self._access_paths.append(entry.path)
+
+            name_item = QTableWidgetItem(entry.name)
+            name_item.setToolTip(str(entry.path))
+            if entry.is_default:
+                name_item.setText(f"{entry.name}  (default)")
+            self.access_table.setItem(row, 0, name_item)
+
+            read_check = QCheckBox()
+            read_check.setChecked(bool(entry.can_read))
+            read_check.stateChanged.connect(
+                lambda checked, path=entry.path: self._set_permission(
+                    path, "read", bool(checked)
+                )
+            )
+            self.access_table.setCellWidget(row, 1, read_check)
+
+            modify_check = QCheckBox()
+            modify_check.setChecked(bool(entry.can_modify))
+            modify_check.stateChanged.connect(
+                lambda checked, path=entry.path: self._set_permission(
+                    path, "modify", bool(checked)
+                )
+            )
+            self.access_table.setCellWidget(row, 2, modify_check)
+
+            if entry.path.is_dir():
+                status = "Ready"
+            elif entry.path.exists():
+                status = "Not a folder"
+            else:
+                status = "Missing — update the path"
+            status_item = QTableWidgetItem(status)
+            status_item.setToolTip(str(entry.path))
+            self.access_table.setItem(row, 3, status_item)
+
+        self.access_status.setText(
+            f"{len(entries)} folder(s). Missing paths can be repointed with "
+            "Edit path."
+        )
+        if entries:
+            self.access_table.setCurrentCell(0, 0)
+
+    def _selected_entry(self):
+        row = self.access_table.currentRow()
+        if 0 <= row < len(self._access_paths):
+            return self._access_paths[row]
+        return None
+
+    def _set_permission(self, path, mode, value):
+        if self.access_store is None:
+            return
+
+        try:
+            entry = self.access_store.get(path)
+            if entry is None:
+                return
+
+            if mode == "read":
+                self.access_store.set_permissions(
+                    path,
+                    can_read=bool(value),
+                    can_modify=bool(entry.can_modify and value),
+                )
+            else:
+                self.access_store.set_permissions(
+                    path, can_read=True, can_modify=bool(value)
+                )
+        except FolderAccessError as error:
+            self.access_status.setText(str(error))
+            return
+
+        self._refresh_access()
+        self.access_status.setText("Permissions saved.")
+
+    def _add_folder(self):
+        if self.access_store is None:
+            return
+
+        path = self.access_path_var.text().strip()
+
+        if not path:
+            self.access_status.setText("Choose or type a folder path first.")
+            return
+
+        try:
+            self.access_store.add(
+                path,
+                can_read=bool(self.access_read_var.isChecked()),
+                can_modify=bool(self.access_modify_var.isChecked()),
+            )
+        except FolderAccessError as error:
+            self.access_status.setText(str(error))
+            return
+
+        self.access_path_var.clear()
+        self._refresh_access()
+        self.access_status.setText(f"Added {path}.")
+
+    def _browse_folder(self):
+        chosen = QFileDialog.getExistingDirectory(
+            self,
+            "Choose a folder for JARVIS",
+        )
+        if chosen:
+            self.access_path_var.setText(chosen)
+
+    def _edit_selected_path(self):
+        path = self._selected_entry()
+        if path is None:
+            self.access_status.setText("Select a folder first.")
+            return
+
+        dialog = FolderPathDialog(self, "Update folder path", str(path))
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_path = dialog.path()
+        if not new_path:
+            return
+
+        try:
+            self.access_store.update_path(path, new_path.strip())
+        except FolderAccessError as error:
+            self.access_status.setText(str(error))
+            return
+
+        self._refresh_access()
+        self.access_status.setText(f"Updated {new_path.strip()}.")
+
+    def _remove_selected(self):
+        path = self._selected_entry()
+        if path is None:
+            self.access_status.setText("Select a folder first.")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Remove folder",
+            f"Remove access to\n\n{path}\n\nJARVIS will no longer use this folder.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            self.access_store.remove(path)
+        except FolderAccessError as error:
+            self.access_status.setText(str(error))
+            return
+
+        self._refresh_access()
+        self.access_status.setText("Removed.")
+
+    def _build_about(self, layout):
+        page = self._section(layout, "JARVIS")
+        version = QLabel(
+            f"Version 1.0\n\nA local personal assistant for Windows. It can "
+            "talk, listen, control applications and help with code, using a "
+            "model that runs on this computer."
+        )
+        version.setWordWrap(True)
+        page.addWidget(version)
+
+        page = self._section(layout, "Privacy")
+        privacy = QLabel(
+            "Conversations, preferences and backups stay in this project "
+            "folder. Folder permissions are stored in "
+            "memory/folder_access.db. Weather and web answers use the "
+            "internet only when you ask for them."
+        )
+        privacy.setWordWrap(True)
+        page.addWidget(privacy)
+
+        page = self._section(layout, "Keyboard shortcuts")
+        for keys, action in (
+            ("Ctrl + N", "New conversation"),
+            ("Ctrl + K", "Search conversations"),
+            ("Ctrl + ,", "Open settings"),
+            ("Enter", "Send a message"),
+            ("Shift + Enter", "New line"),
+            ("Escape", "Stop recording, speech or an answer"),
+        ):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            keys_label = QLabel(keys)
+            keys_label.setMinimumWidth(150)
+            keys_label.setFont(self.fonts["small"])
+            action_label = QLabel(action)
+            action_label.setFont(self.fonts["small"])
+            action_label.setStyleSheet(
+                f"color:{self.colors['muted']};"
+            )
+            row_layout.addWidget(keys_label)
+            row_layout.addWidget(action_label, 1)
+            page.addWidget(row)
+
+        close = QPushButton("Close settings")
+        close.setObjectName("primary")
+        close.clicked.connect(self.accept)
+        layout.addWidget(close)
+
+    def done(self, result):
+        self._closed = True
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._closed = True
+        super().closeEvent(event)
+
+    # ------------------------------------------------------------------
+    # callbacks
+    # ------------------------------------------------------------------
+
+    def _show_page(self, current, previous=None):
+        if isinstance(current, str):
+            key = current
+        else:
+            key = (
+                current.data(Qt.ItemDataRole.UserRole)
+                if current is not None
+                else None
+            )
+        if key is None or key not in self._pages:
+            return
+
+        self.stack.setCurrentWidget(self._pages[key][0])
+
+    def _theme_changed(self, text):
+        for key, palette in qt_theme.PALETTES.items():
+            if palette["name"] == text:
+                self.app.set_theme(key)
+                self.colors = self.app.colors
+                self.setStyleSheet(qt_theme.stylesheet(self.colors))
+                return
+
+    def _animation_changed(self):
+        self.app.prefs.set("animations", bool(self.animation_var.isChecked()))
+
+    def _language_changed(self, text):
+        code = "auto"
+        for key, value in LANGUAGES.items():
+            if value == text:
+                code = key
+                break
+
+        self.app.prefs.set("language", code)
+        Settings.LANGUAGE_AUTO_DETECT = code == "auto"
+
+        if code != "auto":
+            Settings.DEFAULT_REPLY_LANGUAGE = code
+
+    def _sidebar_changed(self):
+        wanted = bool(self.sidebar_var.isChecked())
+        if wanted != bool(self.app.prefs.get("sidebar", True)):
+            self.app.toggle_sidebar()
+
+    def _panel_changed(self):
+        wanted = bool(self.panel_var.isChecked())
+        if wanted != bool(self.app.prefs.get("right_panel", True)):
+            self.app.toggle_right_panel()
+
+    def _model_changed(self, text):
+        model = text.strip()
+        if not model:
+            return
+
+        Settings.LLM_MODEL = model
+        llm = getattr(self.app.service.assistant, "llm", None)
+        if llm is not None:
+            llm.model = model
+        self.ai_status.setText(f"New answers will use {model}.")
+
+    def refresh_models(self):
+        if self._closed:
+            return
+
+        self.ai_status.setText("Checking LM Studio…")
+
+        def worker():
+            models, error = probe_lmstudio()
+            if not self._closed:
+                self.models_ready.emit(models, error)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _models_ready(self, models, error):
+        if self._closed:
+            return
+
+        if error:
+            self.ai_status.setText(
+                "LM Studio is not reachable. Start LM Studio and load a model."
+            )
+            return
+
+        if not models:
+            self.ai_status.setText("Connected, but no model is loaded.")
+            return
+
+        self.model_box.clear()
+        self.model_box.addItems([str(model) for model in models])
+
+        if Settings.LLM_MODEL not in [str(model) for model in models]:
+            self.model_box.setCurrentIndex(0)
+            self._model_changed(self.model_box.currentText())
+
+        self.ai_status.setText("Connected. Choose a model above.")
+
+    def load_microphones(self):
+        if self._closed:
+            return
+
+        def worker():
+            rows = []
+            error = ""
+
+            try:
+                import sounddevice as sd
+
+                for index, info in enumerate(sd.query_devices()):
+                    if info.get("max_input_channels", 0) > 0:
+                        rows.append(f"{index}: {info.get('name', 'Input')}")
+            except Exception as problem:
+                error = str(problem)
+
+            self.mics_ready.emit(rows, error)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _set_microphones(self, rows, error):
+        if self._closed:
+            return
+
+        self.microphones = rows
+        current = self.mic_box.currentText()
+        self.mic_box.blockSignals(True)
+        self.mic_box.clear()
+        self.mic_box.addItem(["Default microphone"] + rows)
+        self.mic_box.blockSignals(False)
+
+        saved = Settings.VOICE_INPUT_DEVICE
+        position = 0
+
+        if isinstance(saved, int):
+            for index, row in enumerate(rows, start=1):
+                if row.startswith(f"{saved}:"):
+                    position = index
+                    break
+
+        self.mic_box.setCurrentIndex(position)
+
+        if error:
+            self.mic_box.setCurrentIndex(0)
+            if hasattr(self, "access_status"):
+                self.access_status.setText(f"Microphones: {error}")
+        elif current:
+            self.mic_box.setCurrentText(current)
+
+    def _mic_changed(self, _index=None):
+        choice = self.mic_box.currentIndex()
+
+        if choice <= 0:
+            Settings.VOICE_INPUT_DEVICE = None
+            self.app.prefs.set("microphone", None)
+            return
+
+        try:
+            index = int(self.mic_box.currentText().split(":", 1)[0])
+        except ValueError:
+            return
+
+        Settings.VOICE_INPUT_DEVICE = index
+        self.app.prefs.set("microphone", index)
+
+    def _mode_changed(self, _text=None):
+        label = self.mode_box.currentText()
+        for code, value in VOICE_MODES.items():
+            if value == label:
+                self.app.prefs.set("voice_mode", code)
+                break
+        self.app._update_voice_toggle()
+
+    def _wake_changed(self, checked=False):
+        enabled = bool(checked)
+        self.app.prefs.set("wake_word", enabled)
+
+        if enabled:
+            self.app._start_wake()
+        else:
+            self.app._stop_wake()
+
+    def _control_changed(self, checked=False):
+        value = bool(checked)
+        Settings.COMPUTER_CONTROL_ENABLED = value
+        self.app.prefs.set("computer_control", value)
+
+    def _screen_changed(self, checked=False):
+        value = bool(checked)
+        Settings.SCREEN_CAPTURE_ENABLED = value
+        self.app.prefs.set("screen_capture", value)
+
+    def _confirm_changed(self, checked=False):
+        value = bool(checked)
+        Settings.TOOL_CONFIRM_DESTRUCTIVE = value
+        self.app.prefs.set("confirm_destructive", value)
+
+        executor = getattr(
+            getattr(self.app.service.assistant, "tool_system", None),
+            "executor",
+            None,
+        )
+        if executor is not None:
+            executor.confirm_destructive = value
+
+    def test_voice(self):
+        self.app.voice.speak("This is the JARVIS voice test.")

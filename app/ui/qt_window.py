@@ -1,0 +1,1549 @@
+"""
+PySide6 desktop window for JARVIS.
+
+This is the primary GUI. It uses the same DesktopService, VoiceService,
+WakeWordListener and conversation store as the legacy Tk window, so text and
+voice keep sharing one assistant and one history. The UI is a three-column
+layout: conversations, chat/activity controls and a live status panel.
+"""
+
+import json
+import queue
+import threading
+import time
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui import qt_theme, qt_render
+from app.ui.prefs import Preferences
+from app.ui.services import (
+    DesktopService,
+    VoiceService,
+    WakeWordListener,
+    microphone_name,
+    probe_lmstudio,
+    tool_label,
+)
+from config.settings import Settings
+
+
+APP_TITLE = "JARVIS"
+APP_VERSION = "1.0.0"
+PLACEHOLDER = "Ask JARVIS anything…"
+HINT = "Enter to send  ·  Shift + Enter for a new line"
+
+SUGGESTIONS = (
+    ("Open Visual Studio Code", "Open Visual Studio Code"),
+    ("Read my screen", "Read my screen"),
+    ("What's the weather today?", "What's the weather today?"),
+    ("List my Downloads folder", "List the files in my Downloads folder"),
+)
+
+STATUS_OK = "ok"
+STATUS_BAD = "bad"
+
+
+def greeting():
+    hour = time.localtime().tm_hour
+
+    if hour < 12:
+        return "Good morning"
+    if hour < 18:
+        return "Good afternoon"
+
+    return "Good evening"
+
+
+class ChatInput(QPlainTextEdit):
+    """A multi-line input that sends on Enter and keeps Shift+Enter as newline."""
+
+    textSubmitted = Signal()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Return or event.key() == Qt.Key_Enter:
+            if event.modifiers() & Qt.ShiftModifier:
+                super().keyPressEvent(event)
+                return
+
+            self.textSubmitted.emit()
+            event.accept()
+            return
+
+        super().keyPressEvent(event)
+
+
+class ChatView(QScrollArea):
+    """A scrollable stack of user, assistant, error and tool bubbles."""
+
+    def __init__(self, parent, colors, fonts):
+        super().__init__(parent)
+
+        self.colors = colors
+        self.fonts = fonts
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        container = QWidget()
+        self.container = container
+        self.layout = QVBoxLayout(container)
+        self.layout.setContentsMargins(18, 18, 18, 18)
+        self.layout.setSpacing(10)
+        self.layout.addStretch(1)
+
+        self.setWidget(container)
+
+    # ------------------------------------------------------------------
+
+    def clear(self):
+        while self.layout.count():
+            item = self.layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.layout.addStretch(1)
+
+    def _bubble(
+        self,
+        name,
+        name_object,
+        html_text,
+        bubble_object,
+        align_right=False,
+        max_width=900,
+    ):
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
+
+        bubble = QFrame()
+        bubble.setObjectName(bubble_object)
+        bubble.setMinimumWidth(0)
+        bubble.setMaximumWidth(max_width)
+        bubble_layout = QVBoxLayout(bubble)
+        bubble_layout.setContentsMargins(12, 10, 12, 11)
+        bubble_layout.setSpacing(4)
+
+        name_label = QLabel(name)
+        name_label.setObjectName(name_object)
+        name_label.setFont(self.fonts["bold"])
+
+        text_label = QLabel(html_text)
+        text_label.setTextFormat(Qt.RichText)
+        text_label.setWordWrap(True)
+        text_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
+        text_label.setFont(self.fonts["body"])
+
+        bubble_layout.addWidget(name_label)
+        bubble_layout.addWidget(text_label)
+
+        if align_right:
+            row_layout.addStretch(1)
+            row_layout.addWidget(bubble, 0, Qt.AlignTop)
+            row_layout.addStretch(1)
+        else:
+            row_layout.addWidget(bubble, 0, Qt.AlignTop)
+            row_layout.addStretch(1)
+
+        self.layout.addWidget(row)
+        return row
+
+    def add_user(self, text, source="text"):
+        name = "YOU  ·  VOICE" if source == "voice" else "YOU"
+        self._bubble(
+            name,
+            "chatUser",
+            text,
+            "bubbleUser",
+            align_right=True,
+            max_width=620,
+        )
+
+    def add_assistant(self, text):
+        html_text = qt_render.render_markdown(
+            text,
+            self.colors,
+            self.fonts["family"],
+            self.fonts["code_family"],
+        )
+        self._bubble(
+            "JARVIS",
+            "chatAssistant",
+            html_text,
+            "bubbleAssistant",
+            align_right=False,
+            max_width=940,
+        )
+
+    def add_error(self, text):
+        self._bubble(
+            "JARVIS  ·  PROBLEM",
+            "chatError",
+            str(text).strip(),
+            "bubbleError",
+            align_right=False,
+            max_width=900,
+        )
+
+    def add_tool(self, tool, status, message):
+        icon = {
+            "ok": "✓",
+            "error": "✕",
+            "confirmation_required": "!",
+        }.get(status, "•")
+        label = tool_label(tool)
+        detail = str(message or "").strip()
+        line = f"{icon}  {label}"
+        if detail:
+            line += f"   ·   {detail}"
+
+        ok = "wait"
+        if status == "ok":
+            ok = "true"
+        elif status == "error":
+            ok = "false"
+
+        color = (
+            "#3cdb95"
+            if status == "ok"
+            else "#ff7186"
+            if status == "error"
+            else "#f4bc55"
+        )
+        label = QLabel(
+            f"<div style='padding:3px 2px;'>"
+            f"<span style='color:{color};'>{icon}</span>  "
+            f"{_escape(tool_label(tool))}"
+            + (f"   ·   {_escape(detail)}" if detail else "")
+            + "</div>"
+        )
+        label.setProperty("ok", ok)
+        self.layout.addWidget(label)
+
+    def add_system(self, text):
+        label = QLabel(_escape(str(text)))
+        label.setWordWrap(True)
+        label.setStyleSheet("color:#5f7189;")
+        self.layout.addWidget(label)
+
+    def scroll_to_bottom(self):
+        QTimer.singleShot(0, self._scroll_now)
+
+    def _scroll_now(self):
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def set_theme(self, colors, fonts):
+        self.colors = colors
+        self.fonts = fonts
+
+
+def _escape(text):
+    from html import escape
+
+    return escape(str(text), quote=True)
+
+
+class QtJarvisWindow(QMainWindow):
+    """The main PySide6 window."""
+
+    def __init__(
+        self,
+        service=None,
+        voice=None,
+        wake=None,
+        prefs=None,
+    ):
+        super().__init__()
+
+        self.prefs = prefs if prefs is not None else Preferences()
+        self._apply_startup_settings()
+
+        self.colors = qt_theme.palette(self.prefs.get("theme", "cyan"))
+        self.fonts = qt_theme.fonts()
+
+        self.events = queue.Queue()
+        self.service = (
+            service if service is not None
+            else DesktopService(events=self.events)
+        )
+        self.voice = (
+            voice if voice is not None
+            else VoiceService(events=self.events)
+        )
+        self.wake = (
+            wake if wake is not None
+            else WakeWordListener(
+                events=self.events,
+                can_listen=self._can_listen,
+            )
+        )
+
+        self.busy = False
+        self.tool_mark = 0
+        self._status_busy = False
+        self._status = {}
+        self._history_ids = []
+        self._history_rows = []
+        self._closed = False
+        self._mic_pulse = False
+        self._think_step = 0
+        self.activity = "Ready"
+        self._loading_history = False
+        self.settings_dialog = None
+
+        self.setWindowTitle("JARVIS — Personal Assistant")
+        self.resize(1320, 840)
+        self.setMinimumSize(980, 660)
+        self.setObjectName("MainWindow")
+
+        self._build()
+        self._render_current()
+        self._refresh_history()
+        self._update_voice_toggle()
+
+        if self.prefs.get("wake_word"):
+            self.wake.start()
+
+        QShortcut(QKeySequence("Ctrl+N"), self).activated.connect(
+            self.new_conversation
+        )
+        QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(
+            lambda: self.search.setFocus()
+        )
+        QShortcut(QKeySequence("Ctrl+Comma"), self).activated.connect(
+            self.open_settings
+        )
+        QShortcut(QKeySequence("Escape"), self).activated.connect(self._escape)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(80)
+        self._poll_timer.timeout.connect(self._poll)
+        self._poll_timer.start()
+
+        self._status_timer = QTimer(self)
+        self._status_timer.setInterval(8000)
+        self._status_timer.timeout.connect(self._refresh_status)
+        self._status_timer.start()
+
+        self.input.setFocus()
+
+    # ------------------------------------------------------------------
+    # startup settings
+    # ------------------------------------------------------------------
+
+    def _apply_startup_settings(self):
+        for key, attribute in (
+            ("computer_control", "COMPUTER_CONTROL_ENABLED"),
+            ("screen_capture", "SCREEN_CAPTURE_ENABLED"),
+            ("confirm_destructive", "TOOL_CONFIRM_DESTRUCTIVE"),
+        ):
+            value = self.prefs.get(key)
+
+            if isinstance(value, bool):
+                setattr(Settings, attribute, value)
+
+        microphone = self.prefs.get("microphone")
+
+        if isinstance(microphone, int) and microphone >= 0:
+            Settings.VOICE_INPUT_DEVICE = microphone
+
+        language = self.prefs.get("language")
+
+        if language in ("en", "hi", "mr"):
+            Settings.LANGUAGE_AUTO_DETECT = False
+            Settings.DEFAULT_REPLY_LANGUAGE = language
+        elif language == "auto":
+            Settings.LANGUAGE_AUTO_DETECT = True
+
+    # ------------------------------------------------------------------
+    # layout
+    # ------------------------------------------------------------------
+
+    def _build(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(256)
+        root.addWidget(self.sidebar)
+
+        self.center = QFrame()
+        self.center.setObjectName("center")
+        root.addWidget(self.center, 1)
+
+        self.activity_panel = QFrame()
+        self.activity_panel.setObjectName("activityPanel")
+        self.activity_panel.setFixedWidth(268)
+        root.addWidget(self.activity_panel)
+
+        self._build_sidebar()
+        self._build_center()
+        self._build_activity()
+
+        if not self.prefs.get("sidebar", True):
+            self.sidebar.setVisible(False)
+        if not self.prefs.get("right_panel", True):
+            self.activity_panel.setVisible(False)
+
+        qt_theme.apply(QApplication.instance(), self.colors)
+        self.setStyleSheet(qt_theme.stylesheet(self.colors))
+
+    def _build_sidebar(self):
+        colors = self.colors
+        fonts = self.fonts
+        sidebar = self.sidebar
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(14, 16, 14, 12)
+        layout.setSpacing(8)
+
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(8)
+
+        logo = QFrame()
+        logo.setFixedSize(42, 42)
+        logo.setObjectName("logo")
+        logo_layout = QVBoxLayout(logo)
+        logo_layout.setContentsMargins(0, 0, 0, 0)
+        logo_label = QLabel("J")
+        logo_label.setAlignment(Qt.AlignCenter)
+        logo_label.setFont(self.fonts["brand"])
+        logo_label.setStyleSheet(
+            f"color:{colors['background']}; background:transparent;"
+        )
+        logo_layout.addWidget(logo_label)
+        header_layout.addWidget(logo)
+
+        names = QWidget()
+        names_layout = QVBoxLayout(names)
+        names_layout.setContentsMargins(0, 0, 0, 0)
+        names_layout.setSpacing(0)
+        title = QLabel("JARVIS")
+        title.setFont(fonts["brand"])
+        subtitle = QLabel("Personal assistant")
+        subtitle.setFont(fonts["tiny"])
+        subtitle.setStyleSheet(f"color:{colors['muted']};")
+        names_layout.addWidget(title)
+        names_layout.addWidget(subtitle)
+        header_layout.addWidget(names, 1)
+
+        collapse = QPushButton("‹")
+        collapse.setObjectName("iconButton")
+        collapse.setFixedSize(28, 28)
+        collapse.clicked.connect(self.toggle_sidebar)
+        header_layout.addWidget(collapse)
+
+        layout.addWidget(header)
+
+        new_button = QPushButton("＋   New conversation")
+        new_button.setObjectName("primary")
+        new_button.setMinimumHeight(40)
+        new_button.clicked.connect(self.new_conversation)
+        layout.addWidget(new_button)
+
+        search_shell = QFrame()
+        search_shell.setObjectName("searchShell")
+        search_layout = QVBoxLayout(search_shell)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        search_layout.setSpacing(0)
+        self.search = QLineEdit(placeholderText="Search conversations")
+        self.search.setFixedHeight(34)
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _text: self._refresh_history())
+        search_layout.addWidget(self.search)
+        layout.addWidget(search_shell)
+
+        recent = QLabel("RECENT")
+        recent.setFont(fonts["tiny"])
+        recent.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
+        layout.addWidget(recent)
+
+        history_area = QWidget()
+        history_layout = QVBoxLayout(history_area)
+        history_layout.setContentsMargins(0, 0, 0, 0)
+        history_layout.setSpacing(2)
+        history_layout.addStretch(1)
+
+        self.history = QListWidget()
+        self.history.setObjectName("history")
+        self.history.setWordWrap(True)
+        self.history.currentItemChanged.connect(self._history_selected)
+        self.history.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.history.customContextMenuRequested.connect(self._open_history_menu)
+        history_layout.addWidget(self.history, 1)
+
+        self.no_history = QLabel(
+            "No conversations yet.\nStart one above."
+        )
+        self.no_history.setAlignment(Qt.AlignCenter)
+        self.no_history.setFont(fonts["small"])
+        self.no_history.setStyleSheet(f"color:{colors['subtle']};")
+        history_layout.addWidget(self.no_history, 1)
+
+        layout.addWidget(history_area, 1)
+
+        footer = QWidget()
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
+        footer_layout.setSpacing(6)
+
+        settings = QPushButton("⚙   Settings")
+        settings.setObjectName("ghost")
+        settings.clicked.connect(self.open_settings)
+        footer_layout.addWidget(settings)
+
+        access = QPushButton("🔒   Access")
+        access.setObjectName("ghost")
+        access.clicked.connect(self.open_settings)
+        footer_layout.addWidget(access)
+
+        layout.addWidget(footer)
+
+    def _build_center(self):
+        colors = self.colors
+        fonts = self.fonts
+        center = self.center
+        layout = QVBoxLayout(center)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("headerBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(18, 12, 18, 12)
+        header_layout.setSpacing(8)
+
+        menu = QPushButton("☰")
+        menu.setObjectName("iconButton")
+        menu.setFixedSize(32, 32)
+        menu.clicked.connect(self.toggle_sidebar)
+        header_layout.addWidget(menu)
+
+        titles = QWidget()
+        titles_layout = QVBoxLayout(titles)
+        titles_layout.setContentsMargins(0, 0, 0, 0)
+        titles_layout.setSpacing(0)
+        self.title_var = QLabel("New conversation")
+        self.title_var.setFont(fonts["bold"])
+        subtitle = QLabel("JARVIS runs on this computer")
+        subtitle.setFont(fonts["tiny"])
+        subtitle.setStyleSheet(f"color:{colors['subtle']};")
+        titles_layout.addWidget(self.title_var)
+        titles_layout.addWidget(subtitle)
+        header_layout.addWidget(titles, 1)
+
+        self.status_pill = QFrame()
+        self.status_pill.setObjectName("statusPill")
+        pill_layout = QHBoxLayout(self.status_pill)
+        pill_layout.setContentsMargins(8, 3, 8, 3)
+        pill_layout.setSpacing(6)
+        self.status_dot = QLabel("●")
+        self.status_dot.setStyleSheet(f"color:{colors['success']};")
+        self.header_status = QLabel("Ready")
+        self.header_status.setObjectName("statusPillText")
+        pill_layout.addWidget(self.status_dot)
+        pill_layout.addWidget(self.header_status)
+        header_layout.addWidget(self.status_pill)
+
+        self.activity_toggle = QPushButton("◫   Activity")
+        self.activity_toggle.setObjectName("ghost")
+        self.activity_toggle.clicked.connect(self.toggle_right_panel)
+        header_layout.addWidget(self.activity_toggle)
+
+        settings_button = QPushButton("⚙")
+        settings_button.setObjectName("iconButton")
+        settings_button.setFixedSize(32, 32)
+        settings_button.clicked.connect(self.open_settings)
+        header_layout.addWidget(settings_button)
+
+        layout.addWidget(header)
+
+        separator = QFrame()
+        separator.setFixedHeight(1)
+        separator.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
+        layout.addWidget(separator)
+
+        self.chat_view = ChatView(self.center, colors, fonts)
+        layout.addWidget(self.chat_view, 1)
+
+        self.welcome = QFrame()
+        self.welcome.setObjectName("welcomeCard")
+        welcome_layout = QVBoxLayout(self.welcome)
+        welcome_layout.setContentsMargins(28, 24, 28, 24)
+        welcome_layout.setSpacing(8)
+        welcome_layout.setAlignment(Qt.AlignCenter)
+
+        logo = QFrame()
+        logo.setFixedSize(92, 92)
+        logo.setObjectName("logoLarge")
+        logo_layout = QVBoxLayout(logo)
+        logo_label = QLabel("J")
+        logo_label.setAlignment(Qt.AlignCenter)
+        logo_label.setFont(fonts["brand"])
+        logo_label.setStyleSheet(
+            f"color:{colors['background']}; background:transparent;"
+        )
+        logo_layout.addWidget(logo_label)
+        welcome_layout.addWidget(logo, 0, Qt.AlignHCenter)
+
+        self.hero = QLabel(greeting() + ".")
+        self.hero.setAlignment(Qt.AlignCenter)
+        self.hero.setFont(fonts["hero"])
+        welcome_layout.addWidget(self.hero)
+
+        self.question = QLabel("How can I help you today?")
+        self.question.setAlignment(Qt.AlignCenter)
+        self.question.setFont(fonts["heading"])
+        self.question.setStyleSheet(f"color:{colors['muted']};")
+        welcome_layout.addWidget(self.question)
+
+        hint = QLabel("Type a message below, or press Speak.")
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setFont(fonts["small"])
+        hint.setStyleSheet(f"color:{colors['subtle']};")
+        welcome_layout.addWidget(hint)
+
+        grid = QWidget()
+        grid_layout = QVBoxLayout(grid)
+        grid_layout.setContentsMargins(0, 14, 0, 0)
+        grid_layout.setSpacing(6)
+        for index, (label, prompt) in enumerate(SUGGESTIONS):
+            button = QPushButton(label + "   ›")
+            button.setObjectName("ghost")
+            button.setMinimumHeight(40)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(
+                lambda _checked=False, value=prompt: self._use_suggestion(value)
+            )
+            grid_layout.addWidget(button)
+        welcome_layout.addWidget(grid, 1)
+        self.welcome.setVisible(False)
+        layout.addWidget(self.welcome, 1)
+
+        self.thinking = QLabel("● Thinking")
+        self.thinking.setObjectName("thinking")
+        self.thinking.setFont(fonts["bold"])
+        self.thinking.setVisible(False)
+        layout.addWidget(self.thinking)
+
+        self._build_input()
+        self.hint = QLabel(HINT)
+        self.hint.setAlignment(Qt.AlignCenter)
+        self.hint.setFont(fonts["tiny"])
+        self.hint.setStyleSheet(f"color:{colors['subtle']};")
+        layout.addWidget(self.hint)
+
+    def _build_input(self):
+        colors = self.colors
+        fonts = self.fonts
+
+        shell = QFrame()
+        shell.setObjectName("inputCard")
+        shell_layout = QVBoxLayout(shell)
+        shell_layout.setContentsMargins(10, 10, 10, 8)
+        shell_layout.setSpacing(6)
+
+        self.recording_bar = QFrame()
+        self.recording_bar.setObjectName("recordingBar")
+        recording_layout = QHBoxLayout(self.recording_bar)
+        recording_layout.setContentsMargins(10, 4, 6, 4)
+        self.recording_dot = QLabel("●")
+        self.recording_dot.setStyleSheet(
+            f"color:{colors['error']}; font-size:14px;"
+        )
+        listening = QLabel("Listening…  speak now")
+        listening.setFont(fonts["small"])
+        recording_layout.addWidget(self.recording_dot)
+        recording_layout.addWidget(listening, 1)
+
+        self.recording_stop = QPushButton("Stop")
+        self.recording_stop.clicked.connect(self.toggle_recording)
+        recording_layout.addWidget(self.recording_stop)
+        self.recording_bar.setVisible(False)
+        shell_layout.addWidget(self.recording_bar)
+
+        self.input = ChatInput()
+        self.input.setObjectName("input")
+        self.input.setPlaceholderText(PLACEHOLDER)
+        self.input.setMinimumHeight(44)
+        self.input.setMaximumHeight(150)
+        self.input.textSubmitted.connect(self.send_text)
+        shell_layout.addWidget(self.input)
+
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(2, 0, 2, 0)
+        row_layout.setSpacing(6)
+
+        self.mic_button = QPushButton("🎙  Speak")
+        self.mic_button.clicked.connect(self.toggle_recording)
+        row_layout.addWidget(self.mic_button)
+
+        self.stop_voice_button = QPushButton("■  Stop voice")
+        self.stop_voice_button.setObjectName("ghost")
+        self.stop_voice_button.clicked.connect(self.stop_speaking)
+        self.stop_voice_button.setVisible(False)
+        row_layout.addWidget(self.stop_voice_button)
+
+        row_layout.addStretch(1)
+
+        self.voice_toggle = QPushButton("🔊  Voice on")
+        self.voice_toggle.clicked.connect(self.toggle_voice_output)
+        row_layout.addWidget(self.voice_toggle)
+
+        self.stop_button = QPushButton("■  Stop")
+        self.stop_button.setObjectName("danger")
+        self.stop_button.clicked.connect(self.stop_current)
+        self.stop_button.setVisible(False)
+        row_layout.addWidget(self.stop_button)
+
+        self.send_button = QPushButton("Send  ➤")
+        self.send_button.setObjectName("primary")
+        self.send_button.clicked.connect(self.send_text)
+        row_layout.addWidget(self.send_button)
+
+        shell_layout.addWidget(row)
+        self.input_shell = shell
+        self.center.layout().insertWidget(
+            self.center.layout().count() - 1, shell
+        )
+
+    # ------------------------------------------------------------------
+    # activity panel
+    # ------------------------------------------------------------------
+
+    def _build_activity(self):
+        colors = self.colors
+        fonts = self.fonts
+        panel = self.activity_panel
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.setSpacing(8)
+
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("Activity")
+        title.setFont(fonts["bold"])
+        header_layout.addWidget(title, 1)
+        close = QPushButton("✕")
+        close.setObjectName("iconButton")
+        close.setFixedSize(28, 28)
+        close.clicked.connect(self.toggle_right_panel)
+        header_layout.addWidget(close)
+        layout.addWidget(header)
+
+        note = QLabel("Everything runs on this computer.")
+        note.setFont(fonts["tiny"])
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{colors['subtle']};")
+        layout.addWidget(note)
+
+        separator = QFrame()
+        separator.setFixedHeight(1)
+        separator.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
+        layout.addWidget(separator)
+
+        self.status_labels = {}
+        self.status_dots = {}
+
+        for key, label in (
+            ("assistant", "Assistant"),
+            ("ai", "AI connection"),
+            ("voice", "Voice"),
+            ("microphone", "Microphone"),
+            ("computer", "Computer control"),
+        ):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color:{colors['muted']};")
+            name = QLabel(label)
+            name.setFont(fonts["small"])
+            name.setStyleSheet(f"color:{colors['muted']};")
+            value = QLabel("…")
+            value.setFont(fonts["small"])
+            value.setStyleSheet(f"color:{colors['text']};")
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+
+            row_layout.addWidget(dot)
+            row_layout.addWidget(name, 1)
+            row_layout.addWidget(value)
+            layout.addWidget(row)
+            self.status_labels[key] = value
+            self.status_dots[key] = dot
+
+        now = QFrame()
+        now.setObjectName("section")
+        now_layout = QVBoxLayout(now)
+        now_layout.setContentsMargins(12, 10, 12, 12)
+        now_label = QLabel("NOW")
+        now_label.setFont(fonts["tiny"])
+        now_label.setStyleSheet(f"color:{colors['subtle']};")
+        now_layout.addWidget(now_label)
+        self.activity_var = QLabel("Ready")
+        self.activity_var.setFont(fonts["bold"])
+        self.activity_var.setWordWrap(True)
+        self.activity_var.setObjectName("activityNow")
+        now_layout.addWidget(self.activity_var)
+        layout.addWidget(now)
+
+        self.speaking_button = QPushButton("Stop voice")
+        self.speaking_button.clicked.connect(self.stop_speaking)
+        self.speaking_button.setVisible(False)
+        layout.addWidget(self.speaking_button)
+
+        footer = QLabel(
+            "JARVIS can read your screen only when you ask. "
+            "Pictures are deleted after the text is read."
+        )
+        footer.setFont(fonts["tiny"])
+        footer.setWordWrap(True)
+        footer.setStyleSheet(f"color:{colors['subtle']};")
+        layout.addWidget(footer, 1)
+
+    # ------------------------------------------------------------------
+    # conversation rendering
+    # ------------------------------------------------------------------
+
+    def _render_current(self):
+        row = self.service.current()
+        self.chat_view.clear()
+
+        if row is not None:
+            self.title_var.setText(str(row.get("title", "New conversation")))
+            for message in row.get("messages", []):
+                self._render_stored(message)
+
+        self._sync_empty_state()
+        self.chat_view.scroll_to_bottom()
+
+    def _render_stored(self, message):
+        role = message.get("role")
+        text = str(message.get("text", ""))
+        source = message.get("source", "text")
+
+        if role == "user":
+            self._show_user(text, source)
+        elif role == "assistant":
+            self._show_assistant(text)
+        elif role == "error":
+            self._show_error(text)
+        elif role == "tool":
+            self._render_tool_json(text)
+        elif text.strip():
+            self.chat_view.add_system(text)
+
+    def _render_tool_json(self, text):
+        try:
+            data = json.loads(text)
+        except (ValueError, TypeError):
+            return
+
+        if not isinstance(data, dict):
+            return
+
+        self._show_tool_line(
+            data.get("tool", "tool"),
+            data.get("status", ""),
+            data.get("message", ""),
+        )
+
+    def _show_user(self, text, source="text"):
+        self._sync_empty_state()
+        self.chat_view.add_user(text, source)
+
+    def _show_assistant(self, text):
+        self._sync_empty_state()
+        self.chat_view.add_assistant(text)
+
+    def _show_error(self, text):
+        self._sync_empty_state()
+        self.chat_view.add_error(text)
+
+    def _show_tool_line(self, tool, status, message):
+        self.chat_view.add_tool(tool, status, message)
+
+    def _sync_empty_state(self):
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+
+        if messages:
+            self.welcome.setVisible(False)
+            self.chat_view.setVisible(True)
+        else:
+            self.chat_view.setVisible(False)
+            self.welcome.setVisible(True)
+            self.hero.setText(greeting() + ".")
+
+    # ------------------------------------------------------------------
+    # history
+    # ------------------------------------------------------------------
+
+    def _refresh_history(self):
+        query = self.search.text()
+        rows = self.service.store.search(query)
+
+        self._history_rows = rows
+        self._history_ids = [row["id"] for row in rows]
+
+        self.history.blockSignals(True)
+        self.history.clear()
+        self._loading_history = True
+
+        for row in rows:
+            item = QListWidgetItem("   " + str(row.get("title", "Conversation")))
+            item.setData(Qt.UserRole, row["id"])
+            self.history.addItem(item)
+
+        self._loading_history = False
+        self.history.blockSignals(False)
+        self.no_history.setVisible(not rows)
+
+        row = self.service.current()
+        if row is not None:
+            self.title_var.setText(str(row.get("title", "New conversation")))
+
+        try:
+            position = self._history_ids.index(self.service.current_id)
+            self.history.setCurrentRow(position)
+        except ValueError:
+            pass
+
+    def _selected_history_id(self):
+        item = self.history.currentItem()
+        if item is None:
+            return None
+        return item.data(Qt.UserRole)
+
+    def _history_selected(self, current, previous):
+        if self._loading_history:
+            return
+
+        if self.busy:
+            self._set_activity("Please wait for the current answer")
+            self._refresh_history()
+            return
+
+        conversation_id = self._selected_history_id()
+
+        if conversation_id is None or conversation_id == self.service.current_id:
+            return
+
+        self.service.switch(conversation_id)
+        self._render_current()
+        self._refresh_history()
+        self._set_activity("Conversation loaded")
+
+    def _open_history_menu(self, position):
+        menu = QMenu(self)
+        menu.addAction("Rename", self.rename_conversation)
+        menu.addAction("Delete", self.delete_conversation)
+        menu.addAction("Clear", self.clear_conversation)
+        menu.exec(self.history.mapToGlobal(position))
+
+    def new_conversation(self, _event=None):
+        if self.busy:
+            self._set_activity("Please wait for the current answer")
+            return
+
+        self.service.new_conversation()
+        self._render_current()
+        self._refresh_history()
+        self._set_activity("Ready")
+        self.input.setFocus()
+
+    def rename_conversation(self):
+        row = self.service.current()
+        if row is None:
+            return
+
+        title, accepted = QInputDialog.getText(
+            self,
+            "Rename conversation",
+            "New name:",
+            text=str(row.get("title", "")),
+        )
+
+        if not accepted or not title.strip():
+            return
+
+        self.service.rename(row["id"], title)
+        self._refresh_history()
+
+    def delete_conversation(self):
+        conversation_id = self._selected_history_id() or self.service.current_id
+        if conversation_id is None:
+            return
+
+        row = self.service.store.get(conversation_id)
+        if row is None:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Delete conversation",
+            f"Delete “{row.get('title')}”?\nThis cannot be undone.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        if self.busy:
+            self.service.cancel()
+            self._end_busy()
+
+        self.service.delete(conversation_id)
+        self._render_current()
+        self._refresh_history()
+
+    def clear_conversation(self):
+        if self.busy:
+            self._set_activity("Please wait for the current answer")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Clear conversation",
+            "Clear the current conversation?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        self.service.clear_current()
+        self._render_current()
+        self._refresh_history()
+
+    # ------------------------------------------------------------------
+    # input and sending
+    # ------------------------------------------------------------------
+
+    def _input_text(self):
+        return self.input.toPlainText().strip()
+
+    def _sync_send_state(self):
+        self.send_button.setEnabled(
+            bool(self._input_text()) and not self.busy
+        )
+
+    def _use_suggestion(self, prompt):
+        if self.busy:
+            return
+
+        self.input.setPlainText(prompt)
+        self.send_text()
+
+    def send_text(self):
+        if self.busy:
+            return
+
+        text = self._input_text()
+
+        if not text:
+            return
+
+        self.input.clear()
+        self._start_message(text, "text")
+
+    def _start_message(self, text, source):
+        self._show_user(text, source)
+        self._begin_busy("Thinking")
+        self.tool_mark = self.service.audit_mark()
+
+        threading.Thread(
+            target=self._send_worker,
+            args=(str(text), source),
+            daemon=True,
+        ).start()
+
+    def _send_worker(self, text, source):
+        try:
+            self.service.send(text, source=source)
+        except Exception as error:
+            self.events.put({
+                "type": "reply",
+                "role": "error",
+                "text": f"I could not finish that request. {error}",
+                "source": source,
+            })
+
+    def _begin_busy(self, activity):
+        self.busy = True
+        self.activity = activity
+        self._set_activity(activity)
+        self._set_header("Working…")
+        self._set_dots("assistant", self.colors["accent"])
+        self.thinking.setText("● Thinking")
+        self.thinking.setVisible(True)
+        self.send_button.hide()
+        self.stop_button.show()
+        self.mic_button.setEnabled(False)
+        self.input.setEnabled(False)
+        self.stop_voice_button.setVisible(False)
+        self._sync_send_state()
+
+    def _end_busy(self):
+        self.busy = False
+        self._set_header("Ready")
+        self.stop_button.hide()
+        self.send_button.show()
+        self.mic_button.setEnabled(True)
+        self.thinking.setVisible(False)
+        self.input.setEnabled(True)
+        self._set_activity("Ready")
+        self._set_dots("assistant", self.colors["success"])
+        self.input.setFocus()
+        self._sync_send_state()
+
+    # ------------------------------------------------------------------
+    # voice
+    # ------------------------------------------------------------------
+
+    def toggle_recording(self):
+        if self.busy:
+            self._set_activity("Please wait for the current answer")
+            return
+
+        if self.voice.recording:
+            self.voice.stop_recording()
+            return
+
+        if self.voice.speaking:
+            self.voice.stop_speaking()
+
+        if self.voice.start_recording():
+            self._set_recording_ui(True)
+
+    def _set_recording_ui(self, on):
+        colors = self.colors
+
+        if on:
+            self.recording_bar.setVisible(True)
+            self.mic_button.setText("■  Stop")
+            self._set_activity("Listening")
+            self._set_header("Listening…")
+            self._set_dots("microphone", colors["accent"])
+        else:
+            self.recording_bar.setVisible(False)
+            self.mic_button.setText("🎙  Speak")
+            self._set_activity("Ready" if not self.busy else "Working")
+            self._set_header("Ready" if not self.busy else "Working…")
+            self._set_dots(
+                "microphone",
+                colors["success"] if self._mic_ready() else colors["muted"],
+            )
+
+    def _set_activity(self, text):
+        self.activity = text
+        self.activity_var.setText(text)
+
+    def _set_header(self, text, ok=True):
+        self.header_status.setText(text)
+        self.status_dot.setStyleSheet(
+            f"color:{self.colors['success'] if ok else self.colors['error']};"
+        )
+
+    def _set_dots(self, key, color):
+        dot = self.status_dots.get(key)
+        if dot is not None:
+            dot.setStyleSheet(f"color:{color};")
+
+    def _mic_ready(self):
+        return bool(self._status.get("microphone"))
+
+    def stop_current(self):
+        if self.voice.recording:
+            self.voice.stop_recording()
+            return
+
+        if self.voice.speaking:
+            self.voice.stop_speaking()
+            self._set_activity("Voice stopped")
+            return
+
+        if self.busy:
+            self.service.cancel()
+            self._set_activity("Stopping")
+            self._end_busy()
+
+    def stop_speaking(self):
+        if self.voice.stop_speaking():
+            self._set_activity("Voice stopped")
+
+    def toggle_voice_output(self):
+        if self.prefs.allows_voice_output():
+            self.prefs.set("voice_mode", "text")
+        else:
+            self.prefs.set("voice_mode", "text_voice")
+
+        self._update_voice_toggle()
+
+    def _update_voice_toggle(self):
+        if self.prefs.allows_voice_output():
+            self.voice_toggle.setText("🔊  Voice on")
+        else:
+            self.voice_toggle.setText("🔇  Voice off")
+
+    def _can_listen(self):
+        return not (
+            self.busy or self.voice.recording or self.voice.speaking
+        )
+
+    def _start_wake(self):
+        if self.wake.start():
+            self._set_activity("Wake word listening on")
+
+    def _stop_wake(self):
+        if self.wake.stop():
+            self._set_activity("Wake word listening off")
+
+    def toggle_wake(self):
+        if self.prefs.get("wake_word"):
+            self._stop_wake()
+        else:
+            self._start_wake()
+
+    def _escape(self):
+        if self.voice.recording:
+            self.voice.stop_recording()
+        elif self.voice.speaking:
+            self.voice.stop_speaking()
+        elif self.busy:
+            self.stop_current()
+
+    # ------------------------------------------------------------------
+    # events and status
+    # ------------------------------------------------------------------
+
+    def _poll(self):
+        if self._closed:
+            return
+
+        while True:
+            try:
+                event = self.events.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_event(event)
+
+        if self.busy and self.prefs.get("animations", True):
+            self.tool_mark = self._collect_tools(self.tool_mark)
+            self._think_step = (self._think_step + 1) % 4
+            self.thinking.setText(
+                "● Thinking" + "." * self._think_step
+            )
+
+        if self.voice.recording and self.prefs.get("animations", True):
+            self._mic_pulse = not self._mic_pulse
+            color = (
+                self.colors["background"]
+                if self._mic_pulse
+                else self.colors["error"]
+            )
+            self.recording_dot.setStyleSheet(
+                f"color:{color}; font-size:14px;"
+            )
+
+    def _handle_event(self, event):
+        kind = event.get("type")
+
+        if kind == "reply":
+            self._on_reply(event)
+        elif kind == "stopped":
+            self._set_activity("Stopped")
+            self._end_busy()
+        elif kind == "speech":
+            self._on_speech(event)
+        elif kind == "voice_error":
+            self._show_error(event.get("message", "Voice failed."))
+            self._end_busy()
+            self._set_recording_ui(False)
+        elif kind == "recording":
+            self._set_recording_ui(bool(event.get("on")))
+        elif kind == "recording_cancelled":
+            self._set_activity("Recording cancelled")
+            self._set_recording_ui(False)
+        elif kind == "speaking":
+            self._set_speaking_ui(bool(event.get("on")))
+        elif kind == "activity":
+            self.activity_var.set(event.get("text", "Ready"))
+        elif kind == "wake":
+            if self._can_listen():
+                self._set_activity("Wake word heard")
+                self.toggle_recording()
+        elif kind == "wake_error":
+            self.prefs.set("wake_word", False)
+            self._set_activity("Wake word unavailable")
+            self._show_error(event.get("message", "Wake word failed."))
+        elif kind == "status":
+            self._apply_status(event.get("data", {}))
+
+    def _set_speaking_ui(self, on):
+        if on:
+            self.stop_voice_button.show()
+            self.speaking_button.show()
+            self._set_activity("Speaking")
+            self._set_header("Speaking…")
+            self._set_dots("voice", self.colors["accent"])
+        else:
+            self.stop_voice_button.hide()
+            self.speaking_button.hide()
+            self._set_activity("Ready" if not self.busy else "Working")
+            self._set_header("Ready" if not self.busy else "Working…")
+            self._set_dots(
+                "voice",
+                self.colors["success"] if self._voice_ready()
+                else self.colors["muted"],
+            )
+
+    def _on_reply(self, event):
+        source = event.get("source", "text")
+        role = event.get("role", "assistant")
+        text = str(event.get("text", ""))
+
+        self.tool_mark = self._collect_tools(self.tool_mark)
+
+        if role == "error":
+            self._show_error(text)
+        else:
+            self._show_assistant(text)
+
+        self._end_busy()
+        self._refresh_history()
+
+        if role == "assistant" and self.prefs.speaks(source):
+            self.voice.speak(text, language=self.service.language())
+
+    def _on_speech(self, event):
+        text = " ".join(str(event.get("text", "")).split())
+
+        if not text:
+            return
+
+        if self.busy:
+            self._set_activity("Still working — please wait")
+            return
+
+        self._set_recording_ui(False)
+        self._start_message(text, "voice")
+
+    def _collect_tools(self, mark):
+        records = self.service.audit_since(mark)
+
+        for record in records:
+            self._show_tool_line(
+                record.tool, record.status, record.message
+            )
+
+        return self.service.audit_mark()
+
+    # ------------------------------------------------------------------
+    # status
+    # ------------------------------------------------------------------
+
+    def _refresh_status(self):
+        if self._closed or self._status_busy:
+            return
+
+        self._status_busy = True
+        threading.Thread(target=self._status_worker, daemon=True).start()
+
+    def _status_worker(self):
+        data = {}
+
+        try:
+            models, error = probe_lmstudio()
+            data["models"] = models
+            data["lm_error"] = error
+        except Exception as error:
+            data["models"] = []
+            data["lm_error"] = str(error)
+
+        try:
+            name, mic_error = microphone_name()
+            data["microphone"] = name
+            data["microphone_error"] = mic_error
+        except Exception as error:
+            data["microphone"] = ""
+            data["microphone_error"] = str(error)
+
+        try:
+            data["voice"] = self.voice.status()
+        except Exception:
+            data["voice"] = {}
+
+        data["computer"] = bool(Settings.COMPUTER_CONTROL_ENABLED)
+        self.events.put({"type": "status", "data": data})
+        self._status_busy = False
+
+    def _voice_ready(self):
+        voice = self._status.get("voice") or {}
+        return bool(voice.get("whisper"))
+
+    def _apply_status(self, data):
+        self._status = data
+        colors = self.colors
+        models = data.get("models") or []
+        lm_error = data.get("lm_error") or ""
+
+        self.status_labels["assistant"].setText(
+            "Working" if self.busy else "Ready"
+        )
+        self._set_dots(
+            "assistant",
+            colors["accent"] if self.busy else colors["success"],
+        )
+
+        connected = not lm_error and bool(models)
+        self.status_labels["ai"].setText(
+            "Connected" if connected else "Disconnected"
+        )
+        self._set_dots(
+            "ai", colors["success"] if connected else colors["error"]
+        )
+
+        self.status_labels["voice"].setText(
+            "Ready" if self._voice_ready() else "Unavailable"
+        )
+        self._set_dots(
+            "voice",
+            colors["success"] if self._voice_ready() else colors["muted"],
+        )
+
+        microphone = data.get("microphone") or ""
+        self.status_labels["microphone"].setText(
+            "Ready" if microphone else "Unavailable"
+        )
+        self._set_dots(
+            "microphone",
+            colors["success"] if microphone else colors["muted"],
+        )
+
+        computer = bool(data.get("computer"))
+        self.status_labels["computer"].setText(
+            "Available" if computer else "Unavailable"
+        )
+        self._set_dots(
+            "computer",
+            colors["success"] if computer else colors["muted"],
+        )
+
+    # ------------------------------------------------------------------
+    # actions
+    # ------------------------------------------------------------------
+
+    def toggle_sidebar(self):
+        visible = self.sidebar.isVisible()
+        self.sidebar.setVisible(not visible)
+        self.prefs.set("sidebar", not visible)
+
+    def toggle_right_panel(self):
+        visible = self.activity_panel.isVisible()
+        self.activity_panel.setVisible(not visible)
+        self.activity_toggle.setText(
+            "✕   Activity" if not visible else "◫   Activity"
+        )
+        self.prefs.set("right_panel", not visible)
+
+    def set_theme(self, name):
+        if name not in qt_theme.PALETTES:
+            return
+
+        self.prefs.set("theme", name)
+        self.colors = qt_theme.palette(name)
+        self.fonts = qt_theme.fonts()
+        self.chat_view.set_theme(self.colors, self.fonts)
+        qt_theme.apply(QApplication.instance(), self.colors)
+        self.setStyleSheet(qt_theme.stylesheet(self.colors))
+        self._render_current()
+        self._update_voice_toggle()
+
+    def open_settings(self):
+        from app.ui.qt_settings import QtSettingsDialog
+
+        if self.settings_dialog is not None:
+            self.settings_dialog.close()
+
+        dialog = QtSettingsDialog(
+            self,
+            access_store=getattr(self.service, "folder_access", None),
+        )
+        self.settings_dialog = dialog
+        dialog.exec()
+
+        if self.settings_dialog is dialog:
+            self.settings_dialog = None
+
+    # ------------------------------------------------------------------
+    # shutdown
+    # ------------------------------------------------------------------
+
+    def closeEvent(self, event):
+        if self._closed:
+            event.accept()
+            return
+
+        if self.settings_dialog is not None:
+            try:
+                self.settings_dialog.reject()
+            except Exception:
+                pass
+
+        self._closed = True
+
+        for action in (
+            self.wake.stop,
+            self.voice.stop_all,
+            self.service.close,
+        ):
+            try:
+                action()
+            except Exception:
+                pass
+
+        self._poll_timer.stop()
+        self._status_timer.stop()
+        super().closeEvent(event)

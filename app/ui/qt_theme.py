@@ -1,0 +1,529 @@
+"""
+Qt theme for the PySide6 desktop application.
+
+The Tk theme file still powers the legacy window. This module holds the same
+two palettes plus the stylesheet and font helpers used by the Qt UI.
+"""
+
+from string import Template
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtWidgets import QApplication
+
+
+PALETTES = {
+    "cyan": {
+        "name": "Midnight cyan",
+        "background": "#04070e",
+        "sidebar": "#070c16",
+        "panel": "#0a1220",
+        "panel_alt": "#0d1728",
+        "card": "#111c30",
+        "card_hover": "#16243c",
+        "border": "#1d2d46",
+        "border_soft": "#142136",
+        "text": "#eaf2ff",
+        "muted": "#8a9bb4",
+        "subtle": "#5f7189",
+        "accent": "#2fd8ff",
+        "accent_soft": "#0f3a4d",
+        "accent_dim": "#0f6f8c",
+        "user": "#8ab8ff",
+        "assistant": "#2fd8ff",
+        "success": "#3cdb95",
+        "warning": "#f4bc55",
+        "error": "#ff7186",
+        "selection": "#173a52",
+    },
+    "blue": {
+        "name": "Electric blue",
+        "background": "#04060d",
+        "sidebar": "#070b16",
+        "panel": "#0a1022",
+        "panel_alt": "#0d1530",
+        "card": "#111b39",
+        "card_hover": "#17244a",
+        "border": "#1e2d54",
+        "border_soft": "#151f3a",
+        "text": "#eaf0ff",
+        "muted": "#8796bb",
+        "subtle": "#5d6c92",
+        "accent": "#5b8cff",
+        "accent_soft": "#16234d",
+        "accent_dim": "#2f4f9e",
+        "user": "#a9c2ff",
+        "assistant": "#5b8cff",
+        "success": "#3cdb95",
+        "warning": "#f4bc55",
+        "error": "#ff7186",
+        "selection": "#1b2b58",
+    },
+}
+
+THEMES = tuple(PALETTES)
+
+# Derived code colours keep syntax highlighting readable in both themes.
+_CODE_KEYWORD = {
+    "cyan": "#7ee787",
+    "blue": "#9ee7a8",
+}
+_CODE_STRING = {
+    "cyan": "#f4bc55",
+    "blue": "#f4bc55",
+}
+_CODE_NUMBER = {
+    "cyan": "#ff9f68",
+    "blue": "#ffb86b",
+}
+_CODE_COMMENT = {
+    "cyan": "#6f8ba8",
+    "blue": "#7f92b8",
+}
+
+
+def palette(name="cyan"):
+    """Return a copy of a named palette, or the cyan default."""
+
+    return dict(PALETTES.get(name, PALETTES["cyan"]))
+
+
+def _family():
+    """Pick a real, modern Windows font family when available."""
+
+    try:
+        families = set(QFontDatabase.families())
+    except Exception:
+        return "Segoe UI"
+
+    for name in ("Segoe UI", "Segoe UI Variable Text", "Inter", "Helvetica Neue"):
+        if name in families:
+            return name
+
+    return "Segoe UI"
+
+
+def _code_family():
+    try:
+        families = set(QFontDatabase.families())
+    except Exception:
+        return "Cascadia Mono"
+
+    for name in ("Cascadia Mono", "Consolas", "JetBrains Mono", "Courier New"):
+        if name in families:
+            return name
+
+    return "Courier New"
+
+
+def fonts():
+    """A consistent set of QFont objects for the Qt window and dialogs."""
+
+    family = _family()
+    code_family = _code_family()
+
+    def make(size, weight="normal", italic=False, family_name=None):
+        font = QFont(family_name or family)
+        font.setPointSize(size)
+        if weight == "bold":
+            font.setBold(True)
+        if italic:
+            font.setItalic(True)
+        return font
+
+    return {
+        "tiny": make(8, family_name=family),
+        "small": make(9, family_name=family),
+        "body": make(10, family_name=family),
+        "bold": make(10, "bold", family_name=family),
+        "heading": make(13, "bold", family_name=family),
+        "brand": make(18, "bold", family_name=family),
+        "title": make(16, "bold", family_name=family),
+        "hero": make(22, "bold", family_name=family),
+        "code": make(10, family_name=code_family),
+        "family": family,
+        "code_family": code_family,
+    }
+
+
+def _palette_object(colors):
+    palette = QPalette()
+    window = QColor(colors["background"])
+    base = QColor(colors["panel"])
+    alt = QColor(colors["panel_alt"])
+    text = QColor(colors["text"])
+    muted = QColor(colors["muted"])
+    accent = QColor(colors["accent"])
+    selection = QColor(colors["selection"])
+
+    palette.setColor(QPalette.ColorRole.Window, window)
+    palette.setColor(QPalette.ColorRole.WindowText, text)
+    palette.setColor(QPalette.ColorRole.Base, base)
+    palette.setColor(QPalette.ColorRole.AlternateBase, alt)
+    palette.setColor(QPalette.ColorRole.Text, text)
+    palette.setColor(QPalette.ColorRole.Button, alt)
+    palette.setColor(QPalette.ColorRole.ButtonText, text)
+    palette.setColor(QPalette.ColorRole.Highlight, selection)
+    palette.setColor(QPalette.ColorRole.HighlightedText, text)
+    palette.setColor(QPalette.ColorRole.ToolTipBase, base)
+    palette.setColor(QPalette.ColorRole.ToolTipText, text)
+    palette.setColor(QPalette.ColorRole.PlaceholderText, muted)
+    palette.setColor(QPalette.ColorRole.Link, accent)
+    return palette
+
+
+_STYLESHEET = Template(
+    """
+QWidget {
+    color: $text;
+    font-family: "Segoe UI", "Segoe UI Variable Text", sans-serif;
+    font-size: 10px;
+}
+QMainWindow, QDialog {
+    background: $background;
+}
+QDialog QLabel {
+    background: transparent;
+}
+QFrame#sidebar {
+    background: $sidebar;
+    border: none;
+}
+QFrame#activityPanel {
+    background: $panel;
+    border: none;
+}
+QFrame#center {
+    background: $background;
+}
+QFrame#headerBar {
+    background: $background;
+    border: none;
+    border-bottom: 1px solid $border_soft;
+}
+QFrame#searchShell {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 9px;
+}
+QFrame#statusPill {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 10px;
+}
+QLabel#statusPillText {
+    color: $muted;
+}
+QFrame#logo, QFrame#logoLarge {
+    background: $accent;
+    border-radius: 12px;
+}
+QFrame#logoLarge {
+    border-radius: 20px;
+}
+QFrame#section {
+    background: $panel;
+    border: 1px solid $border_soft;
+    border-radius: 10px;
+}
+QFrame#row {
+    background: transparent;
+    border: none;
+}
+QFrame#inputCard {
+    background: $card;
+    border: 1px solid $border;
+    border-radius: 14px;
+}
+QFrame#recordingBar {
+    background: $panel_alt;
+    border: none;
+}
+QFrame#welcomeCard {
+    background: $panel;
+    border: 1px solid $border_soft;
+    border-radius: 16px;
+}
+QFrame#bubbleUser {
+    background: $selection;
+    border: 1px solid $accent_dim;
+    border-radius: 16px;
+}
+QFrame#bubbleAssistant {
+    background: $card;
+    border: 1px solid $border_soft;
+    border-radius: 16px;
+}
+QFrame#bubbleError {
+    background: #2a1118;
+    border: 1px solid #5a2230;
+    border-radius: 16px;
+}
+QLabel#chatUser {
+    color: $user;
+    font-weight: bold;
+}
+QLabel#chatAssistant {
+    color: $assistant;
+    font-weight: bold;
+}
+QLabel#chatError {
+    color: $error;
+    font-weight: bold;
+}
+QLabel#chatTool {
+    color: $muted;
+}
+QLabel#chatTool[ok="true"] {
+    color: $success;
+}
+QLabel#chatTool[ok="false"] {
+    color: $error;
+}
+QLabel#chatTool[ok="wait"] {
+    color: $warning;
+}
+QLabel#bubbleTextUser {
+    color: $text;
+}
+QLabel#bubbleTextAssistant {
+    color: $text;
+}
+QLabel#bubbleTextError {
+    color: #ffdde4;
+}
+QLabel#thinking {
+    color: $accent;
+    font-weight: bold;
+}
+QLabel#statusPill {
+    color: $muted;
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 10px;
+    padding: 4px 10px;
+}
+QLabel#activityNow {
+    color: $accent;
+    font-weight: bold;
+}
+QPushButton {
+    background: $panel_alt;
+    color: $text;
+    border: 1px solid $border;
+    border-radius: 8px;
+    padding: 7px 12px;
+}
+QPushButton:hover {
+    background: $card_hover;
+    border: 1px solid $accent_dim;
+}
+QPushButton:pressed {
+    background: $accent_dim;
+}
+QPushButton:disabled {
+    color: $subtle;
+    background: $panel;
+    border: 1px solid $border_soft;
+}
+QPushButton#primary {
+    background: $accent_dim;
+    color: $text;
+    border: 1px solid $accent_dim;
+    font-weight: bold;
+}
+QPushButton#primary:hover {
+    background: $accent;
+    border: 1px solid $accent;
+}
+QPushButton#danger {
+    background: $error;
+    color: $background;
+    border: 1px solid $error;
+    font-weight: bold;
+}
+QPushButton#ghost {
+    background: transparent;
+    border: 1px solid transparent;
+    color: $muted;
+}
+QPushButton#ghost:hover {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    color: $text;
+}
+QPushButton#iconButton {
+    background: transparent;
+    border: 1px solid transparent;
+    color: $muted;
+    font-weight: bold;
+    padding: 4px 8px;
+}
+QPushButton#iconButton:hover {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    color: $text;
+}
+QLineEdit, QPlainTextEdit {
+    background: $panel;
+    color: $text;
+    border: 1px solid $border;
+    border-radius: 9px;
+    padding: 8px 10px;
+    selection-background-color: $accent_dim;
+}
+QLineEdit:focus, QPlainTextEdit:focus {
+    border: 1px solid $accent;
+}
+QLineEdit:disabled, QPlainTextEdit:disabled {
+    color: $subtle;
+    background: $panel;
+}
+QPlainTextEdit#input {
+    background: $card;
+    border: 1px solid $border;
+    border-radius: 10px;
+    padding: 10px 12px;
+}
+QPlainTextEdit#input:focus {
+    border: 1px solid $accent;
+}
+QScrollArea {
+    background: transparent;
+    border: none;
+}
+QScrollArea > QWidget > QWidget {
+    background: transparent;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 0px;
+}
+QScrollBar::handle:vertical {
+    background: $border;
+    min-height: 30px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical:hover {
+    background: $accent_dim;
+}
+QScrollBar::add-line, QScrollBar::sub-line {
+    height: 0px;
+    background: transparent;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
+QListWidget#history {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+QListWidget#history::item {
+    padding: 8px 10px;
+    margin: 1px 4px;
+    border-radius: 7px;
+    color: $muted;
+}
+QListWidget#history::item:hover {
+    background: $panel_alt;
+    color: $text;
+}
+QListWidget#history::item:selected {
+    background: $selection;
+    color: $text;
+}
+QCheckBox {
+    spacing: 8px;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid $border;
+    background: $panel;
+}
+QCheckBox::indicator:checked {
+    background: $accent;
+    border: 1px solid $accent;
+}
+QComboBox {
+    background: $panel;
+    color: $text;
+    border: 1px solid $border;
+    border-radius: 7px;
+    padding: 6px 8px;
+    min-width: 140px;
+}
+QComboBox::drop-down {
+    width: 22px;
+    border: none;
+}
+QComboBox QAbstractItemView {
+    background: $panel;
+    color: $text;
+    border: 1px solid $border;
+    selection-background-color: $selection;
+    selection-color: $text;
+    outline: none;
+}
+QTableWidget {
+    background: $panel;
+    alternate-background-color: $panel_alt;
+    gridline-color: $border_soft;
+    border: 1px solid $border;
+    border-radius: 8px;
+    selection-background-color: $selection;
+}
+QTableWidget::item {
+    padding: 6px;
+    color: $text;
+}
+QHeaderView::section {
+    background: $panel_alt;
+    color: $muted;
+    border: none;
+    padding: 8px;
+    font-weight: bold;
+}
+QTabWidget::pane {
+    border: 1px solid $border_soft;
+    border-radius: 10px;
+    top: -1px;
+}
+QTabBar::tab {
+    background: transparent;
+    color: $muted;
+    padding: 8px 14px;
+    margin-right: 2px;
+    border-top: 2px solid transparent;
+}
+QTabBar::tab:selected {
+    color: $text;
+    background: $panel_alt;
+    border-top: 2px solid $accent;
+}
+QToolTip {
+    background: $panel_alt;
+    color: $text;
+    border: 1px solid $border;
+}
+"""
+)
+
+
+def stylesheet(colors):
+    """Return the full dark stylesheet for a palette."""
+
+    # The template only needs the keys it references; extra keys are ignored.
+    return _STYLESHEET.substitute(colors)
+
+
+def apply(app, colors):
+    """Set the Fusion style, palette, font and stylesheet on an app."""
+
+    app.setStyle("Fusion")
+    app.setFont(QFont(_family(), 10))
+    app.setPalette(_palette_object(colors))
+    app.setStyleSheet(stylesheet(colors))
