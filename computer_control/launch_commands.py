@@ -18,6 +18,19 @@ LAUNCH_PREFIXES = (
     r"(?:open|launch|start|run)\s+(?:the\s+|my\s+)?(?P<target>.+?)$",
     r"^i\s+want\s+(?:you\s+)?to\s+(?:open|launch|start|run)\s+"
     r"(?:the\s+|my\s+)?(?P<target>.+?)$",
+    # Focus, switch to and activate are also application actions. They
+    # reuse the same allowlist instead of the separate window controller.
+    r"^(?:please\s+)?(?:focus|activate|switch\s+to|go\s+to|bring\s+up)"
+    r"\s+(?:the\s+|my\s+|a\s+)?(?P<target>.+?)$",
+)
+
+# Polite endings that are not part of an application name.
+POLITE_ENDINGS = (
+    " for me",
+    " for us",
+    " now",
+    " please",
+    " right now",
 )
 
 PATTERNS = tuple(re.compile(text, re.IGNORECASE) for text in LAUNCH_PREFIXES)
@@ -70,6 +83,12 @@ def parse_launch_command(text, registry=None):
 
         target = _clean(match.group("target"))
 
+        # "open notepad for me" is not an application named "notepad for me".
+        for ending in POLITE_ENDINGS:
+            if target.lower().endswith(ending):
+                target = _clean(target[: -len(ending)])
+                break
+
         if not target or _looks_like_something_else(target):
             return None
 
@@ -94,7 +113,7 @@ class LaunchController:
 
     def __init__(self, launcher=None, registry=None):
 
-        self.launcher = launcher if launcher is not None else AppLauncher()
+        self.launcher = launcher if launcher is not None else AppLauncher(reuse_running=True)
         self.registry = registry if registry is not None else self.launcher.registry
 
     def handle(self, text):

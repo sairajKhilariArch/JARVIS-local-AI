@@ -444,6 +444,110 @@ class ControllerTests(unittest.TestCase):
         self.assertIsNone(controller.handle("What is Python?"))
 
 
+class ReuseRunningTests(unittest.TestCase):
+    """Opening a running app focuses it instead of starting a second one."""
+
+    class FakeWindow:
+        def __init__(self, title, process_name, handle):
+            self.title = title
+            self.process_name = process_name
+            self.handle = handle
+
+    class FakeWindows:
+        def __init__(self, windows):
+            self.windows = windows
+            self.focused = None
+
+        def list_windows(self):
+            return list(self.windows)
+
+        def focus(self, window):
+            self.focused = window
+
+    def make_launcher(self, windows, reuse=True):
+        started = []
+        launcher = AppLauncher(
+            registry=ApplicationRegistry(),
+            starter=started.append,
+            uri_opener=lambda uri: None,
+            windows=self.FakeWindows(windows),
+            reuse_running=reuse,
+        )
+        return launcher, started
+
+    def test_running_app_is_focused_not_restarted(self):
+        launcher, started = self.make_launcher([
+            self.FakeWindow("Untitled - Notepad", "Notepad.exe", 111),
+        ])
+
+        result = launcher.open_app("notepad")
+
+        self.assertTrue(result.success)
+        self.assertIn("Switched to", result.message)
+        self.assertEqual(started, [])
+
+    def test_missing_app_still_starts(self):
+        launcher, started = self.make_launcher([])
+
+        result = launcher.open_app("notepad")
+
+        self.assertTrue(result.success)
+        self.assertEqual(len(started), 1)
+
+    def test_reuse_can_be_turned_off(self):
+        launcher, started = self.make_launcher(
+            [self.FakeWindow("Untitled - Notepad", "Notepad.exe", 111)],
+            reuse=False,
+        )
+
+        result = launcher.open_app("notepad")
+
+        self.assertTrue(result.success)
+        self.assertEqual(len(started), 1)
+
+    def test_uri_entries_are_not_reused(self):
+        opened_uris = []
+        launcher = AppLauncher(
+            registry=ApplicationRegistry(),
+            starter=lambda path: None,
+            uri_opener=opened_uris.append,
+            windows=self.FakeWindows([
+                self.FakeWindow("Settings", "SystemSettings.exe", 222),
+            ]),
+            reuse_running=True,
+        )
+
+        result = launcher.open_app("settings")
+
+        self.assertTrue(result.success)
+        self.assertEqual(opened_uris, ["ms-settings:"])
+        self.assertNotIn("Switched to", result.message)
+
+
+class LaunchParsingTests(unittest.TestCase):
+
+    def test_polite_endings_are_not_part_of_the_name(self):
+        for text in (
+            "open notepad for me",
+            "could you open notepad for me",
+            "open notepad please",
+            "open notepad now",
+        ):
+            command = parse_launch_command(text)
+            self.assertEqual(command["application"], "notepad", text)
+
+    def test_focus_and_switch_use_the_allowlist(self):
+        for text, expected in (
+            ("focus notepad", "notepad"),
+            ("switch to chrome", "chrome"),
+            ("activate calculator", "calculator"),
+            ("go to settings", "settings"),
+            ("bring up visual studio code", "visual studio code"),
+        ):
+            command = parse_launch_command(text)
+            self.assertEqual(command["application"], expected, text)
+
+
 class AssistantTests(unittest.TestCase):
 
     def make_jarvis(self):

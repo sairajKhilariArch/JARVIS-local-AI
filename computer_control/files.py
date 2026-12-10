@@ -85,6 +85,55 @@ def known_folder(name):
     return KNOWN_FOLDER_NAMES.get(cleaned)
 
 
+def _default_allowed_directories():
+    """The configured folders, plus the home folder when that is enabled.
+
+    Protected system folders are never added, even with home access on.
+    """
+
+    directories = [Path(folder) for folder in Settings.FILE_ALLOWED_DIRECTORIES]
+
+    extra = os.environ.get("JARVIS_FILE_EXTRA_DIRECTORIES", "")
+
+    for item in extra.split(";"):
+        item = item.strip()
+        if item:
+            directories.append(Path(item))
+
+    if getattr(Settings, "FILE_ALLOW_HOME_DIRECTORY", False):
+        home = Path.home()
+
+        if not _is_protected(
+            home, getattr(Settings, "FILE_PROTECTED_DIRECTORIES", ())
+        ):
+            directories.append(home)
+
+    return directories
+
+
+def _is_protected(path, protected):
+    """True when path is protected or inside a protected folder."""
+
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except OSError:
+        return False
+
+    if isinstance(protected, (str, Path)):
+        protected = (protected,)
+
+    for folder in protected:
+        try:
+            root = Path(folder).expanduser().resolve()
+        except OSError:
+            continue
+
+        if resolved == root or root in resolved.parents:
+            return True
+
+    return False
+
+
 class FileManager:
 
     def __init__(
@@ -98,13 +147,16 @@ class FileManager:
         directories = (
             allowed_directories
             if allowed_directories is not None
-            else Settings.FILE_ALLOWED_DIRECTORIES
+            else _default_allowed_directories()
         )
 
-        self.roots = tuple(
-            Path(directory).expanduser().resolve()
-            for directory in directories
-        )
+        roots = []
+        for directory in directories:
+            resolved = Path(directory).expanduser().resolve()
+            if resolved not in roots:
+                roots.append(resolved)
+
+        self.roots = tuple(roots)
 
         if not self.roots:
             raise ValueError("At least one allowed directory is required.")

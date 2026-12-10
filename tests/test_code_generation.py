@@ -514,6 +514,15 @@ class CommandParsingTests(unittest.TestCase):
             self.assertIsNotNone(command, text)
             self.assertEqual(command["action"], "generate", text)
 
+    def test_file_target_requests_defer_to_the_file_tools(self):
+        # Naming the destination file is a file-writing job, not code review.
+        for text in (
+            "write the snake code to snake.html in Documents",
+            "write a Python calculator to calc.py",
+            "save this class as Main.java in Projects",
+        ):
+            self.assertIsNone(parse_code_command(text), text)
+
     def test_project_path_is_extracted(self):
         command = parse_code_command(
             "write a python script for data checks in the project at "

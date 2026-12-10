@@ -150,6 +150,8 @@ class Settings:
     # project, so "open the programming folder" uses an existing path.
     PROJECT_WORKSPACE_DIRECTORY = PROJECT_ROOT.parent
 
+    # Folders JARVIS may read and write. Add your own folders here, or set
+    # JARVIS_FILE_EXTRA_DIRECTORIES to a list of paths separated by semicolons.
     FILE_ALLOWED_DIRECTORIES = (
         Path.home() / "Documents",
         Path.home() / "Downloads",
@@ -157,6 +159,18 @@ class Settings:
         Path.home() / "Pictures",
         PROJECT_ROOT,
         PROJECT_WORKSPACE_DIRECTORY,
+    )
+
+    # When True, the whole home folder is allowed except the protected system
+    # folders below. This is convenient but broadens what JARVIS can touch.
+    FILE_ALLOW_HOME_DIRECTORY = False
+
+    # Folders that stay off-limits even when home access is enabled.
+    FILE_PROTECTED_DIRECTORIES = (
+        Path("C:/Windows"),
+        Path("C:/Program Files"),
+        Path("C:/Program Files (x86)"),
+        Path("C:/ProgramData"),
     )
 
     # Search limits keep voice commands fast.
@@ -451,7 +465,14 @@ class Settings:
     # Permission scopes this session grants to tools. "computer" covers the
     # real mouse and keyboard tools; it is only used when
     # COMPUTER_CONTROL_ENABLED is True.
-    TOOL_PERMISSIONS = ("read_only", "computer", "screen", "weather", "web")
+    TOOL_PERMISSIONS = (
+        "read_only",
+        "computer",
+        "screen",
+        "weather",
+        "web",
+        "write",
+    )
 
     # Tool names that are always refused.
     TOOL_BLOCKED_TOOLS = ()

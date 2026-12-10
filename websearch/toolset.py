@@ -26,7 +26,7 @@ from websearch.service import WebSearchService
 
 PERMISSION = "web"
 
-TOOL_NAMES = ("fetch_webpage", "search_web", "summarize_webpage")
+TOOL_NAMES = ("fetch_webpage", "search_web", "summarize_webpage", "open_website")
 
 WEB_WORDS = frozenset((
     "search", "google", "bing", "duckduckgo", "browse", "web", "internet",
@@ -279,6 +279,56 @@ def build_web_registry(
             Parameter(
                 "url", "string",
                 "The full http or https link to read",
+                min_length=10, max_length=2048,
+            ),
+        ),
+        permissions=(permission,),
+        category="web",
+    ))
+
+    def open_website(url):
+        """Open a link in the default browser and read a static copy of it."""
+
+        from computer_control.app_launcher import WebsiteOpener
+        from websearch.pages import fetch_page
+
+        opened = WebsiteOpener().open_website(url)
+
+        if not opened.success:
+            return {"message": opened.message, "data": {}}
+
+        try:
+            page = fetch_page(url)
+        except Exception as error:
+            return {
+                "message": f"Opened {url} in your browser, but could not read the page: {error}",
+                "data": {"url": url, "opened": True},
+            }
+
+        return {
+            "message": (
+                f"Opened {url} in your browser. Page text: "
+                f"{page.get('text', '')[:2000]}"
+            ),
+            "data": {
+                "url": url,
+                "title": page.get("title", ""),
+                "opened": True,
+                "chars": page.get("chars", 0),
+            },
+        }
+
+    registry.register(Tool(
+        name="open_website",
+        description="Open a web link in the default browser and return a "
+                    "readable copy of the page text. Pages built with "
+                    "JavaScript may need a real browser session to load fully.",
+        handler=_checked(open_website),
+        parameters=(
+            Parameter(
+                "url",
+                "string",
+                "The full http or https link to open",
                 min_length=10, max_length=2048,
             ),
         ),

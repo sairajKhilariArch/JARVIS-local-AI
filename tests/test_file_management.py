@@ -227,6 +227,125 @@ class PathSafetyTests(FileTestCase):
             self.manager.open(self.documents / "missing.txt")
 
 
+class EditToolTests(unittest.TestCase):
+    def test_edit_file_tool_replaces_and_appends(self):
+        import tempfile
+        from pathlib import Path
+
+        from computer_control.file_toolset import build_file_registry
+        from computer_control.files import FileManager
+        from tools.executor import ToolExecutor
+        from tools.permissions import PermissionPolicy
+        from tools.registry import ToolRegistry
+
+        folder = tempfile.TemporaryDirectory()
+        base = Path(folder.name)
+        documents = base / "Documents"
+        documents.mkdir()
+        manager = FileManager(allowed_directories=[documents], opener=None)
+        registry = ToolRegistry()
+        build_file_registry(registry, manager=manager)
+        executor = ToolExecutor(
+            registry, PermissionPolicy(granted=frozenset({"read_only", "write"}))
+        )
+
+        written = executor.execute(
+            "write_file",
+            {"folder": "Documents", "name": "notes.txt", "content": "old"},
+        )
+        self.assertTrue(written.ok, written.message)
+
+        edited = executor.execute(
+            "edit_file",
+            {"folder": "Documents", "name": "notes.txt", "old_text": "old", "new_text": "new"},
+        )
+        self.assertTrue(edited.ok, edited.message)
+        self.assertEqual((documents / "notes.txt").read_text(encoding="utf-8"), "new")
+
+        appended = executor.execute(
+            "edit_file",
+            {"folder": "Documents", "name": "notes.txt", "old_text": "", "new_text": "!"},
+        )
+        self.assertTrue(appended.ok, appended.message)
+        self.assertEqual((documents / "notes.txt").read_text(encoding="utf-8"), "new!")
+
+        missing = executor.execute(
+            "edit_file",
+            {"folder": "Documents", "name": "notes.txt", "old_text": "nope", "new_text": "x"},
+        )
+        self.assertEqual(missing.status, "error")
+
+        folder.cleanup()
+
+    def test_edit_file_tool_refuses_missing_file(self):
+        import tempfile
+        from pathlib import Path
+
+        from computer_control.file_toolset import build_file_registry
+        from computer_control.files import FileManager
+        from tools.executor import ToolExecutor
+        from tools.permissions import PermissionPolicy
+        from tools.registry import ToolRegistry
+
+        folder = tempfile.TemporaryDirectory()
+        documents = Path(folder.name) / "Documents"
+        documents.mkdir()
+        manager = FileManager(allowed_directories=[documents], opener=None)
+        registry = ToolRegistry()
+        build_file_registry(registry, manager=manager)
+        executor = ToolExecutor(
+            registry, PermissionPolicy(granted=frozenset({"read_only", "write"}))
+        )
+
+        result = executor.execute(
+            "edit_file",
+            {"folder": "Documents", "name": "missing.txt", "old_text": "a", "new_text": "b"},
+        )
+
+        self.assertEqual(result.status, "error")
+        self.assertIn("does not exist", result.message)
+        folder.cleanup()
+
+
+class HomeAccessTests(unittest.TestCase):
+    def test_home_is_blocked_by_default(self):
+        from computer_control.files import FileManager, FileAccessError
+
+        manager = FileManager()
+
+        with self.assertRaises(FileAccessError):
+            manager.ensure_allowed(Path.home() / "notes.txt")
+
+    def test_home_can_be_enabled(self):
+        from computer_control.files import FileManager
+        from config.settings import Settings
+
+        previous = getattr(Settings, "FILE_ALLOW_HOME_DIRECTORY", False)
+        Settings.FILE_ALLOW_HOME_DIRECTORY = True
+
+        try:
+            manager = FileManager()
+            resolved = manager.ensure_allowed(Path.home() / "notes.txt")
+            self.assertEqual(resolved, (Path.home() / "notes.txt").resolve())
+        finally:
+            Settings.FILE_ALLOW_HOME_DIRECTORY = previous
+
+    def test_protected_system_paths_stay_blocked(self):
+        from computer_control.files import FileManager, FileAccessError
+        from config.settings import Settings
+
+        previous = getattr(Settings, "FILE_ALLOW_HOME_DIRECTORY", False)
+        Settings.FILE_ALLOW_HOME_DIRECTORY = True
+
+        try:
+            manager = FileManager()
+
+            with self.assertRaises(FileAccessError):
+                manager.ensure_allowed(Path("C:/Windows/system32/notepad.exe"))
+        finally:
+            Settings.FILE_ALLOW_HOME_DIRECTORY = previous
+
+
 class ParsingTests(unittest.TestCase):
     def test_example_commands(self):
         command = parse_file_command("Find my Python files.")
@@ -289,6 +408,136 @@ class ParsingTests(unittest.TestCase):
             "",
         ]:
             self.assertIsNone(parse_file_command(text), text)
+
+
+class WriteTests(FileTestCase):
+    def make_controller(self):
+        return FileController(manager=self.manager)
+
+    def test_parser_reads_content_and_target(self):
+        content = "hello world from the parser test"
+        command = parse_file_command(f"write {content} to snake.html in Documents")
+
+        self.assertEqual(command["action"], "write")
+        self.assertEqual(command["content"], content)
+        self.assertEqual(command["name"], "snake.html")
+        self.assertEqual(command["folder"], "Documents")
+
+    def test_parser_keeps_colons_in_the_content(self):
+        command = parse_file_command(
+            "write the following to notes.txt in Downloads: hello there"
+        )
+
+        self.assertIsNone(command)
+
+    def test_parser_ignores_writes_without_content(self):
+        self.assertIsNone(parse_file_command("write a poem"))
+        self.assertIsNone(parse_file_command("write the following to a file"))
+
+    def test_parser_does_not_intercept_file_only_sentences(self):
+        self.assertIsNone(
+            parse_file_command("write this file to something.txt")
+        )
+        self.assertIsNone(parse_file_command("write hello to something.txt"))
+        command = parse_file_command(
+            "write hello world this is a real message to something.txt"
+        )
+        self.assertEqual(command["content"], "hello world this is a real message")
+        self.assertEqual(command["name"], "something.txt")
+
+    def test_controller_writes_a_new_file(self):
+        content = "Hello from the test. This is a longer message."
+        reply = self.make_controller().handle(
+            f"write {content} to snake.html in Documents"
+        )
+
+        self.assertIn("Saved 'snake.html'", reply)
+        self.assertEqual(
+            (self.documents / "snake.html").read_text(encoding="utf-8"),
+            content,
+        )
+
+    def test_vague_content_goes_to_the_model(self):
+        self.assertIsNone(
+            parse_file_command("write the snake code to snake.html in Documents")
+        )
+
+    def test_controller_refuses_to_overwrite(self):
+        controller = self.make_controller()
+        first = "Hello from the test. This is the first message."
+        second = "Hello again. This is the second message."
+        controller.handle(f"write {first} to snake.html in Documents")
+
+        reply = controller.handle(f"write {second} to snake.html in Documents")
+
+        self.assertIn("already exists", reply)
+        self.assertEqual(
+            (self.documents / "snake.html").read_text(encoding="utf-8"),
+            first,
+        )
+
+    def test_controller_refuses_outside_folders(self):
+        reply = self.make_controller().handle(
+            r"write this secret configuration text to snake.html in C:\Windows"
+        )
+
+        self.assertIn("outside", reply.lower())
+        self.assertFalse(Path("C:/Windows/snake.html").exists())
+
+
+class EditTests(FileTestCase):
+    def make_controller(self):
+        return FileController(manager=self.manager)
+
+    def test_parser_reads_an_edit(self):
+        command = parse_file_command(
+            "edit notes.txt replace old with new in Documents"
+        )
+
+        self.assertEqual(command["action"], "edit")
+        self.assertEqual(command["name"], "notes.txt")
+        self.assertEqual(command["folder"], "Documents")
+        self.assertEqual(command["instruction"], "replace old with new")
+
+    def test_controller_replaces_text(self):
+        (self.documents / "notes.txt").write_text("old", encoding="utf-8")
+        reply = self.make_controller().handle(
+            "edit notes.txt replace old with new in Documents"
+        )
+
+        self.assertIn("Updated", reply)
+        self.assertEqual(
+            (self.documents / "notes.txt").read_text(encoding="utf-8"),
+            "new",
+        )
+
+    def test_controller_appends_with_add(self):
+        (self.documents / "notes.txt").write_text("line1", encoding="utf-8")
+        reply = self.make_controller().handle(
+            "edit notes.txt add line2 in Documents"
+        )
+
+        self.assertIn("Updated", reply)
+        self.assertEqual(
+            (self.documents / "notes.txt").read_text(encoding="utf-8"),
+            "line1line2",
+        )
+
+    def test_controller_refuses_to_create_by_editing(self):
+        reply = self.make_controller().handle(
+            "edit missing.txt replace a with b in Documents"
+        )
+
+        self.assertIn("does not exist", reply)
+        self.assertFalse((self.documents / "missing.txt").exists())
+
+    def test_controller_refuses_ambiguous_replace(self):
+        (self.documents / "notes.txt").write_text("same same", encoding="utf-8")
+        reply = self.make_controller().handle(
+            "edit notes.txt replace same with new in Documents"
+        )
+
+        self.assertIn("appears 2 times", reply)
 
 
 class ControllerTests(FileTestCase):

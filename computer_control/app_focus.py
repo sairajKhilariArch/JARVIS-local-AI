@@ -72,7 +72,7 @@ class AppFocus:
     ):
 
         self.windows = windows if windows is not None else WindowManager()
-        self.launcher = launcher if launcher is not None else AppLauncher()
+        self.launcher = launcher if launcher is not None else AppLauncher(reuse_running=True)
         self.registry = (
             registry
             if registry is not None

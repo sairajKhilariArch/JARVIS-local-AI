@@ -12,6 +12,7 @@ import webbrowser
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from computer_control.window_manager import WindowManager
 from config.applications import (
     ApplicationRegistry,
     create_registry,
@@ -32,7 +33,8 @@ class LaunchResult:
 class AppLauncher:
     """Starts allowlisted applications. Never runs a shell command."""
 
-    def __init__(self, registry=None, starter=None, uri_opener=None):
+    def __init__(self, registry=None, starter=None, uri_opener=None,
+                 windows=None, reuse_running=False):
 
         self.registry = (
             registry if registry is not None else ApplicationRegistry()
@@ -41,6 +43,59 @@ class AppLauncher:
         self._uri_opener = (
             uri_opener if uri_opener is not None else _start_uri
         )
+        self._windows = windows if windows is not None else WindowManager()
+        self.reuse_running = bool(reuse_running)
+
+    # ------------------------------------------------------------------
+    # running instances
+    # ------------------------------------------------------------------
+
+    def running_window(self, application):
+        """The window of a running instance, or None when it is not open.
+
+        The window title and the process name are both matched, so the
+        usual app names work even when the title has extra text. URI
+        entries (like the Windows Settings page) have no process of their
+        own, so they are never reported as running here.
+        """
+
+        wanted = str(application or "").strip().lower()
+        if not wanted:
+            return None
+
+        entry = self.registry.get(wanted)
+
+        if entry is None or entry.kind != "executable":
+            return None
+
+        executable = str(entry.executable or "").lower()
+        process = executable.rsplit("\\", 1)[-1].rsplit(".", 1)[0]
+
+        try:
+            windows = self._windows.list_windows()
+        except Exception:
+            return None
+
+        candidates = []
+
+        for window in windows:
+            title = str(window.title or "").lower()
+            proc = str(window.process_name or "").lower()
+            proc_name = proc[:-4] if proc.endswith(".exe") else proc
+
+            if process and (process in title or process == proc_name
+                            or process in proc_name):
+                candidates.append(window)
+
+        if len(candidates) == 1:
+            return candidates[0]
+
+        if len(candidates) > 1:
+            # Several windows of the same app: focus the first one instead
+            # of guessing between them.
+            return candidates[0]
+
+        return None
 
     # ------------------------------------------------------------------
 
@@ -52,6 +107,28 @@ class AppLauncher:
                 False,
                 f"I do not have '{str(name).strip()}' in my application "
                 f"list. I can open: {self.registry.list_text()}.",
+            )
+
+        # With reuse on, a running instance is focused instead of a second
+        # window being opened, so repeated "open notepad" requests stay
+        # predictable. Off by default so direct launcher calls always start
+        # a fresh process, as the older behaviour expected.
+        running = (
+            self.running_window(application.key)
+            if self.reuse_running
+            else None
+        )
+
+        if running is not None:
+            try:
+                self._windows.focus(running)
+            except Exception:
+                pass
+
+            return LaunchResult(
+                True,
+                f"Switched to '{running.title}' ({application.name}).",
+                application.key,
             )
 
         if application.kind == "uri":

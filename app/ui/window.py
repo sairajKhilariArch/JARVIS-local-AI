@@ -137,6 +137,11 @@ class JarvisWindow:
             if isinstance(value, bool):
                 setattr(Settings, attribute, value)
 
+        microphone = self.prefs.get("microphone")
+
+        if isinstance(microphone, int) and microphone >= 0:
+            Settings.VOICE_INPUT_DEVICE = microphone
+
         language = self.prefs.get("language")
 
         if language in ("en", "hi", "mr"):

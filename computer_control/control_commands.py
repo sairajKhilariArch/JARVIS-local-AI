@@ -629,13 +629,13 @@ def parse_control_command(text):
 CONTROL_ACTION = re.compile(
     r"\b(?:move|put|place|click|double|scroll|type|enter|press|hit|tap|"
     r"read|see|capture|screenshot|describe|switch|focus|activate|drag|"
-    r"control|use)\b",
+    r"control|use|open|launch|start|run|go\s+to|bring\s+up)\b",
     re.IGNORECASE,
 )
 
 CONTROL_TARGET = re.compile(
     r"\b(?:mouse|cursor|pointer|screen|screenshot|keyboard|keys?|"
-    r"shortcut|desktop|ocr)\b",
+    r"shortcut|desktop|ocr|application|app|window|windows|program)\b",
     re.IGNORECASE,
 )
 

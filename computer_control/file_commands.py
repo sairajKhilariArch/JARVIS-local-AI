@@ -329,6 +329,172 @@ def _parse_open(text):
     return {"action": "open", "target": target, "is_folder": looks_like_folder}
 
 
+# "read notes.txt in Documents" / "show notes.txt"
+READ_COMMAND = re.compile(
+    r"^(?:read|show|cat)\s+(?P<name>[^\s/]+\.[A-Za-z0-9]{1,8})"
+    r"(?:\s+(?:in|inside|into|under)\s+(?P<folder>"
+    r"Documents|Downloads|Desktop|Pictures|Music|Videos"
+    r"|Project|Projects|Programming|Programming\s+Folder|Code\s+Folder"
+    r"|[A-Za-z]:\[^\s]+|/[^\s]+"
+    r"))?\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+# "edit notes.txt replace old with new in Documents"
+EDIT_COMMAND = re.compile(
+    r"^edit\s+(?P<name>[^\s/]+\.[A-Za-z0-9]{1,8})"
+    r"(?:\s+(?:in|inside|into|under)\s+(?P<folder>"
+    r"Documents|Downloads|Desktop|Pictures|Music|Videos"
+    r"|Project|Projects|Programming|Programming\s+Folder|Code\s+Folder"
+    r"|[A-Za-z]:\[^\s]+|/[^\s]+"
+    r"))?\s*[:;,-]?\s*(?P<instruction>.+)$",
+    re.IGNORECASE,
+)
+
+def _parse_read(text):
+    """A read-file request, or None."""
+
+    match = READ_COMMAND.match(text.strip())
+
+    if match is None:
+        return None
+
+    folder = match.group("folder")
+
+    if folder:
+        folder = _clean(folder)
+    else:
+        folder = None
+        for known in (
+            "Documents", "Downloads", "Desktop", "Pictures", "Music",
+            "Videos", "Project", "Projects", "Programming",
+        ):
+            suffix = f" in {known}"
+            if text.strip().lower().endswith(suffix.lower()):
+                folder = known
+                break
+
+    return {
+        "action": "read",
+        "name": _clean(match.group("name")),
+        "folder": folder,
+    }
+
+
+def _parse_edit(text):
+    """An edit request, or None when it does not name a file and an action."""
+
+    match = EDIT_COMMAND.match(text.strip())
+
+    if match is None:
+        return None
+
+    instruction = match.group("instruction").strip()
+
+    if not instruction:
+        return None
+
+    # The folder may also arrive at the end of the instruction; take it out
+    # so the edit itself does not include the folder name.
+    folder = match.group("folder")
+    if folder:
+        folder = _clean(folder)
+    else:
+        folder = None
+        for known in (
+            "Documents", "Downloads", "Desktop", "Pictures", "Music",
+            "Videos", "Project", "Projects", "Programming",
+        ):
+            suffix = f" in {known}"
+            if instruction.lower().endswith(suffix.lower()):
+                instruction = instruction[: -len(suffix)].strip()
+                folder = known
+                break
+
+    if not folder:
+        folder = None
+
+    return {
+        "action": "edit",
+        "name": _clean(match.group("name")),
+        "folder": folder,
+        "instruction": instruction,
+    }
+
+
+# "write this to snake.html in Documents" / "save the code as snake.html"
+# The folder must be a known folder name or a path, so content like
+# "Downloads: hello there" stays part of the text instead of becoming the
+# destination. The name has an extension, so this never swallows a sentence
+# like "write a poem".
+WRITE_COMMAND = re.compile(
+    r"^(?P<verb>write|save|put)\s+(?P<content>.+?)\s+"
+    r"(?:to|as)\s+(?P<name>[^\s/]+\.[A-Za-z0-9]{1,8})"
+    r"(?:\s+(?:in|inside|into|under)\s+"
+    r"(?P<folder>"
+    r"Documents|Downloads|Desktop|Pictures|Music|Videos"
+    r"|Project|Projects|Programming|Programming\s+Folder|Code\s+Folder"
+    r"|[A-Za-z]:\\[^\s]+|/[^\s]+"
+    r"))?\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+# A sentence that only points at a file ("write this file to something.txt")
+# is not something the parser can finish; the model handles it instead.
+WRITE_WITHOUT_CONTENT = re.compile(
+    r"^(?:write|save|put)\s+(?:(?:this|the)\s+)?"
+    r"(?:file|code|text)\s+(?:to|as)\s+",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_code(content):
+    """True when the text clearly contains code or markup."""
+
+    return any(
+        marker in content
+        for marker in ("<", ">", "{", "}", "import ", "def ", "function ", "=")
+    )
+
+
+def _parse_write(text):
+    """A write/save command, or None when there is no content to write."""
+
+    # A sentence that only points at a file ("write this file to something.txt")
+    # is not something the parser can finish; the model handles it instead.
+    if re.match(
+        r"^(?:write|save|put)\s+(?:(?:this|the)\s+)?"
+        r"(?:file|code|text)\s+(?:to|as)\s+",
+        text.strip(),
+        re.IGNORECASE,
+    ):
+        return None
+
+    match = WRITE_COMMAND.match(text.strip())
+
+    if match is None:
+        return None
+
+    content = match.group("content").strip()
+
+    if not content:
+        return None
+
+    # Only take over when the user actually supplied text or code. Otherwise
+    # the model needs to generate the content, so let the tool path handle it.
+    if len(content) < 20 and not _looks_like_code(content):
+        return None
+
+    name = _clean(match.group("name"))
+    folder = match.group("folder")
+
+    if folder is not None:
+        folder = _clean(folder)
+
+    return {"action": "write", "content": content, "name": name, "folder": folder}
+
+
 def parse_file_command(text):
     """A file command description, or None for every other sentence."""
 
@@ -396,6 +562,23 @@ def parse_file_command(text):
     if info is not None:
         return info
 
+    read = _parse_read(message)
+
+    if read is not None:
+        return read
+
+    if lowered.startswith("edit "):
+        edit = _parse_edit(message)
+
+        if edit is not None:
+            return edit
+
+    if "folder" not in lowered and lowered.startswith(("write ", "save ", "put ")):
+        write = _parse_write(message)
+
+        if write is not None:
+            return write
+
     return _parse_open(message)
 
 
@@ -461,6 +644,31 @@ class FileController:
             path = self._locate(command["target"])
             return self._format_info(
                 self.files.metadata(path), command.get("kind", "info")
+            )
+
+        if action == "read":
+            path = self.files.folder_by_name(command.get("folder")) / command["name"]
+
+            if not path.exists():
+                raise FileAccessError(f"'{command['name']}' does not exist in {Path(command.get('folder') or 'the default folder').name}.")
+
+            return path.read_text(encoding="utf-8", errors="replace")
+
+        if action == "edit":
+            return self._apply_edit(command)
+
+        if action == "write":
+            folder = command.get("folder") or self.files.default_folder
+            try:
+                saved = self.files.save_text(
+                    self.files.folder_by_name(folder) / command["name"],
+                    command["content"],
+                )
+            except FileAccessError as error:
+                return str(error)
+            return (
+                f"Saved '{saved.name}' in {saved.parent.name} "
+                f"({len(command['content'].encode('utf-8'))} bytes)."
             )
 
         if action == "mkdir":
@@ -626,6 +834,94 @@ class FileController:
         target = self.files.copy(source, destination)
 
         return f"Copied '{source.name}' to {target.parent.name}."
+
+    def write_new_file(self, folder, name, content):
+        """Write a new file from a direct caller such as the CLI.
+
+        This bypasses the conversational content gate, because the caller
+        supplied the text itself.
+        """
+
+        folder = folder or self.files.default_folder
+        try:
+            saved = self.files.save_text(
+                self.files.folder_by_name(folder) / name,
+                content,
+            )
+        except FileAccessError as error:
+            return str(error)
+        return f"Saved '{saved.name}' in {saved.parent.name}."
+
+    def _apply_edit(self, command):
+        """Apply an edit instruction that names the file and the change."""
+
+        name = command["name"]
+        folder = command.get("folder") or self.files.default_folder
+        instruction = command["instruction"]
+
+        # "replace X with Y" or "change X to Y"
+        match = re.match(
+            r"^(?:replace|change|swap)\s+(.+?)\s+(?:with|to)\s+(.+)$",
+            instruction,
+            re.IGNORECASE,
+        )
+
+        if match is not None:
+            old_text = match.group(1).strip()
+            new_text = match.group(2).strip()
+            return self._edit_file(folder, name, old_text, new_text)
+
+        # "add X" / "append X"
+        match = re.match(
+            r"^(?:add|append|insert)\s+(.+)$", instruction, re.IGNORECASE
+        )
+
+        if match is not None:
+            return self._edit_file(folder, name, "", match.group(1).strip())
+
+        # "remove X"
+        match = re.match(
+            r"^remove\s+(.+)$", instruction, re.IGNORECASE
+        )
+
+        if match is not None:
+            return self._edit_file(folder, name, match.group(1).strip(), "")
+
+        return (
+            "Tell me what to change, like: edit notes.txt replace old with new, "
+            "or edit notes.txt add a line at the end."
+        )
+
+    def _edit_file(self, folder, name, old_text, new_text):
+        path = self.files.folder_by_name(folder) / name
+
+        if not path.exists():
+            raise FileAccessError(
+                f"'{name}' does not exist in {Path(folder).name}; I will not create it by editing."
+            )
+
+        original = path.read_text(encoding="utf-8", errors="replace")
+
+        if old_text == "":
+            updated = original + new_text
+        else:
+            count = original.count(old_text)
+
+            if count == 0:
+                raise FileAccessError("That text is not in the file, so nothing was changed.")
+
+            if count > 1:
+                raise FileAccessError(
+                    f"That text appears {count} times; be more specific or say replace all."
+                )
+
+            updated = original.replace(old_text, new_text)
+
+        if updated == original:
+            raise FileAccessError("Nothing changed.")
+
+        path.write_text(updated, encoding="utf-8")
+        return f"Updated '{name}' in {Path(folder).name}."
 
     def _confirmation_reply(self, message):
 

@@ -15,7 +15,29 @@ tool executor. The diagnostic modes still work on their own:
 import sys
 
 
+def check_dependencies():
+    """Warn when a required control library is missing.
+
+    The desktop window still starts without it, but mouse, keyboard and
+    screen tools cannot work. That usually means the app was started with a
+    different Python than the one that installed the requirements.
+    """
+
+    try:
+        import pyautogui  # noqa: F401
+    except ImportError:
+        print(
+            "WARNING: PyAutoGUI is not installed for this Python. "
+            "JARVIS cannot control the mouse or keyboard.\n"
+            "Activate the project virtual environment (.venv) and run:\n"
+            "    .venv/Scripts/python.exe -m app.main\n"
+            "or install the requirements with pip install -r requirements.txt."
+        )
+
+
 def main():
+    check_dependencies()
+
     try:
         import tkinter as tk
     except ImportError:

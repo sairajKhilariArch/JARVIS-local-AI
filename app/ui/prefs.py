@@ -20,6 +20,12 @@ DEFAULTS = {
     "animations": True,
     "sidebar": True,
     "right_panel": True,
+    # None means "use config/settings.py". A saved value applies on start.
+    "language": None,
+    "microphone": None,
+    "computer_control": None,
+    "screen_capture": None,
+    "confirm_destructive": None,
 }
 
 VOICE_MODES = {

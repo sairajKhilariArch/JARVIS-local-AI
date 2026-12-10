@@ -603,7 +603,20 @@ class WindowSmokeTests(unittest.TestCase):
         text = window.chat.get("1.0", "end-1c")
         self.assertIn("JARVIS", text)
         self.assertIn("Hi, I am JARVIS.", text)
-        self.assertIn("print(1)", text)
+
+        # Code blocks render in their own read-only Text widget, so check
+        # every nested text widget, not only the chat widget itself.
+        code_texts = []
+
+        def collect(widget):
+            for child in widget.winfo_children():
+                if isinstance(child, tk.Text):
+                    code_texts.append(child.get("1.0", "end-1c"))
+                collect(child)
+
+        collect(window.chat)
+        self.assertTrue(any("print(1)" in content for content in code_texts))
+
         self.assertIn("Test chat", window.title_var.get())
 
         window.close()

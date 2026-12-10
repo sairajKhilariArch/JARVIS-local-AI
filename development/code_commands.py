@@ -46,6 +46,14 @@ FILE_TASK = re.compile(
     r"\bfile\s+(?:named|called|with|containing)\b", re.IGNORECASE
 )
 
+# A request that names a file to write (snake.html in Documents) is handled
+# by the file tools, not by the code generator.
+FILE_TARGET = re.compile(
+    r"\b(?:to|as)\s+[^\s/]+\.[A-Za-z0-9]{1,8}\b"
+    r"(?:\s+(?:in|inside|into|under)\s+\S+)?\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
 LANGUAGE_WORDS = re.compile(
     r"(?<![a-z])(" + "|".join(
         re.escape(name) for name in sorted(LANGUAGES, key=len, reverse=True)
@@ -74,7 +82,11 @@ def parse_code_command(text):
     rest = match.group("rest").strip()
     lowered = rest.lower()
 
-    if NOT_CODE.search(lowered) or FILE_TASK.search(lowered):
+    if (
+        NOT_CODE.search(lowered)
+        or FILE_TASK.search(lowered)
+        or FILE_TARGET.search(lowered)
+    ):
         return None
 
     has_code_word = any(term in lowered for term in CODE_TERMS)
