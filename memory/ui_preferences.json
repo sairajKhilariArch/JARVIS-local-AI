@@ -4,5 +4,10 @@
   "wake_word": false,
   "animations": true,
   "sidebar": true,
-  "right_panel": true
+  "right_panel": false,
+  "language": null,
+  "microphone": null,
+  "computer_control": null,
+  "screen_capture": null,
+  "confirm_destructive": null
 }
