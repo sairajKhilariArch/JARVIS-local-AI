@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
+    QFrame,
     QMessageBox,
+    QWidget,
 )
 
 import app.main as entry_point
@@ -188,6 +190,49 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn("hello from Qt", text)
         self.assertFalse(self.window.busy)
 
+    def test_chat_layout_alignment_and_font(self):
+        self.assertGreaterEqual(self.window.fonts["body"].pointSizeF(), 11)
+        self.assertGreaterEqual(self.window.fonts["small"].pointSizeF(), 10)
+
+        chat = self.window.chat_view
+        rows = []
+        for index in range(chat.layout.count()):
+            item = chat.layout.itemAt(index)
+            widget = item.widget()
+            if isinstance(widget, QWidget) and widget.layout() is not None:
+                rows.append(widget)
+        self.assertGreaterEqual(len(rows), 2)
+
+        user_row, assistant_row = rows[0], rows[1]
+
+        def bubble_for(row):
+            for index in range(row.layout().count()):
+                widget = row.layout().itemAt(index).widget()
+                if isinstance(widget, QFrame):
+                    return widget
+            return None
+
+        user_bubble = bubble_for(user_row)
+        assistant_bubble = bubble_for(assistant_row)
+        self.assertIsNotNone(user_bubble)
+        self.assertIsNotNone(assistant_bubble)
+
+        self.assertGreater(
+            user_bubble.x(), assistant_bubble.x() + 100
+        )
+        self.assertGreaterEqual(
+            user_bubble.x() + user_bubble.width(),
+            user_row.x() + user_row.width() - 40,
+        )
+        self.assertLessEqual(
+            assistant_bubble.x(), user_row.x() + 40
+        )
+        self.assertAlmostEqual(
+            rows[0].y(),
+            chat.container.y() + 22,
+            delta=2,
+        )
+
     def test_theme_and_panel_toggles(self):
         self.window.set_theme("blue")
         QApplication.processEvents()
@@ -297,6 +342,57 @@ class EntryPointTests(unittest.TestCase):
         qt_index = main_source.index("QApplication.instance()")
         check_index = main_source.index("check_dependencies()")
         self.assertLess(qt_index, check_index)
+
+    def test_main_shows_window_before_exec(self):
+        seen = {}
+
+        class FakeApplication:
+            @classmethod
+            def instance(cls):
+                return None
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def setApplicationName(self, name):
+                pass
+
+            def setOrganizationName(self, name):
+                pass
+
+            def exec(self):
+                seen["exec"] = True
+                return 0
+
+        class FakeWindow:
+            _closed = False
+
+            def __init__(self):
+                seen["window"] = True
+
+            def show(self):
+                seen["shown"] = True
+
+            def raise_(self):
+                pass
+
+            def activateWindow(self):
+                pass
+
+            def close(self):
+                self._closed = True
+
+        with patch(
+            "PySide6.QtWidgets.QApplication", FakeApplication
+        ), patch(
+            "app.ui.qt_window.QtJarvisWindow", FakeWindow
+        ):
+            result = entry_point.main()
+
+        self.assertEqual(result, 0)
+        self.assertTrue(seen.get("window"))
+        self.assertTrue(seen.get("shown"))
+        self.assertTrue(seen.get("exec"))
 
 
 class RenderTests(unittest.TestCase):

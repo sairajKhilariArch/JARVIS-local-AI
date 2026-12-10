@@ -132,15 +132,15 @@ def fonts():
         return font
 
     return {
-        "tiny": make(8, family_name=family),
-        "small": make(9, family_name=family),
-        "body": make(10, family_name=family),
-        "bold": make(10, "bold", family_name=family),
-        "heading": make(13, "bold", family_name=family),
-        "brand": make(18, "bold", family_name=family),
-        "title": make(16, "bold", family_name=family),
-        "hero": make(22, "bold", family_name=family),
-        "code": make(10, family_name=code_family),
+        "tiny": make(9, family_name=family),
+        "small": make(10, family_name=family),
+        "body": make(11, family_name=family),
+        "bold": make(11, "bold", family_name=family),
+        "heading": make(15, "bold", family_name=family),
+        "brand": make(20, "bold", family_name=family),
+        "title": make(18, "bold", family_name=family),
+        "hero": make(24, "bold", family_name=family),
+        "code": make(11, family_name=code_family),
         "family": family,
         "code_family": code_family,
     }
@@ -177,7 +177,7 @@ _STYLESHEET = Template(
 QWidget {
     color: $text;
     font-family: "Segoe UI", "Segoe UI Variable Text", sans-serif;
-    font-size: 10px;
+    font-size: 11px;
 }
 QMainWindow, QDialog {
     background: $background;

@@ -59,6 +59,9 @@ def main():
     check_dependencies()
 
     window = QtJarvisWindow()
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
     try:
         return application.exec()

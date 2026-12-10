@@ -110,9 +110,9 @@ class ChatView(QScrollArea):
         container = QWidget()
         self.container = container
         self.layout = QVBoxLayout(container)
-        self.layout.setContentsMargins(18, 18, 18, 18)
-        self.layout.setSpacing(10)
-        self.layout.addStretch(1)
+        self.layout.setContentsMargins(22, 22, 22, 22)
+        self.layout.setSpacing(12)
+        self.layout.setAlignment(Qt.AlignTop)
 
         self.setWidget(container)
 
@@ -125,7 +125,6 @@ class ChatView(QScrollArea):
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()
-        self.layout.addStretch(1)
 
     def _bubble(
         self,
@@ -137,6 +136,7 @@ class ChatView(QScrollArea):
         max_width=900,
     ):
         row = QWidget()
+        row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
@@ -146,8 +146,8 @@ class ChatView(QScrollArea):
         bubble.setMinimumWidth(0)
         bubble.setMaximumWidth(max_width)
         bubble_layout = QVBoxLayout(bubble)
-        bubble_layout.setContentsMargins(12, 10, 12, 11)
-        bubble_layout.setSpacing(4)
+        bubble_layout.setContentsMargins(14, 12, 14, 13)
+        bubble_layout.setSpacing(5)
 
         name_label = QLabel(name)
         name_label.setObjectName(name_object)
@@ -167,7 +167,6 @@ class ChatView(QScrollArea):
         if align_right:
             row_layout.addStretch(1)
             row_layout.addWidget(bubble, 0, Qt.AlignTop)
-            row_layout.addStretch(1)
         else:
             row_layout.addWidget(bubble, 0, Qt.AlignTop)
             row_layout.addStretch(1)
@@ -245,12 +244,14 @@ class ChatView(QScrollArea):
             + "</div>"
         )
         label.setProperty("ok", ok)
+        label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.layout.addWidget(label)
 
     def add_system(self, text):
         label = QLabel(_escape(str(text)))
         label.setWordWrap(True)
         label.setStyleSheet("color:#5f7189;")
+        label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.layout.addWidget(label)
 
     def scroll_to_bottom(self):
@@ -273,6 +274,17 @@ def _escape(text):
 
 class QtJarvisWindow(QMainWindow):
     """The main PySide6 window."""
+
+    def _resize_for_screen(self):
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1320, 840)
+            return
+
+        available = screen.availableGeometry()
+        width = min(1440, max(1100, available.width() - 64))
+        height = min(900, max(700, available.height() - 120))
+        self.resize(width, height)
 
     def __init__(
         self,
@@ -320,8 +332,8 @@ class QtJarvisWindow(QMainWindow):
         self.settings_dialog = None
 
         self.setWindowTitle("JARVIS — Personal Assistant")
-        self.resize(1320, 840)
-        self.setMinimumSize(980, 660)
+        self._resize_for_screen()
+        self.setMinimumSize(900, 600)
         self.setObjectName("MainWindow")
 
         self._build()
