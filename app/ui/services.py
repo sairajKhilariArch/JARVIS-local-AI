@@ -11,10 +11,10 @@ import threading
 import time
 from pathlib import Path
 
+from agents import FileAgent
 from app.assistant import JARVIS
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
-from computer_control.background_agent import BackgroundAgent
 from config.settings import Settings
 
 
@@ -70,7 +70,7 @@ class DesktopService:
         self.background = None
 
         if Settings.BACKGROUND_AGENT_ENABLED and self.files is not None:
-            self.background = BackgroundAgent(
+            self.background = FileAgent(
                 manager=getattr(self.files, "files", None),
                 on_complete=self._on_background_complete,
             )
@@ -230,7 +230,7 @@ class DesktopService:
         job = None
         if self.background is not None and self.files is not None:
             try:
-                job = self.files.make_job(message)
+                job = self.background.make_job(message)
             except Exception:
                 job = None
 

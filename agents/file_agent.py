@@ -6,7 +6,7 @@ a file is being written. Jobs are new writes, appends, edits and folder
 creates inside the allowed folders. Existing files are never overwritten by a
 write, and protected system paths stay blocked.
 
-    agent = BackgroundAgent()
+    agent = FileAgent()
     agent.start()
     task = agent.submit("write", "Documents", "notes.txt", "hello")
     result = agent.wait(task, timeout=5)
@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from .base import Agent
+from computer_control.file_commands import FileController
 from computer_control.files import FileAccessError, FileManager
 
 
@@ -58,11 +60,18 @@ def _apply_sed(original, expressions):
     return updated
 
 
-class BackgroundAgent:
+class FileAgent(Agent):
     """Runs file jobs on a daemon thread and keeps the results."""
 
-    def __init__(self, manager=None, on_complete=None):
-        self.manager = manager if manager is not None else FileManager()
+    name = "file"
+    description = "Creates, writes, appends and edits files in the allowed folders."
+
+    def __init__(self, manager=None, controller=None, on_complete=None):
+        if manager is None:
+            manager = FileManager()
+
+        self.manager = manager
+        self.controller = controller or FileController(manager=manager)
         self._jobs = queue.Queue()
         self._results = {}
         self._lock = threading.Lock()
@@ -70,6 +79,12 @@ class BackgroundAgent:
         self._thread = None
         self._stop = threading.Event()
         self._running = False
+
+    def make_job(self, text):
+        """Turn a chat or shell-style request into a job, or None."""
+
+        return self.controller.make_job(text)
+
 
     # ------------------------------------------------------------------
     # lifecycle

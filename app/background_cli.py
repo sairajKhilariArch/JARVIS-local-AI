@@ -17,8 +17,7 @@ Exit codes: 0 success, 1 the agent reported an error or timed out,
 import argparse
 import sys
 
-from computer_control.background_agent import BackgroundAgent
-from computer_control.file_commands import FileController
+from agents import FileAgent
 from computer_control.files import FileManager
 
 
@@ -37,14 +36,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     manager = FileManager()
-    controller = FileController(manager=manager)
-    job = controller.make_job(args.command)
+    agent = FileAgent(manager=manager)
+    job = agent.make_job(args.command)
 
     if job is None:
         print("That is not a file command I can run in the background.")
         return 2
 
-    agent = BackgroundAgent(manager=manager)
     agent.start()
 
     try:
