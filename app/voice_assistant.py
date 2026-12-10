@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 # JARVIS components
 from app.assistant import JARVIS
+from computer_control.folder_access import FolderAccessStore
 from config.settings import Settings
 from openwakeword.model import Model
 from speech.recorder import VoiceRecorder
@@ -39,7 +40,7 @@ class VoiceAssistant:
         self.recorder = VoiceRecorder()
         self.recognizer = SpeechRecognizer()
         self.speaker = Speaker()
-        self.brain = JARVIS()
+        self.brain = JARVIS(folder_access=FolderAccessStore())
 
         print("\nJARVIS is ready!")
 

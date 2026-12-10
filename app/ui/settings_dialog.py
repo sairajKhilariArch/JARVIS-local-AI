@@ -1,17 +1,20 @@
 """
 Settings for the JARVIS desktop application.
 
-Five simple sections. Every control changes a real setting, and technical
-file paths stay out of the window. No key or secret is shown.
+Six simple sections. Every control changes a real setting, and technical
+file paths stay out of the other pages. The Access page shows the folders
+JARVIS may use, because managing them requires the paths. No key or secret
+is shown.
 """
 
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from app.ui import theme
 from app.ui.prefs import VOICE_MODES
 from app.ui.services import probe_lmstudio
+from computer_control.folder_access import FolderAccessError
 from config.settings import Settings
 
 
@@ -27,18 +30,25 @@ PAGES = (
     ("ai", "AI", "\u2726"),
     ("voice", "Voice", "\u25cf"),
     ("computer", "Computer", "\u2318"),
+    ("access", "Access", "\U0001F512"),
     ("about", "About", "\u24d8"),
 )
 
 
 class SettingsDialog(tk.Toplevel):
 
-    def __init__(self, app):
+    def __init__(self, app, access_store=None):
 
         super().__init__(app.root)
         self.app = app
         self.colors = app.colors
         self.fonts = app.fonts
+
+        self.access_store = access_store
+        if self.access_store is None:
+            self.access_store = getattr(
+                getattr(app, "service", None), "folder_access", None
+            )
 
         self.title("JARVIS settings")
         self.geometry("820x650")
@@ -132,6 +142,7 @@ class SettingsDialog(tk.Toplevel):
         self._build_ai(self._inner("ai"))
         self._build_voice(self._inner("voice"))
         self._build_computer(self._inner("computer"))
+        self._build_access(self._inner("access"))
         self._build_about(self._inner("about"))
 
     def _scrollable(self, parent):
@@ -201,6 +212,11 @@ class SettingsDialog(tk.Toplevel):
                 )
 
         self._page = key
+
+        if key == "access":
+            if self.access_store is not None:
+                self.access_store.repair_all()
+            self._refresh_access()
 
     # ------------------------------------------------------------------
     # section helpers
@@ -683,8 +699,410 @@ class SettingsDialog(tk.Toplevel):
         ).pack(anchor="w", pady=(2, 0))
 
     # ------------------------------------------------------------------
-    # About
+    # Access
     # ------------------------------------------------------------------
+
+    def _build_access(self, page):
+        colors = self.colors
+        fonts = self.fonts
+
+        section = self._section(
+            page,
+            "Folders JARVIS can access",
+            "These grants are stored in this app's database and remembered "
+            "between restarts. Turn off Access or Modify for a folder, or "
+            "remove it to stop using it.",
+        )
+
+        if self.access_store is None:
+            tk.Label(
+                section,
+                text="Access storage is unavailable. Restart JARVIS.",
+                background=colors["panel"],
+                foreground=colors["muted"],
+                font=fonts["small"],
+                wraplength=520,
+                justify="left",
+            ).pack(anchor="w")
+            return
+
+        self.access_list = tk.Frame(section, background=colors["panel"])
+        self.access_list.pack(fill="x")
+
+        self.access_status = tk.StringVar(value="")
+        tk.Label(
+            section,
+            textvariable=self.access_status,
+            background=colors["panel"],
+            foreground=colors["muted"],
+            font=fonts["tiny"],
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 0))
+
+        add_section = self._section(
+            page,
+            "Add a folder",
+            "Choose a folder JARVIS may read and change. Use Modify only when "
+            "you want JARVIS to create, rename, move or copy files there.",
+        )
+
+        path_row = tk.Frame(add_section, background=colors["panel"])
+        path_row.pack(fill="x")
+
+        self.access_path_var = tk.StringVar()
+        tk.Entry(
+            path_row,
+            textvariable=self.access_path_var,
+            background=colors["panel_alt"],
+            foreground=colors["text"],
+            insertbackground=colors["text"],
+            relief="flat",
+            font=fonts["body"],
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            path_row,
+            text="Browse\u2026",
+            command=self._browse_folder,
+            background=colors["panel_alt"],
+            foreground=colors["text"],
+            activebackground=colors["card_hover"],
+            activeforeground=colors["text"],
+            relief="flat",
+            borderwidth=0,
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            font=fonts["small"],
+        ).pack(side="left", padx=(8, 0))
+
+        options = tk.Frame(add_section, background=colors["panel"])
+        options.pack(fill="x", pady=(8, 0))
+
+        self.access_read_var = tk.BooleanVar(value=True)
+        self.access_modify_var = tk.BooleanVar(value=True)
+
+        tk.Checkbutton(
+            options,
+            text="Access (read, list, search, open)",
+            variable=self.access_read_var,
+            bg=colors["panel"],
+            fg=colors["text"],
+            activebackground=colors["panel"],
+            activeforeground=colors["text"],
+            selectcolor=colors["panel_alt"],
+            highlightthickness=0,
+            bd=0,
+            font=fonts["small"],
+        ).pack(side="left")
+
+        tk.Checkbutton(
+            options,
+            text="Modify (create, write, rename, move, copy)",
+            variable=self.access_modify_var,
+            bg=colors["panel"],
+            fg=colors["text"],
+            activebackground=colors["panel"],
+            activeforeground=colors["text"],
+            selectcolor=colors["panel_alt"],
+            highlightthickness=0,
+            bd=0,
+            font=fonts["small"],
+        ).pack(side="left", padx=(16, 0))
+
+        tk.Button(
+            add_section,
+            text="Add folder",
+            command=self._add_folder,
+            background=colors["accent_dim"],
+            foreground=colors["text"],
+            activebackground=colors["accent"],
+            activeforeground=colors["background"],
+            relief="flat",
+            borderwidth=0,
+            padx=16,
+            pady=5,
+            cursor="hand2",
+            font=fonts["small"],
+        ).pack(anchor="w", pady=(8, 0))
+
+        tk.Label(
+            add_section,
+            text="The path is saved in the Access database immediately.",
+            background=colors["panel"],
+            foreground=colors["subtle"],
+            font=fonts["tiny"],
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 0))
+
+        self._refresh_access()
+
+    def _refresh_access(self):
+        if not hasattr(self, "access_list"):
+            return
+
+        for child in self.access_list.winfo_children():
+            child.destroy()
+
+        if self.access_store is None:
+            tk.Label(
+                self.access_list,
+                text="Access storage is unavailable.",
+                background=self.colors["panel"],
+                foreground=self.colors["muted"],
+                font=self.fonts["small"],
+            ).pack(anchor="w")
+            return
+
+        entries = self.access_store.entries()
+
+        if not entries:
+            tk.Label(
+                self.access_list,
+                text="No folders yet. Add one above.",
+                background=self.colors["panel"],
+                foreground=self.colors["muted"],
+                font=self.fonts["small"],
+            ).pack(anchor="w")
+            return
+
+        for entry in entries:
+            self._access_row(entry)
+
+    def _access_row(self, entry):
+        colors = self.colors
+        fonts = self.fonts
+        row = tk.Frame(self.access_list, background=colors["panel"])
+        row.pack(fill="x", pady=6)
+
+        head = tk.Frame(row, background=colors["panel"])
+        head.pack(fill="x")
+
+        tk.Label(
+            head,
+            text=entry.name,
+            background=colors["panel"],
+            foreground=colors["text"],
+            font=fonts["bold"],
+            anchor="w",
+        ).pack(side="left")
+
+        if entry.is_default:
+            tk.Label(
+                head,
+                text="default",
+                background=colors["panel"],
+                foreground=colors["muted"],
+                font=fonts["tiny"],
+            ).pack(side="left", padx=(8, 0))
+
+        if entry.path.is_dir():
+            status = "Ready"
+        elif entry.path.exists():
+            status = "Not a folder"
+        else:
+            status = "Missing \u2014 update the path"
+
+        tk.Label(
+            head,
+            text=status,
+            background=colors["panel"],
+            foreground=colors["muted"],
+            font=fonts["tiny"],
+        ).pack(side="right")
+
+        tk.Label(
+            row,
+            text=str(entry.path),
+            background=colors["panel"],
+            foreground=colors["muted"],
+            font=fonts["tiny"],
+            wraplength=620,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+
+        controls = tk.Frame(row, background=colors["panel"])
+        controls.pack(fill="x", pady=(4, 0))
+
+        read_var = tk.BooleanVar(value=entry.can_read)
+        modify_var = tk.BooleanVar(value=entry.can_modify)
+
+        tk.Checkbutton(
+            controls,
+            text="Access",
+            variable=read_var,
+            command=lambda path=entry.path, var=read_var: self._set_permission(
+                path, "read", var.get()
+            ),
+            bg=colors["panel"],
+            fg=colors["text"],
+            activebackground=colors["panel"],
+            activeforeground=colors["text"],
+            selectcolor=colors["panel_alt"],
+            highlightthickness=0,
+            bd=0,
+            font=fonts["small"],
+        ).pack(side="left")
+
+        tk.Checkbutton(
+            controls,
+            text="Modify",
+            variable=modify_var,
+            command=lambda path=entry.path, var=modify_var: self._set_permission(
+                path, "modify", var.get()
+            ),
+            bg=colors["panel"],
+            fg=colors["text"],
+            activebackground=colors["panel"],
+            activeforeground=colors["text"],
+            selectcolor=colors["panel_alt"],
+            highlightthickness=0,
+            bd=0,
+            font=fonts["small"],
+        ).pack(side="left", padx=(14, 0))
+
+        tk.Button(
+            controls,
+            text="Edit path",
+            command=lambda path=entry.path: self._edit_path(path),
+            background=colors["panel_alt"],
+            foreground=colors["text"],
+            activebackground=colors["card_hover"],
+            activeforeground=colors["text"],
+            relief="flat",
+            borderwidth=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            font=fonts["tiny"],
+        ).pack(side="right")
+
+        tk.Button(
+            controls,
+            text="Remove",
+            command=lambda path=entry.path: self._remove_folder(path),
+            background=colors["panel_alt"],
+            foreground=colors["text"],
+            activebackground=colors["card_hover"],
+            activeforeground=colors["text"],
+            relief="flat",
+            borderwidth=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            font=fonts["tiny"],
+        ).pack(side="right", padx=(0, 8))
+
+    def _set_permission(self, path, mode, value):
+        if self.access_store is None:
+            return
+
+        try:
+            entry = self.access_store.get(path)
+
+            if entry is None:
+                return
+
+            if mode == "read":
+                self.access_store.set_permissions(
+                    path,
+                    can_read=bool(value),
+                    can_modify=bool(entry.can_modify and value),
+                )
+            else:
+                self.access_store.set_permissions(
+                    path, can_read=True, can_modify=bool(value)
+                )
+        except FolderAccessError as error:
+            messagebox.showerror("Access", str(error), parent=self)
+            return
+
+        self._refresh_access()
+        self._status("Permissions saved.")
+
+    def _add_folder(self):
+        if self.access_store is None:
+            return
+
+        path = self.access_path_var.get().strip()
+
+        if not path:
+            messagebox.showwarning(
+                "Access", "Choose or type a folder path first.", parent=self
+            )
+            return
+
+        try:
+            self.access_store.add(
+                path,
+                can_read=bool(self.access_read_var.get()),
+                can_modify=bool(self.access_modify_var.get()),
+            )
+        except FolderAccessError as error:
+            messagebox.showerror("Access", str(error), parent=self)
+            return
+
+        self.access_path_var.set("")
+        self._refresh_access()
+        self._status(f"Added {path}.")
+
+    def _browse_folder(self):
+        chosen = filedialog.askdirectory(
+            parent=self, title="Choose a folder for JARVIS"
+        )
+
+        if chosen:
+            self.access_path_var.set(chosen)
+
+    def _edit_path(self, path):
+        if self.access_store is None:
+            return
+
+        new = simpledialog.askstring(
+            "Update folder path",
+            "New folder path:",
+            initialvalue=str(path),
+            parent=self,
+        )
+
+        if not new:
+            return
+
+        try:
+            self.access_store.update_path(path, new)
+        except FolderAccessError as error:
+            messagebox.showerror("Access", str(error), parent=self)
+            return
+
+        self._refresh_access()
+        self._status(f"Updated {new}.")
+
+    def _remove_folder(self, path):
+        if self.access_store is None:
+            return
+
+        if not messagebox.askyesno(
+            "Remove folder",
+            f"Remove access to\n\n{path}\n\nJARVIS will no longer use this folder.",
+            parent=self,
+        ):
+            return
+
+        try:
+            self.access_store.remove(path)
+        except FolderAccessError as error:
+            messagebox.showerror("Access", str(error), parent=self)
+            return
+
+        self._refresh_access()
+        self._status("Removed.")
+
+    def _status(self, message):
+        if hasattr(self, "access_status"):
+            self.access_status.set(message)
 
     def _build_about(self, page):
         colors = self.colors
@@ -720,8 +1138,9 @@ class SettingsDialog(tk.Toplevel):
             section,
             text=(
                 "Conversations, preferences and backups stay in this project "
-                "folder. Weather and web answers use the internet only when "
-                "you ask for them."
+                "folder. Folder permissions are stored in "
+                "memory/folder_access.db. Weather and web answers use the "
+                "internet only when you ask for them."
             ),
             background=colors["panel"],
             foreground=colors["muted"],

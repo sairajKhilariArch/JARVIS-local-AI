@@ -190,6 +190,10 @@ class Settings:
     LOCATION_SEARCH_MAX_DEPTH = 16
     LOCATION_SEARCH_MAX_RESULTS = 10
 
+    # Persistent folder grants shown in Settings > Access.
+    FOLDER_ACCESS_ENABLED = True
+    FOLDER_ACCESS_DB_PATH = PROJECT_ROOT / "memory" / "folder_access.db"
+
     # How many names are listed when describing a folder.
     FILE_LIST_MAX_ITEMS = 15
 

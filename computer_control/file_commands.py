@@ -583,10 +583,12 @@ def parse_file_command(text):
 
 
 class FileController:
-
-    def __init__(self, manager=None):
-
-        self.files = manager if manager is not None else FileManager()
+    def __init__(self, manager=None, access_store=None):
+        self.files = (
+            manager
+            if manager is not None
+            else FileManager(access_store=access_store)
+        )
         self.pending = None
 
     # ------------------------------------------------------------------

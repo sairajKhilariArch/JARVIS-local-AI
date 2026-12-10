@@ -1,8 +1,10 @@
 """Find a folder anywhere on the PC, after an explicit authorisation.
 
-The agent never scans until the user says yes. The permission is read-only,
-time-limited and covers folder-name search plus optional top-level listing
-or opening. It never writes, deletes or edits anything.
+The agent never scans until the user says yes. With a FolderAccessStore the
+grant is remembered in SQLite and shown in Settings > Access; without one it
+uses a short-lived in-memory grant. The location agent itself only reads,
+lists and opens folders; creating/writing still goes through FileManager and
+the same access store.
 
     agent = LocationAgent(roots=[tmp])
     print(agent.handle("find programming"))   # asks for permission
@@ -13,9 +15,11 @@ import os
 import re
 import stat
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from agents.base import Agent
+from computer_control.folder_access import FolderAccessError
 from config.settings import Settings
 
 
@@ -78,6 +82,13 @@ FOLDER_OR_PATH_RE = re.compile(
 )
 
 
+@dataclass
+class _Choice:
+    matches: list
+    mode: str
+    save: bool = False
+
+
 def _normalise(message):
     return " ".join(message.lower().strip(" \t\n.!?").split())
 
@@ -91,7 +102,8 @@ class LocationAgent(Agent):
         "authorisation."
     )
 
-    def __init__(self, manager=None, roots=None):
+    def __init__(self, manager=None, roots=None, folder_access=None):
+        self.access = folder_access
         self._roots_override = [Path(root) for root in roots] if roots else None
         self._pending = None
         self._pending_expires = 0.0
@@ -127,7 +139,7 @@ class LocationAgent(Agent):
                 self._grant_expires = (
                     time.monotonic() + Settings.LOCATION_GRANT_SECONDS
                 )
-                return self._run(request)
+                return self._run(request, save=True)
 
             if self._location_target(message) is not None:
                 return (
@@ -159,6 +171,21 @@ class LocationAgent(Agent):
         if self._is_non_location_target(target[0]):
             return None
 
+        # A folder already granted in Settings > Access needs no new prompt.
+        if self.access is not None:
+            granted_path = self._existing_path_inside_grant(target[0])
+
+            if granted_path is not None:
+                self._choice = None
+                return self._inspect(granted_path, target[1])
+
+            matches = self.access.find(target[0], repair=True)
+            if matches and all(entry.can_read for entry in matches):
+                if len(matches) == 1:
+                    self._choice = None
+                    return self._inspect(matches[0].path, target[1])
+                return self._format_authorized_choices(matches, target[0], target[1])
+
         request = {"target": target[0], "mode": target[1]}
         self._pending = request
         self._pending_expires = time.monotonic() + 120
@@ -186,22 +213,24 @@ class LocationAgent(Agent):
                 "open": f'find "{target}" and open it in File Explorer',
             }[mode]
 
-        minutes = max(1, Settings.LOCATION_GRANT_SECONDS // 60)
-
         return (
             f"I can {action}.\n\n"
-            "This is read-only: I'll search your fixed drives (including "
-            "Windows/system folders) for folder names, skip anything I can't "
-            "open, and won't read file contents or change anything. This "
-            f"authorises this search for the next {minutes} minutes.\n\n"
-            "May I search? Reply yes or no."
+            "If you approve, I'll save this folder in your Access settings "
+            "with read and modify access, so I won't ask about this folder "
+            "again. You can change either permission or remove the folder in "
+            "Settings > Access.\n\n"
+            "I'll search your fixed drives (including Windows/system folders) "
+            "for folder names and skip anything I can't open. I won't read "
+            "file contents. This authorises the folder until you remove it "
+            "in Settings > Access.\n\n"
+            "May I search and save access? Reply yes or no."
         )
 
     # ------------------------------------------------------------------
     # request handling
     # ------------------------------------------------------------------
 
-    def _run(self, request):
+    def _run(self, request, save=False):
         if time.monotonic() > self._grant_expires:
             self._pending = request
             self._pending_expires = time.monotonic() + 120
@@ -211,6 +240,8 @@ class LocationAgent(Agent):
         mode = request["mode"]
 
         if os.path.exists(target):
+            if save:
+                self._save_folder(target)
             return self._inspect(target, mode)
 
         looks_like_path = (
@@ -218,9 +249,59 @@ class LocationAgent(Agent):
         )
         name = Path(target).name if looks_like_path else target
         matches, skipped, truncated = self._search(name)
-        return self._format_results(matches, name, mode, skipped, truncated)
+
+        if save and len(matches) == 1 and not truncated:
+            self._save_folder(matches[0])
+
+        return self._format_results(
+            matches, name, mode, skipped, truncated, save=save
+        )
+
+    def _save_folder(self, path):
+        if self.access is None:
+            return
+
+        try:
+            self.access.add(path, can_read=True, can_modify=True)
+        except FolderAccessError:
+            # The folder may have vanished between search and save; the
+            # answer still stands, and the user can re-add it later.
+            pass
+
+    def _existing_path_inside_grant(self, target):
+        if self.access is None:
+            return None
+
+        looks_like_path = (
+            os.sep in target
+            or "/" in target
+            or ":" in target
+            or bool(PATH_RE.match(target))
+        )
+
+        if not looks_like_path:
+            return None
+
+        try:
+            path = Path(os.path.expandvars(os.path.expanduser(target))).resolve()
+        except (OSError, RuntimeError):
+            return None
+
+        if not path.exists():
+            return None
+
+        for entry in self.access.entries():
+            if not entry.can_read:
+                continue
+
+            if path == entry.path or entry.path in path.parents:
+                return path
+
+        return None
 
     def _inspect(self, path, mode):
+        path = os.fspath(path)
+
         if not os.path.exists(path):
             return f"I couldn't find '{path}'."
 
@@ -261,7 +342,9 @@ class LocationAgent(Agent):
             return header + "\nIt's empty."
         return header + "\nIt contains:\n" + "\n".join(names)
 
-    def _format_results(self, matches, name, mode, skipped, truncated):
+    def _format_results(
+        self, matches, name, mode, skipped, truncated, save=False
+    ):
         notes = []
         if skipped:
             notes.append(f"I skipped {skipped} folders I couldn't open.")
@@ -269,6 +352,11 @@ class LocationAgent(Agent):
             notes.append(
                 "The search reached its time/entry limit, so this may be incomplete."
             )
+            if save and len(matches) == 1:
+                notes.append(
+                    "I haven't saved this folder yet. Give me the full path "
+                    "to save it."
+                )
 
         if not matches:
             reply = f"I couldn't find a folder named '{name}'."
@@ -282,7 +370,7 @@ class LocationAgent(Agent):
                 return self._inspect(path, mode)
             return "Found it: " + path
 
-        self._choice = {"matches": matches, "mode": mode}
+        self._choice = _Choice(matches=matches, mode=mode, save=save)
         lines = [f"I found several folders named '{name}':"]
         for index, path in enumerate(matches, 1):
             lines.append(f"{index}. {path}")
@@ -291,9 +379,31 @@ class LocationAgent(Agent):
             lines.append(" ".join(notes))
         return "\n".join(lines)
 
+    def _format_authorized_choices(self, entries, target, mode):
+        self._choice = _Choice(
+            matches=[str(entry.path) for entry in entries],
+            mode=mode,
+        )
+        lines = [f"I found several folders matching '{target}':"]
+        for index, entry in enumerate(entries, 1):
+            lines.append(f"{index}. {entry.path}")
+        lines.append("Which one? Reply 1, 2, and so on.")
+        return "\n".join(lines)
+
     def _handle_choice(self, message):
         choice = self._choice
+
+        if choice is None:
+            return None
+
+        matches = list(choice.matches)
+        mode = choice.mode
+        save = choice.save
         text = _normalise(message)
+
+        if text in {"cancel", "no", "nope", "never"}:
+            self._choice = None
+            return "Cancelled. Nothing was saved."
 
         words = {
             "first": 1,
@@ -312,11 +422,14 @@ class LocationAgent(Agent):
         else:
             return "Please reply with a number from the list (or say cancel)."
 
-        if not 1 <= index <= len(choice["matches"]):
+        if not 1 <= index <= len(matches):
             return "That number is not in the list. Please reply with a number from it."
 
-        path = choice["matches"][index - 1]
-        mode = choice["mode"]
+        path = matches[index - 1]
+
+        if save:
+            self._save_folder(path)
+
         self._choice = None
         return self._inspect(path, mode)
 

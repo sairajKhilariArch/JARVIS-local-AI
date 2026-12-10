@@ -276,7 +276,8 @@ class SharedBrainTests(unittest.TestCase):
     def test_voice_pipeline_still_calls_ask(self):
         source = Path(voice_assistant.__file__).read_text(encoding="utf-8")
 
-        self.assertIn("self.brain = JARVIS()", source)
+        self.assertIn("self.brain = JARVIS(", source)
+        self.assertIn("FolderAccessStore", source)
         self.assertIn("self.brain.ask(user_text)", source)
         self.assertIn("VoiceRecorder", source)
         self.assertIn("SpeechRecognizer", source)

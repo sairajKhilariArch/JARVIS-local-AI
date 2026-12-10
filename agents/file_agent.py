@@ -216,7 +216,7 @@ class FileAgent(Agent):
             if job["action"] == "mkdir":
                 if job.get("path"):
                     target = Path(job["path"]).expanduser()
-                    self.manager.ensure_allowed(target)
+                    self.manager.ensure_allowed(target, modify=True)
 
                     if job.get("parents"):
                         target.mkdir(parents=True, exist_ok=False)
@@ -347,7 +347,7 @@ class FileAgent(Agent):
             if not target.is_absolute():
                 target = Path(self.manager.default_folder) / target
 
-            self.manager.ensure_allowed(target)
+            self.manager.ensure_allowed(target, modify=True)
 
             if not target.parent.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)

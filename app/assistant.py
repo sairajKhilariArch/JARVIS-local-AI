@@ -15,6 +15,7 @@ from computer_control.app_toolset import build_application_registry
 from computer_control.toolset import build_mouse_keyboard_registry
 from computer_control.file_commands import FileController
 from computer_control.file_toolset import build_file_registry
+from computer_control.folder_access import FolderAccessStore
 from computer_control.launch_commands import LaunchController
 from computer_control.system_commands import SystemController
 from computer_control.window_commands import WindowController
@@ -68,6 +69,7 @@ class JARVIS:
     def __init__(
         self,
         files=None,
+        folder_access=None,
         locations=None,
         clipboard=None,
         windows=None,
@@ -93,14 +95,14 @@ class JARVIS:
         if files is not None:
             self.files = files
         elif Settings.FILE_MANAGEMENT_ENABLED:
-            self.files = FileController()
+            self.files = FileController(access_store=folder_access)
         else:
             self.files = None
 
         if locations is not None:
             self.locations = locations
         elif Settings.LOCATION_AGENT_ENABLED:
-            self.locations = LocationAgent()
+            self.locations = LocationAgent(folder_access=folder_access)
         else:
             self.locations = None
 
@@ -587,7 +589,7 @@ class JARVIS:
 
 if __name__ == "__main__":
 
-    jarvis = JARVIS()
+    jarvis = JARVIS(folder_access=FolderAccessStore())
 
     print("JARVIS AI is ready!")
 

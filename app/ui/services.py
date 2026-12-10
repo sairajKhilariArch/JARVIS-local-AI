@@ -15,6 +15,7 @@ from agents import FileAgent
 from app.assistant import JARVIS
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
+from computer_control.folder_access import FolderAccessStore
 from config.settings import Settings
 
 
@@ -54,9 +55,28 @@ def tool_label(name):
 class DesktopService:
     """One assistant, one store, one conversation at a time."""
 
-    def __init__(self, assistant=None, store=None, events=None):
+    def __init__(
+        self, assistant=None, store=None, events=None, folder_access=None
+    ):
 
-        self.assistant = assistant if assistant is not None else JARVIS()
+        if folder_access is None and assistant is not None:
+            folder_access = getattr(
+                getattr(assistant, "locations", None), "access", None
+            )
+
+        self.folder_access = (
+            folder_access
+            if folder_access is not None
+            else (
+                FolderAccessStore()
+                if Settings.FOLDER_ACCESS_ENABLED
+                else None
+            )
+        )
+
+        self.assistant = (
+            assistant if assistant is not None else JARVIS(folder_access=self.folder_access)
+        )
         self.store = store if store is not None else ConversationStore()
         self.events = events if events is not None else queue.Queue()
 

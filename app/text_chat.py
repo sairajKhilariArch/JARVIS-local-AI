@@ -10,6 +10,7 @@ shared. It has no window code, so the tests can use it without a screen.
 from dataclasses import dataclass
 
 from app.assistant import JARVIS
+from computer_control.folder_access import FolderAccessStore
 from config.settings import Settings
 
 
@@ -69,7 +70,9 @@ class TextChat:
     def __init__(self, assistant=None):
 
         self.assistant = (
-            assistant if assistant is not None else JARVIS()
+            assistant
+            if assistant is not None
+            else JARVIS(folder_access=FolderAccessStore())
         )
         self.messages = []
 

@@ -1771,7 +1771,10 @@ class JarvisWindow:
     def open_settings(self):
         from app.ui.settings_dialog import SettingsDialog
 
-        SettingsDialog(self)
+        SettingsDialog(
+            self,
+            access_store=getattr(self.service, "folder_access", None),
+        )
 
     # ------------------------------------------------------------------
     # shutdown

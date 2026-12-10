@@ -228,3 +228,7 @@ __marimo__/
 
 # Local development task memory
 memory/development_history.db
+memory/folder_access.db
+memory/folder_access.db-wal
+memory/folder_access.db-shm
+memory/folder_access.db-journal

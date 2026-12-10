@@ -142,24 +142,32 @@ class FileManager:
         max_results=None,
         max_depth=None,
         opener=None,
+        access_store=None,
     ):
 
-        directories = (
-            allowed_directories
-            if allowed_directories is not None
-            else _default_allowed_directories()
-        )
+        self.access_store = access_store
 
-        roots = []
-        for directory in directories:
-            resolved = Path(directory).expanduser().resolve()
-            if resolved not in roots:
-                roots.append(resolved)
+        if access_store is not None:
+            self._read_roots = ()
+            self._write_roots = ()
+        else:
+            directories = (
+                allowed_directories
+                if allowed_directories is not None
+                else _default_allowed_directories()
+            )
 
-        self.roots = tuple(roots)
+            roots = []
+            for directory in directories:
+                resolved = Path(directory).expanduser().resolve()
+                if resolved not in roots:
+                    roots.append(resolved)
 
-        if not self.roots:
-            raise ValueError("At least one allowed directory is required.")
+            self._read_roots = tuple(roots)
+            self._write_roots = tuple(roots)
+
+            if not self._read_roots:
+                raise ValueError("At least one allowed directory is required.")
 
         self.max_results = (
             max_results
@@ -180,30 +188,74 @@ class FileManager:
     # ------------------------------------------------------------------
 
     @property
+    def read_roots(self):
+        if self.access_store is not None:
+            return self.access_store.read_roots()
+        return self._read_roots
+
+    @property
+    def write_roots(self):
+        if self.access_store is not None:
+            return self.access_store.write_roots()
+        return self._write_roots
+
+    @property
+    def roots(self):
+        return self.read_roots
+
+    @property
     def default_folder(self):
         """Where new folders are created when none is named."""
 
-        return self.roots[0]
+        if self.write_roots:
+            return self.write_roots[0]
 
-    def ensure_allowed(self, path):
+        if self.read_roots:
+            return self.read_roots[0]
+
+        raise FileAccessError(
+            "JARVIS does not have access to any folders. Add one in Settings > Access."
+        )
+
+    @staticmethod
+    def _resolve_path(path):
+        try:
+            return Path(path).expanduser().resolve()
+        except (OSError, RuntimeError):
+            return None
+
+    def ensure_allowed(self, path, modify=False):
         """Resolved path, or FileAccessError when outside the allowed roots."""
 
-        try:
-            resolved = Path(path).expanduser().resolve()
-        except OSError as error:
+        resolved = self._resolve_path(path)
+
+        if resolved is None:
             raise FileAccessError(
                 "I could not understand that location."
-            ) from error
+            )
 
-        for root in self.roots:
+        roots = self.write_roots if modify else self.read_roots
+
+        if not roots:
+            raise FileAccessError(
+                "JARVIS does not have access to any folders. "
+                "Add one in Settings > Access."
+            )
+
+        for root in roots:
             if resolved == root or root in resolved.parents:
                 return resolved
+
+        if modify:
+            raise FileAccessError(
+                "That location is outside the folders JARVIS can modify."
+            )
 
         raise FileAccessError(
             "That location is outside the folders I am allowed to use."
         )
 
-    def folder_by_name(self, name):
+    def folder_by_name(self, name, modify=False):
         """'Downloads', 'my Documents folder' -> an allowed folder path."""
 
         cleaned = str(name).strip().strip(" .!?\"").lower()
@@ -222,14 +274,16 @@ class FileManager:
         if not cleaned:
             raise FileAccessError("Which folder do you mean?")
 
-        for root in self.roots:
+        roots = self.write_roots if modify else self.read_roots
+
+        for root in roots:
             if root.name.lower() == cleaned:
                 return root
 
         known = known_folder(cleaned)
 
         if known is not None:
-            resolved = self.ensure_allowed(known)
+            resolved = self.ensure_allowed(known, modify=modify)
 
             if resolved.is_dir():
                 return resolved
@@ -241,12 +295,12 @@ class FileManager:
         candidate = Path(str(name).strip()).expanduser()
 
         if candidate.is_absolute():
-            return self.ensure_allowed(candidate)
+            return self.ensure_allowed(candidate, modify=modify)
 
         raise FileAccessError(
             "I don't know the folder "
             f"'{name}'. I can use: "
-            + ", ".join(root.name for root in self.roots)
+            + ", ".join(root.name for root in roots)
         )
 
     # ------------------------------------------------------------------
@@ -299,7 +353,7 @@ class FileManager:
         roots = (
             [self.folder_by_name(folder)]
             if folder
-            else list(self.roots)
+            else list(self.read_roots)
         )
 
         wanted = tuple(
@@ -355,7 +409,7 @@ class FileManager:
 
             raise FileAccessError(f"I could not find '{cleaned}'.")
 
-        roots = [self.folder_by_name(folder)] if folder else list(self.roots)
+        roots = [self.folder_by_name(folder)] if folder else list(self.read_roots)
         wanted = cleaned.lower()
 
         for root in roots:
@@ -452,10 +506,12 @@ class FileManager:
             raise FileAccessError("Please give just a folder name, not a path.")
 
         parent = (
-            self.folder_by_name(folder)
+            self.folder_by_name(folder, modify=True)
             if folder
             else self.default_folder
         )
+
+        self.ensure_allowed(parent, modify=True)
 
         target = parent / cleaned
 
@@ -475,7 +531,7 @@ class FileManager:
 
     def rename(self, path, new_name):
 
-        source = self.ensure_allowed(path)
+        source = self.ensure_allowed(path, modify=True)
 
         if not source.exists():
             raise FileAccessError(f"I could not find '{source.name}'.")
@@ -506,7 +562,7 @@ class FileManager:
 
     def move(self, source_path, destination_folder):
 
-        source = self.ensure_allowed(source_path)
+        source = self.ensure_allowed(source_path, modify=True)
 
         if not source.exists():
             raise FileAccessError(f"I could not find '{source.name}'.")
@@ -514,7 +570,7 @@ class FileManager:
         if source.is_dir():
             raise FileAccessError("I can move files, but not folders.")
 
-        destination = self.folder_by_name(destination_folder)
+        destination = self.folder_by_name(destination_folder, modify=True)
         target = destination / source.name
 
         if target.exists():
@@ -542,7 +598,7 @@ class FileManager:
         if source.is_dir():
             raise FileAccessError("I can copy files, but not folders.")
 
-        destination = self.folder_by_name(destination_folder)
+        destination = self.folder_by_name(destination_folder, modify=True)
         target = destination / source.name
 
         if target.exists():
@@ -563,7 +619,7 @@ class FileManager:
     def save_text(self, path, text):
         """Write new text to an allowed file; never overwrites an existing one."""
 
-        target = self.ensure_allowed(path)
+        target = self.ensure_allowed(path, modify=True)
 
         if target.exists():
             raise FileAccessError(
