@@ -1,10 +1,12 @@
 """Registry of the agents JARVIS can run."""
 
 from agents.file_agent import FileAgent
+from agents.location_agent import LocationAgent
 
 
 AGENT_CLASSES = {
     "file": FileAgent,
+    "location": LocationAgent,
 }
 
 

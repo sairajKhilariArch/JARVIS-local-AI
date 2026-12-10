@@ -182,6 +182,14 @@ class Settings:
     FILE_SEARCH_MAX_DEPTH = 4
     FILE_SEARCH_MAX_ENTRIES = 20000
 
+    # Folder location: always ask first, then search read-only and time-limited.
+    LOCATION_AGENT_ENABLED = True
+    LOCATION_GRANT_SECONDS = 600
+    LOCATION_SEARCH_TIMEOUT_SECONDS = 15
+    LOCATION_SEARCH_MAX_ENTRIES = 30000
+    LOCATION_SEARCH_MAX_DEPTH = 16
+    LOCATION_SEARCH_MAX_RESULTS = 10
+
     # How many names are listed when describing a folder.
     FILE_LIST_MAX_ITEMS = 15
 

@@ -1,4 +1,5 @@
 ﻿from app.llm_client import LLMClient
+from agents.location_agent import LocationAgent
 from computer_control.clipboard_commands import ClipboardController
 from computer_control.control_commands import (
     ControlController,
@@ -67,6 +68,7 @@ class JARVIS:
     def __init__(
         self,
         files=None,
+        locations=None,
         clipboard=None,
         windows=None,
         system=None,
@@ -94,6 +96,13 @@ class JARVIS:
             self.files = FileController()
         else:
             self.files = None
+
+        if locations is not None:
+            self.locations = locations
+        elif Settings.LOCATION_AGENT_ENABLED:
+            self.locations = LocationAgent()
+        else:
+            self.locations = None
 
         if clipboard is not None:
             self.clipboard = clipboard
@@ -490,6 +499,13 @@ class JARVIS:
 
             if web_reply is not None:
                 return web_reply
+
+        # Folder-location requests always ask for permission first.
+        if self.locations is not None:
+            location_reply = self.locations.handle(message)
+
+            if location_reply is not None:
+                return location_reply
 
         # File commands are answered locally and never reach the LLM.
         if self.files is not None:
