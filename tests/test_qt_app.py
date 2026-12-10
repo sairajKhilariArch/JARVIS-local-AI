@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
+import app.main as entry_point
 from app.text_ui import TextUI
 from app.ui.prefs import Preferences
 from app.ui.qt_render import render_markdown
@@ -287,6 +288,15 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn("New conversation started", window.chat_box.toPlainText())
         window._poll_timer.stop()
         window.close()
+
+
+class EntryPointTests(unittest.TestCase):
+    def test_main_creates_qt_before_pyautogui_check(self):
+        source = Path(entry_point.__file__).read_text(encoding="utf-8")
+        main_source = source[source.index("def main():"):]
+        qt_index = main_source.index("QApplication.instance()")
+        check_index = main_source.index("check_dependencies()")
+        self.assertLess(qt_index, check_index)
 
 
 class RenderTests(unittest.TestCase):

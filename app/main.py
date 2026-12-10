@@ -36,8 +36,6 @@ def check_dependencies():
 
 
 def main():
-    check_dependencies()
-
     try:
         from PySide6.QtWidgets import QApplication
 
@@ -54,6 +52,11 @@ def main():
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("JARVIS")
     application.setOrganizationName("JARVIS")
+
+    # Import pyautogui only after QApplication. On Windows, pyautogui ->
+    # mouseinfo calls SetProcessDPIAware(), which makes Qt log a harmless
+    # "Access is denied" DPI warning when QApplication tries to initialize.
+    check_dependencies()
 
     window = QtJarvisWindow()
 
