@@ -892,6 +892,87 @@ class FileController:
             "or edit notes.txt add a line at the end."
         )
 
+    def make_job(self, text):
+        """Build a background job for a file request, or None."""
+
+        from computer_control.shell_commands import parse_shell_command
+
+        job = parse_shell_command(text)
+
+        if job is not None:
+            return job
+
+        command = parse_file_command(text)
+
+        if command is None:
+            return None
+
+        action = command.get("action")
+
+        if action == "write":
+            return {
+                "action": "write",
+                "folder": command.get("folder"),
+                "name": command["name"],
+                "content": command.get("content") or "",
+            }
+
+        if action == "edit":
+            instruction = command["instruction"]
+            folder = command.get("folder") or self.files.default_folder
+            name = command["name"]
+
+            match = re.match(
+                r"^(?:replace|change|swap)(?:\s+all)?\s+(.+?)\s+(?:with|to)\s+(.+)$",
+                instruction,
+                re.IGNORECASE,
+            )
+
+            if match is not None:
+                replace_all = re.match(
+                    r"^(?:replace|change|swap)\s+all\b",
+                    instruction,
+                    re.IGNORECASE,
+                ) is not None
+                return {
+                    "action": "edit",
+                    "folder": folder,
+                    "name": name,
+                    "old_text": match.group(1).strip(),
+                    "new_text": match.group(2).strip(),
+                    "replace_all": replace_all,
+                }
+
+            match = re.match(
+                r"^(?:add|append|insert)\s+(.+)$", instruction, re.IGNORECASE
+            )
+
+            if match is not None:
+                return {
+                    "action": "edit",
+                    "folder": folder,
+                    "name": name,
+                    "old_text": "",
+                    "new_text": match.group(1).strip(),
+                    "replace_all": False,
+                }
+
+            match = re.match(r"^remove\s+(.+)$", instruction, re.IGNORECASE)
+
+            if match is not None:
+                return {
+                    "action": "edit",
+                    "folder": folder,
+                    "name": name,
+                    "old_text": match.group(1).strip(),
+                    "new_text": "",
+                    "replace_all": False,
+                }
+
+            return None
+
+        return None
+
     def _edit_file(self, folder, name, old_text, new_text):
         path = self.files.folder_by_name(folder) / name
 

@@ -14,6 +14,7 @@ from pathlib import Path
 from app.assistant import JARVIS
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
+from computer_control.background_agent import BackgroundAgent
 from config.settings import Settings
 
 
@@ -64,6 +65,15 @@ class DesktopService:
         self._cancel = False
         self.current_id = None
         self.activity = "Ready"
+
+        self.files = getattr(self.assistant, "files", None)
+        self.background = None
+
+        if Settings.BACKGROUND_AGENT_ENABLED and self.files is not None:
+            self.background = BackgroundAgent(
+                manager=getattr(self.files, "files", None),
+                on_complete=self._on_background_complete,
+            )
 
         rows = self.store.all()
         conversation = rows[0] if rows else self.store.new()
@@ -171,6 +181,32 @@ class DesktopService:
 
         return list(audit.records[mark:])
 
+    def _on_background_complete(self, job, result):
+        """Append the background result to the conversation it belongs to."""
+
+        conversation = (job.get("metadata") or {}).get("conversation") or self.current_id
+
+        if conversation is None:
+            return
+
+        if result.get("status") == "ok":
+            text = result.get("message") or "Done."
+        else:
+            text = (
+                "I could not do that in the background: "
+                + str(result.get("message") or "unknown error")
+            )
+
+        self.store.append(conversation, "assistant", text, source="background")
+        self.events.put({
+            "type": "reply",
+            "role": "assistant",
+            "text": text,
+            "source": "background",
+            "conversation": conversation,
+        })
+        self.activity = "Ready"
+
     def send(self, text, source="text"):
         """Send one message. Safe to call from a worker thread."""
 
@@ -188,6 +224,46 @@ class DesktopService:
 
         self.activity = "Thinking"
         self.store.append(self.current_id, "user", message, source=source)
+
+        # A write with explicit content is queued to the background agent so
+        # the chat does not wait for the disk. The worker posts the result.
+        job = None
+        if self.background is not None and self.files is not None:
+            try:
+                job = self.files.make_job(message)
+            except Exception:
+                job = None
+
+        if job is not None and self.background is not None:
+            if not self.background.running:
+                self.background.start()
+
+            try:
+                self.background.submit(
+                    **job,
+                    metadata={"conversation": self.current_id},
+                )
+            except Exception:
+                job = None
+
+        if job is not None and self.background is not None:
+            reply = (
+                "Working on that in the background\u2014I'll confirm when "
+                "the file is written."
+            )
+            self.activity = "Working in background"
+            with self._lock:
+                self._busy = False
+                self._cancel = False
+            self.store.append(self.current_id, "assistant", reply, source=source)
+            self.events.put({
+                "type": "reply",
+                "role": "assistant",
+                "text": reply,
+                "source": source,
+                "conversation": self.current_id,
+            })
+            return reply
 
         snapshot = list(self.assistant.conversation)
         mark = self.audit_mark()
@@ -246,6 +322,8 @@ class DesktopService:
         return getattr(self.assistant, "language", "en")
 
     def close(self):
+        if self.background is not None:
+            self.background.stop()
         self.store.save()
 
 

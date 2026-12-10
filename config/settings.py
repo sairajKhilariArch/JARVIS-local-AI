@@ -165,6 +165,10 @@ class Settings:
     # folders below. This is convenient but broadens what JARVIS can touch.
     FILE_ALLOW_HOME_DIRECTORY = False
 
+    # When True, file writes with explicit content run on a background thread
+    # so the chat reply does not wait for the disk.
+    BACKGROUND_AGENT_ENABLED = True
+
     # Folders that stay off-limits even when home access is enabled.
     FILE_PROTECTED_DIRECTORIES = (
         Path("C:/Windows"),
