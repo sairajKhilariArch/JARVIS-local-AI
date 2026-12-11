@@ -1,4 +1,7 @@
-﻿from app.llm_client import LLMClient
+﻿import re
+from pathlib import Path
+
+from app.llm_client import LLMClient
 from agents.location_agent import LocationAgent
 from computer_control.clipboard_commands import ClipboardController
 from computer_control.control_commands import (
@@ -13,8 +16,12 @@ from computer_control.screen_toolset import build_screen_registry
 from computer_control.app_focus import AppFocus
 from computer_control.app_toolset import build_application_registry
 from computer_control.toolset import build_mouse_keyboard_registry
-from computer_control.file_commands import FileController
+from computer_control.file_commands import (
+    FileController,
+    looks_like_file_request,
+)
 from computer_control.file_toolset import build_file_registry
+from computer_control.files import FileAccessError
 from computer_control.folder_access import FolderAccessStore
 from computer_control.launch_commands import LaunchController
 from computer_control.system_commands import SystemController
@@ -47,13 +54,58 @@ from websearch.toolset import build_web_registry, looks_like_web_request
 
 
 def tools_gate(text):
-    """True when a sentence may need a computer, screen, weather or web tool."""
+    """True when a sentence may need a computer, screen, file, weather or web tool."""
 
     return (
         looks_like_control_request(text)
         or looks_like_weather_request(text)
         or looks_like_web_request(text)
+        or looks_like_file_request(text)
     )
+
+
+WINDOWS_PATH = re.compile(r"[A-Za-z]:[\\/][^\s`\"'<>|]*")
+FOLLOW_FOLDER = re.compile(
+    r"^(?:op+en|show)\s+(?:me\s+)?"
+    r"(?:(?:that|this|the)\s+(?:folder|directory)|it)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+ACTION_CLAIM = re.compile(
+    r"\b(?:created|saved|wrote|opened|launched|ran|executed|moved|copied|"
+    r"deleted|renamed|typed|clicked|started)\b[^.\n]{0,90}"
+    r"\b(?:file|folder|explorer|program|command|script|app|application|window)\b"
+    r"|\b(?:opening|creating|saving|writing|launching|running)\b[^.\n]{0,90}"
+    r"\b(?:now|for you)\b"
+    r"|\bthe file is ready\b"
+    r"|\bhas been (?:created|saved|opened|written)\b"
+    r"|\byou should see\b",
+    re.IGNORECASE,
+)
+NEGATED = (
+    "did not", "didn't", "have not", "haven't", "cannot", "can't",
+    "could not", "couldn't", "not able", "was not", "wasn't",
+)
+
+HONEST_ACTION_REPLY = (
+    "I have not done that, so I cannot confirm it. No file or folder was "
+    "created or opened by my last answer. Tell me the exact file name and "
+    "folder, for example: create notes.txt in Documents."
+)
+
+
+def claims_unperformed_action(text):
+    """True when a plain model answer claims a real computer action."""
+
+    for sentence in re.split(r"(?<=[.!?])\s+", str(text or "")):
+        lowered = sentence.lower()
+
+        if any(phrase in lowered for phrase in NEGATED):
+            continue
+
+        if ACTION_CLAIM.search(sentence):
+            return True
+
+    return False
 
 
 def default_language():
@@ -343,6 +395,10 @@ class JARVIS:
             model_info if model_info is not None else ModelController()
         )
 
+        # The last absolute path the user named. A follow-up such as
+        # "open that folder" uses it without asking the model.
+        self._last_path = None
+
         # The reply language follows the latest message. The history itself
         # is kept, so a language switch does not lose the conversation.
         self.language = default_language()
@@ -357,6 +413,7 @@ class JARVIS:
     def ask(self, message):
         """One turn. Every reply is kept in the same conversation history."""
 
+        self._remember_path(message)
         before = len(self.conversation)
         reply = self._ask(message)
 
@@ -430,6 +487,14 @@ class JARVIS:
             if system_reply is not None:
                 return system_reply
 
+        # Focus and switch commands must use the window that is already
+        # open, before the launcher treats the name as a new program.
+        if self.windows is not None:
+            window_reply = self.windows.handle(message)
+
+            if window_reply is not None:
+                return window_reply
+
         # "open notepad" style commands start an allowlisted program.
         if getattr(self, "launch", None) is not None:
             launch_reply = self.launch.handle(message)
@@ -443,6 +508,19 @@ class JARVIS:
 
             if project_reply is not None:
                 return project_reply
+
+        # A request that creates or writes a file must use the file tools
+        # before the code modifier, which only edits existing files.
+        if (
+            getattr(self, "tool_system", None) is not None
+            and looks_like_file_request(message)
+        ):
+            file_tools_reply = self.tool_system.handle(
+                message, history=self.conversation[1:]
+            )
+
+            if file_tools_reply is not None:
+                return file_tools_reply
 
         # A change to an existing file goes through the approval flow.
         # It runs before code generation, because "create a new file"
@@ -466,13 +544,6 @@ class JARVIS:
 
             if monitor_reply is not None:
                 return monitor_reply
-
-        # Window commands are answered locally and never reach the LLM.
-        if self.windows is not None:
-            window_reply = self.windows.handle(message)
-
-            if window_reply is not None:
-                return window_reply
 
         # "Which model are you using?" reads the real configuration.
         if getattr(self, "model_info", None) is not None:
@@ -508,6 +579,13 @@ class JARVIS:
 
             if location_reply is not None:
                 return location_reply
+
+        # "open that folder" uses the path the user named last. This runs
+        # before the parser, which cannot resolve the word "that".
+        folder_reply = self._open_recent_folder(message)
+
+        if folder_reply is not None:
+            return folder_reply
 
         # File commands are answered locally and never reach the LLM.
         if self.files is not None:
@@ -557,9 +635,13 @@ class JARVIS:
 
         try:
 
-            response = self.llm.generate(
-                self.conversation
-            )
+            response = str(self.llm.generate(self.conversation) or "")
+
+            # This branch did not run a tool or a computer controller. A
+            # sentence that says a file or folder action happened is false,
+            # so replace it with an honest answer.
+            if claims_unperformed_action(response):
+                response = HONEST_ACTION_REPLY
 
             self.conversation.append({
                 "role": "assistant",
@@ -575,8 +657,75 @@ class JARVIS:
 
             raise
 
+    def _remember_path(self, message):
+        """Keep the last absolute path the user typed."""
+
+        matches = WINDOWS_PATH.findall(str(message or ""))
+
+        if not matches:
+            return
+
+        candidate = matches[-1].rstrip(".,;:!?*`'\")]}>")
+
+        if candidate:
+            self._last_path = candidate
+
+    def _recent_path(self):
+        """The last path from a user message, or None."""
+
+        if self._last_path:
+            return self._last_path
+
+        for item in reversed(list(self.conversation[1:])):
+            if item.get("role") != "user":
+                continue
+
+            matches = WINDOWS_PATH.findall(str(item.get("content", "")))
+
+            if matches:
+                self._last_path = matches[-1].rstrip(".,;:!?*`'\")]}>")
+                return self._last_path
+
+        return None
+
+    def _open_recent_folder(self, message):
+        """Open the folder the user just called "that folder"."""
+
+        text = " ".join(str(message or "").split())
+
+        if not FOLLOW_FOLDER.match(text):
+            return None
+
+        path = self._recent_path()
+
+        if not path:
+            return None
+
+        target = Path(path).expanduser()
+
+        if not target.exists():
+            return f"I did not open it: {path} does not exist."
+
+        if not target.is_dir():
+            return f"I did not open it: {path} is a file, not a folder."
+
+        manager = getattr(self.files, "files", None)
+
+        if manager is None:
+            return None
+
+        try:
+            result = manager.open(target)
+        except FileAccessError as error:
+            return f"I did not open it. {error}"
+        except OSError:
+            return "I did not open it. Windows refused the request."
+
+        return result.message
+
     def reset(self):
 
+        self._last_path = None
         self.language = default_language()
 
         self.conversation = [

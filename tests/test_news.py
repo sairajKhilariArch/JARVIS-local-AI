@@ -67,10 +67,14 @@ ATOM = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+FIXTURE_TIME = datetime.now(timezone.utc) - timedelta(hours=2)
+
+
 def make_article(title, url, **kwargs):
     defaults = {
         "summary": "A short summary.",
-        "published": datetime(2026, 12, 8, 10, 0, tzinfo=timezone.utc),
+        # Keep fixtures inside the 72-hour news window whenever the suite runs.
+        "published": FIXTURE_TIME,
         "publisher": "Example Times",
     }
     defaults.update(kwargs)
@@ -371,7 +375,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(result["articles"]), 2)
         self.assertEqual(llm.messages[0]["role"], "system")
         self.assertIn("First headline", llm.messages[1]["content"])
-        self.assertIn("8 December, 10:00", llm.messages[1]["content"])
+        self.assertIn(format_date(FIXTURE_TIME), llm.messages[1]["content"])
 
     def test_undated_item_is_marked_in_the_prompt(self):
         llm = FakeLLM()

@@ -364,6 +364,18 @@ QPushButton#iconButton:hover {
     border: 1px solid $border_soft;
     color: $text;
 }
+QPushButton#copyButton {
+    background: transparent;
+    border: 1px solid transparent;
+    color: $subtle;
+    font-size: 9px;
+    padding: 1px 6px;
+}
+QPushButton#copyButton:hover {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    color: $text;
+}
 QLineEdit, QPlainTextEdit {
     background: $panel;
     color: $text;

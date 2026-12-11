@@ -148,17 +148,21 @@ The desktop application puts text and voice in one window.
 - Press **Speak** or say **Hey Jarvis** to talk. Your speech becomes a user
   message and JARVIS replies with the Piper voice.
 - Text and voice use the same assistant, the same history and the same tools.
-- Use the sidebar to search, rename, delete or start conversations.
+- The sidebar shows recent conversations above Settings and Access. Use it
+  to search, rename, delete or start conversations.
 - Multi-step control works, for example "open VS Code and type hello
   world". The window is focused and checked before typing.
 - Say "write a Snake game in the open file" to change the file shown in
   VS Code. JARVIS proposes the change and saves it after you say "apply".
 - Tool cards appear only after the tool executor reports a real result.
-- The right panel shows the real status of LM Studio, the microphone,
-  Whisper, Piper and the tool system.
-- Settings show the model address, test the LM Studio connection, and set
-  the microphone, the voice output mode, the wake word, computer control and
-  the look of the window.
+- File requests go to the file tools. JARVIS never says a file was created
+  or a folder was opened unless the tool reports that result.
+- The right panel shows live status, the loaded model, the microphone name,
+  the reply mode and the last real tool action.
+- Settings are split into General, AI, Voice, Computer, Access and About.
+  The Access page shows each folder and its path in plain words, with Read
+  and Change switches.
+- Assistant replies are Markdown, can be selected, and have a Copy button.
 
 Start the app with:
 

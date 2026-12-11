@@ -703,6 +703,53 @@ class JarvisIntegrationTests(FileTestCase):
 
         self.assertEqual(len(jarvis.conversation), 3)
 
+    def test_plain_answer_cannot_claim_a_file_action(self):
+        from app.assistant import HONEST_ACTION_REPLY
+
+        jarvis = self.make_jarvis()
+        jarvis.tool_system = None
+        jarvis.llm.generate.return_value = (
+            "Created file C:\\temp\\main.rs with content:\n```rust\n"
+            "fn main() {}\n```\nThe file is ready."
+        )
+
+        reply = jarvis.ask("all good")
+
+        self.assertEqual(reply, HONEST_ACTION_REPLY)
+        self.assertIn("have not done that", reply.lower())
+
+    def test_make_a_file_is_not_read_as_a_folder_command(self):
+        from computer_control.file_commands import parse_file_command
+
+        self.assertIsNone(
+            parse_file_command("make a main.rs file in rust folder")
+        )
+
+    def test_oppen_typo_is_an_open_command(self):
+        from computer_control.file_commands import parse_file_command
+
+        command = parse_file_command("oppen that folder")
+
+        self.assertIsNotNone(command)
+        self.assertEqual(command["action"], "open")
+
+    def test_a_file_request_opens_the_tool_gate(self):
+        from app.assistant import tools_gate
+
+        self.assertTrue(
+            tools_gate("make a x o game and put that file in documents")
+        )
+        self.assertFalse(tools_gate("what is Python?"))
+
+    def test_open_that_folder_uses_the_last_path(self):
+        jarvis = self.make_jarvis()
+        jarvis.ask(f"my folder is {self.documents}")
+
+        reply = jarvis.ask("oppen that folder")
+
+        self.assertEqual(reply, "Opening Documents.")
+        self.assertEqual(self.opener.opened[-1], self.documents)
+
 
 class SettingsTests(unittest.TestCase):
     def test_allowed_directories_are_configured(self):

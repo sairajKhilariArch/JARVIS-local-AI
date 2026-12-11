@@ -341,13 +341,13 @@ JARVIS-local-AI/
 │   ├── text_ui.py
 │   ├── voice_assistant.py
 │   └── ui/
-│       ├── window.py
-│       ├── settings_dialog.py
+│       ├── qt_window.py
+│       ├── qt_settings.py
+│       ├── qt_theme.py
+│       ├── qt_render.py
 │       ├── services.py
 │       ├── store.py
-│       ├── prefs.py
-│       ├── render.py
-│       └── theme.py
+│       └── prefs.py
 │
 ├── computer_control/
 │   ├── clipboard and file operations
@@ -514,15 +514,18 @@ computer-control action works; verify each capability separately.
 
 The desktop package is `app/ui/`:
 
-| File | Purpose |
-| --- | --- |
-| `window.py` | Main window: sidebar, chat, tool cards, input row, status panel, event loop |
-| `settings_dialog.py` | Settings: model test, microphone list, voice mode, wake word, computer control, theme |
-| `services.py` | `DesktopService` (one assistant, one store), `VoiceService`, `WakeWordListener`, status probes |
-| `store.py` | `ConversationStore`, JSON persistence in `memory/conversations.json` |
-| `prefs.py` | Interface preferences in `memory/ui_preferences.json` |
-| `render.py` | Markdown and code-block rendering with Copy buttons |
-| `theme.py` | Dark palettes and fonts |
+| File             | Purpose                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `qt_window.py`   | PySide6 main window: sidebar history, chat, input row, activity panel, event loop                    |
+| `qt_settings.py` | PySide6 settings: General, AI, Voice, Computer, Access and About pages                               |
+| `qt_theme.py`    | Dark palettes, fonts and the Qt stylesheet                                                           |
+| `qt_render.py`   | Markdown and code-block rendering for chat bubbles                                                   |
+| `services.py`    | `DesktopService` (one assistant, one store), `VoiceService`, `WakeWordListener`, status probes      |
+| `store.py`       | `ConversationStore`, JSON persistence in `memory/conversations.json`                                 |
+| `prefs.py`       | Interface preferences in `memory/ui_preferences.json`                                                |
+
+`window.py`, `settings_dialog.py`, `theme.py` and `render.py` are the older Tk
+files. `python -m app.main` does not use them.
 
 Behaviour that matters:
 
@@ -533,8 +536,15 @@ Behaviour that matters:
   conversation when opened. Rename and delete need the current selection;
   delete asks for confirmation.
 - **Real tool cards only.** The window polls `ToolAuditLog` while an answer
-  runs. A card is drawn only from a real audit record. Confirmation prompts
-  from the executor are not bypassed.
+  runs. A card and the activity panel are updated only from a real audit
+  record. Confirmation prompts from the executor are not bypassed.
+- **No unverified success.** A plain language-model answer cannot claim that
+  a file or folder action happened. File requests use the file tools; if no
+  tool result exists, the window says the action was not done.
+- **Folder follow-ups.** "Open that folder" reuses the last absolute path
+  the user named, and the request is checked against Settings > Access.
+- **Clear access settings.** The Access table shows each folder, its full
+  path, a Read switch, a Change switch and whether the path is available.
 - **Voice.** The microphone records in a worker thread. Whisper and Piper
   load on first use. `Stop` stops recording, playback or generation,
   whichever is active. `Stop voice` in the status panel stops playback.
@@ -546,9 +556,9 @@ Behaviour that matters:
 - **Shutdown.** Closing the window stops the wake listener, recording and
   playback, and closes the assistant.
 
-The automated tests are in `tests/test_desktop_app.py`. They use fake audio,
-fake microphones and a fake assistant, and skip the Tk smoke test when no
-display exists.
+The automated UI tests are in `tests/test_qt_app.py`. They use fake audio,
+fake microphones and a fake assistant. File-tool and false-claim tests are in
+`tests/test_file_management.py`; they use temporary folders only.
 
 ### 13.2 Request path repair
 
@@ -574,16 +584,14 @@ What was disconnected before, and what now connects it:
   `focus_application` tool; the second becomes `type_text_in_application`
   with the same application. The focus is checked again immediately before
   typing, so keys never go to an unknown window.
-- **Active window question.** `WindowController` answers `which window is
-  active?` from `GetForegroundWindow`, the same backend used for focus.
+- **Active window question.** `WindowController` answers `which window is active?` from `GetForegroundWindow`, the same backend used for focus.
 - **Tool loops.** `ToolPipeline` remembers the exact tool and arguments it
   has run. The same call is never repeated; a repeated request ends the
   loop and the real result is used for the answer.
 - **Ordinary conversation.** `TaskController` no longer claims every
   sentence that starts with a verb. An action it cannot do is refused;
   everything else falls through to the language model. The tool gate now
-  needs both an action word and a control target, so `What type of file is
-  this?` is not sent to the tool chooser.
+  needs both an action word and a control target, so `What type of file is this?` is not sent to the tool chooser.
 - **The file open in the editor.** `development/active_editor.py` reads the
   VS Code window title, finds the file name, and resolves it only inside the
   allowed project folders. `ModificationController` uses it when the request
@@ -638,25 +646,25 @@ Record the actual test command and result. Do not report a test as passing if it
 
 This table reflects the project information and source inspection available when this document was prepared. It is deliberately conservative: the presence of a folder or module does not prove that every user-facing workflow is finished.
 
-| Area                          | Status                                            | Notes                                                                    |
-| ----------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
-| Python assistant entry points | Implemented                                       | `python -m app.main` is the primary desktop entry point                 |
-| Desktop application (text + voice) | Implemented; runtime verification required    | `app/ui/`; one assistant, one history; automated tests fake audio       |
-| LM Studio client              | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
-| Speech recognition            | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
-| Piper speech output           | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
-| Wake-word detection           | Implemented; runtime verification required        | OpenWakeWord integration is present                                      |
-| Audio recording/playback      | Implemented; device verification required         | Audio packages and speech modules are present                            |
-| Clipboard operations          | Implemented; behavior verification required       | Computer-control modules exist                                           |
-| File operations               | Implemented; behavior verification required       | Computer-control modules exist                                           |
-| Window/application controls   | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
-| System audio controls         | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
-| News service                  | Present; end-to-end verification required         | `news/` package exists                                                 |
-| Weather service               | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                   |
-| Web search service            | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`               |
-| Persistent assistant memory   | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
-| Full autonomous task planning | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
-| Cross-platform support        | Not established                                   | Current documentation focuses on Windows                                 |
+| Area                               | Status                                            | Notes                                                                    |
+| ---------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
+| Python assistant entry points      | Implemented                                       | `python -m app.main` is the primary desktop entry point                |
+| Desktop application (text + voice) | Implemented; runtime verification required        | `app/ui/`; one assistant, one history; automated tests fake audio      |
+| LM Studio client                   | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
+| Speech recognition                 | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
+| Piper speech output                | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
+| Wake-word detection                | Implemented; runtime verification required        | OpenWakeWord integration is present                                      |
+| Audio recording/playback           | Implemented; device verification required         | Audio packages and speech modules are present                            |
+| Clipboard operations               | Implemented; behavior verification required       | Computer-control modules exist                                           |
+| File operations                    | Implemented; behavior verification required       | Computer-control modules exist                                           |
+| Window/application controls        | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
+| System audio controls              | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
+| News service                       | Present; end-to-end verification required         | `news/` package exists                                                 |
+| Weather service                    | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                  |
+| Web search service                 | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`             |
+| Persistent assistant memory        | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
+| Full autonomous task planning      | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
+| Cross-platform support             | Not established                                   | Current documentation focuses on Windows                                 |
 
 **Status meanings**
 
@@ -790,11 +798,10 @@ JARVIS can turn a spoken or typed instruction into one source file for review. I
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `development/generator.py` | Language detection, project context, prompt, answer checks |
-| `development/code_commands.py` | Command parsing and the review reply text |
-| `tests/test_code_generation.py` | Automated tests with a fake model |
+| File                             | Role                                                       |
+| -------------------------------- | ---------------------------------------------------------- |
+| `development/generator.py`     | Language detection, project context, prompt, answer checks |
+| `development/code_commands.py` | Command parsing and the review reply texthello             |
 
 ### How it works
 
@@ -827,24 +834,24 @@ write a python script for data checks in the project at C:\work\demo
 
 The engine returns a `CodeResult` with these fields:
 
-| Field | Meaning |
-| --- | --- |
-| `code` | The generated source text |
-| `language` | Detected or requested language |
-| `filename` | One safe file name, with the right suffix |
-| `destination` | Folder inside the project (`src` or `.`) |
-| `explanation` | Short note from the model |
-| `dependencies` | Packages the code needs, if any |
-| `assumptions` | Uncertain points the user should check |
-| `project` / `context_files` | Project name and files that were read |
-| `warning` | Reminder that nothing was written or run |
+| Field                           | Meaning                                      |
+| ------------------------------- | -------------------------------------------- |
+| `code`                        | The generated source text                    |
+| `language`                    | Detected or requested language               |
+| `filename`                    | One safe file name, with the right suffix    |
+| `destination`                 | Folder inside the project (`src` or `.`) |
+| `explanation`                 | Short note from the model                    |
+| `dependencies`                | Packages the code needs, if any              |
+| `assumptions`                 | Uncertain points the user should check       |
+| `project` / `context_files` | Project name and files that were read        |
+| `warning`                     | Reminder that nothing was written or run     |
 
 ### Settings
 
-| Setting | Meaning |
-| --- | --- |
-| `CODE_GENERATION_ENABLED` | Turns the feature on or off |
-| `PROJECT_CODE_CONTEXT_FILES` | How many project files are sent |
+| Setting                        | Meaning                             |
+| ------------------------------ | ----------------------------------- |
+| `CODE_GENERATION_ENABLED`    | Turns the feature on or off         |
+| `PROJECT_CODE_CONTEXT_FILES` | How many project files are sent     |
 | `PROJECT_CODE_CONTEXT_CHARS` | How much file text is sent in total |
 
 ### Limitations
@@ -863,13 +870,13 @@ JARVIS can change one project file at a time. It never writes without a clear ap
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `development/proposals.py` | The proposal object, the unified diff and the review text |
-| `development/modifier.py` | Target check, model prompt, apply, rollback, history |
-| `development/file_edit.py` | Safe read, atomic write, backups and the history file |
-| `development/modification_commands.py` | Command parsing and the approval state |
-| `tests/test_code_modification.py` | Automated tests with a fake model |
+| File                                     | Role                                                      |
+| ---------------------------------------- | --------------------------------------------------------- |
+| `development/proposals.py`             | The proposal object, the unified diff and the review text |
+| `development/modifier.py`              | Target check, model prompt, apply, rollback, history      |
+| `development/file_edit.py`             | Safe read, atomic write, backups and the history file     |
+| `development/modification_commands.py` | Command parsing and the approval state                    |
+| `tests/test_code_modification.py`      | Automated tests with a fake model                         |
 
 ### How a proposal works
 
@@ -881,9 +888,9 @@ JARVIS can change one project file at a time. It never writes without a clear ap
 
 ### How approval works
 
-- Apply: "apply", "approve it", "apply the change", "apply <proposal id>".
+- Apply: "apply", "approve it", "apply the change", "apply <proposal id></proposal>".
 - Reject: "reject", "discard it", "no, cancel".
-- Revision: "revise: <new wish>". The old proposal is dropped and a new one is made.
+- Revision: "revise: <new wish></new>". The old proposal is dropped and a new one is made.
 - Silence, plain "yes" and unrelated sentences are not approval. The proposal stays open.
 - Only the waiting proposal can be applied. A different id is refused.
 - If the file changed after the proposal was made, the proposal is stale. JARVIS refuses it and asks for a new request.
@@ -903,7 +910,7 @@ One folder per change, inside `MODIFICATION_BACKUP_DIR` (default `.jarvis_backup
 
 ### How rollback works
 
-Say "rollback app/calculator.py" or "restore app/calculator.py from backup <id>". JARVIS:
+Say "rollback app/calculator.py" or "restore app/calculator.py from backup <id></id>". JARVIS:
 
 1. Finds the newest backup for that file.
 2. Checks that the file still matches the version it wrote. If the file has newer work, it refuses and keeps the newer file.
@@ -936,13 +943,13 @@ A workflow connects the existing engines into one ordered task. It is an orchest
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `development/workflow.py` | Workflow state, stage names and the state text |
-| `development/workflow_plan.py` | Turns a request into a plan: intent, project, file, risks |
-| `development/workflow_engine.py` | Runs the stages, stops for approval, applies, verifies |
-| `development/workflow_commands.py` | Command parsing and the reply text |
-| `tests/test_workflow.py` | Automated tests with a fake model |
+| File                                 | Role                                                      |
+| ------------------------------------ | --------------------------------------------------------- |
+| `development/workflow.py`          | Workflow state, stage names and the state text            |
+| `development/workflow_plan.py`     | Turns a request into a plan: intent, project, file, risks |
+| `development/workflow_engine.py`   | Runs the stages, stops for approval, applies, verifies    |
+| `development/workflow_commands.py` | Command parsing and the reply text                        |
+| `tests/test_workflow.py`           | Automated tests with a fake model                         |
 
 ### Stages
 
@@ -1022,14 +1029,14 @@ After a change is applied, JARVIS checks the new file and offers to run the proj
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `development/validation.py` | Static checks: syntax, imports, risky calls, structure, secrets |
-| `development/test_discovery.py` | Test files and a fixed test command |
-| `development/sandbox.py` | Sandbox detection, project copy, Docker arguments |
-| `development/test_runner.py` | Approval check, safe run, output parsing |
-| `development/validation_report.py` | Check and test report objects |
-| `tests/test_validation.py` | Automated tests with mocks |
+| File                                 | Role                                                            |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `development/validation.py`        | Static checks: syntax, imports, risky calls, structure, secrets |
+| `development/test_discovery.py`    | Test files and a fixed test command                             |
+| `development/sandbox.py`           | Sandbox detection, project copy, Docker arguments               |
+| `development/test_runner.py`       | Approval check, safe run, output parsing                        |
+| `development/validation_report.py` | Check and test report objects                                   |
+| `tests/test_validation.py`         | Automated tests with mocks                                      |
 
 ### Static checks
 
@@ -1042,12 +1049,12 @@ After a change is applied, JARVIS checks the new file and offers to run the proj
 
 ### Supported test frameworks
 
-| Project | Framework | Support |
-| --- | --- | --- |
-| Python with a `tests` folder | `unittest` | Runs in the sandbox |
-| Python with pytest configuration | `pytest` | Runs if the image has pytest |
-| Node, Rust, Go | npm, cargo, go | Found but not run |
-| Anything else | none | Not tested |
+| Project                          | Framework      | Support                      |
+| -------------------------------- | -------------- | ---------------------------- |
+| Python with a `tests` folder   | `unittest`   | Runs in the sandbox          |
+| Python with pytest configuration | `pytest`     | Runs if the image has pytest |
+| Node, Rust, Go                   | npm, cargo, go | Found but not run            |
+| Anything else                    | none           | Not tested                   |
 
 A command is used only from a fixed allowlist: `python -m unittest ...` or `python -m pytest ...`. A command from a model or from a project file is never used.
 
@@ -1090,12 +1097,12 @@ Every development task is saved in a small local database. The history answers q
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `development/task_history.py` | SQLite store: schema, writes, retrieval, cleanup |
-| `development/history_commands.py` | Command parser and history answers |
-| `development/workflow_engine.py` | Saves each stage while a workflow runs |
-| `tests/test_task_history.py` | Automated tests with a temporary database |
+| File                                | Role                                             |
+| ----------------------------------- | ------------------------------------------------ |
+| `development/task_history.py`     | SQLite store: schema, writes, retrieval, cleanup |
+| `development/history_commands.py` | Command parser and history answers               |
+| `development/workflow_engine.py`  | Saves each stage while a workflow runs           |
+| `tests/test_task_history.py`      | Automated tests with a temporary database        |
 
 ### Database
 
@@ -1110,15 +1117,15 @@ All queries use parameters, never string building. The schema is created or migr
 
 ### Statuses
 
-| Status | Meaning |
-| --- | --- |
-| `created` | The task was accepted. |
-| `planned` | A plan exists and no change was made. |
-| `in_progress` | A change was applied or tests are pending. |
-| `waiting_for_approval` | JARVIS waits for your approval. |
-| `completed` | The work finished. |
-| `failed` | A step failed. |
-| `cancelled` | You rejected or cancelled the task. |
+| Status                   | Meaning                                    |
+| ------------------------ | ------------------------------------------ |
+| `created`              | The task was accepted.                     |
+| `planned`              | A plan exists and no change was made.      |
+| `in_progress`          | A change was applied or tests are pending. |
+| `waiting_for_approval` | JARVIS waits for your approval.            |
+| `completed`            | The work finished.                         |
+| `failed`               | A step failed.                             |
+| `cancelled`            | You rejected or cancelled the task.        |
 
 A workflow status is mapped to one of these statuses when it is saved. A `rejected` or `cancelled` workflow becomes `cancelled`. A workflow that waits for test approval stays `in_progress`.
 
@@ -1130,17 +1137,17 @@ What is never saved: source code, full file contents, credentials, tokens, priva
 
 ### Retrieval commands
 
-| You say | JARVIS shows |
-| --- | --- |
-| "show development history" | The recent tasks |
-| "show unfinished development tasks" | Tasks that did not finish |
-| "what did we change in this project" | Files changed by the last task |
-| "what errors occurred" | Errors and warnings of the last task |
-| "what modifications were approved" | Approved changes |
-| "what remains to be completed" | Pending stages |
-| "show task 1a2b3c4d" | One task in full |
-| "continue my previous development task" | Starts a new workflow for the old request |
-| "delete task 1a2b3c4d" | Removes the record after a confirmation text |
+| You say                                 | JARVIS shows                                 |
+| --------------------------------------- | -------------------------------------------- |
+| "show development history"              | The recent tasks                             |
+| "show unfinished development tasks"     | Tasks that did not finish                    |
+| "what did we change in this project"    | Files changed by the last task               |
+| "what errors occurred"                  | Errors and warnings of the last task         |
+| "what modifications were approved"      | Approved changes                             |
+| "what remains to be completed"          | Pending stages                               |
+| "show task 1a2b3c4d"                    | One task in full                             |
+| "continue my previous development task" | Starts a new workflow for the old request    |
+| "delete task 1a2b3c4d"                  | Removes the record after a confirmation text |
 
 You can also find tasks by project, status, text, id, recent order and validation failures in the module API.
 
@@ -1174,16 +1181,16 @@ JARVIS now performs real Windows actions instead of saying it cannot. A spoken c
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `computer_control/mouse.py` | Move, click, double-click, scroll, read the pointer and screen size |
-| `computer_control/keyboard.py` | Type text, press one key, press a shortcut; key allowlist |
-| `computer_control/screen.py` | One screen capture on request, into the temp folder |
-| `computer_control/ocr.py` | Tesseract OCR: picture to text |
-| `computer_control/tools.py` | The tool allowlist, argument checks and dispatch |
-| `computer_control/control_commands.py` | Command rules, model tool choice, screen answers |
-| `computer_control/control_errors.py` | Safe control errors |
-| `tests/test_computer_control.py` | 107 tests with a fake mouse, keyboard, screen and OCR |
+| File                                     | Role                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------- |
+| `computer_control/mouse.py`            | Move, click, double-click, scroll, read the pointer and screen size |
+| `computer_control/keyboard.py`         | Type text, press one key, press a shortcut; key allowlist           |
+| `computer_control/screen.py`           | One screen capture on request, into the temp folder                 |
+| `computer_control/ocr.py`              | Tesseract OCR: picture to text                                      |
+| `computer_control/tools.py`            | The tool allowlist, argument checks and dispatch                    |
+| `computer_control/control_commands.py` | Command rules, model tool choice, screen answers                    |
+| `computer_control/control_errors.py`   | Safe control errors                                                 |
+| `tests/test_computer_control.py`       | 107 tests with a fake mouse, keyboard, screen and OCR               |
 
 ### How a request becomes an action
 
@@ -1198,18 +1205,18 @@ A screen question captures one picture, reads its text with OCR, deletes the pic
 
 ### Tools
 
-| Tool | Arguments | Action |
-| --- | --- | --- |
-| `move_mouse` | x, y | Move the pointer |
-| `move_mouse_to_corner` | corner | Move to top right, top left, bottom right, bottom left or center |
-| `click_mouse` | x?, y?, button?, clicks? | Click, right-click or double-click |
-| `scroll` | direction, amount? | Scroll up or down |
-| `mouse_position` | none | Read the pointer position |
-| `screen_size` | none | Read the screen size |
-| `type_text` | text | Type text into the focused window |
-| `press_key` | key | Press one key |
-| `hotkey` | keys | Press a shortcut |
-| `read_screen` | all_screens? | Capture once and read the text |
+| Tool                     | Arguments                | Action                                                           |
+| ------------------------ | ------------------------ | ---------------------------------------------------------------- |
+| `move_mouse`           | x, y                     | Move the pointer                                                 |
+| `move_mouse_to_corner` | corner                   | Move to top right, top left, bottom right, bottom left or center |
+| `click_mouse`          | x?, y?, button?, clicks? | Click, right-click or double-click                               |
+| `scroll`               | direction, amount?       | Scroll up or down                                                |
+| `mouse_position`       | none                     | Read the pointer position                                        |
+| `screen_size`          | none                     | Read the screen size                                             |
+| `type_text`            | text                     | Type text into the focused window                                |
+| `press_key`            | key                      | Press one key                                                    |
+| `hotkey`               | keys                     | Press a shortcut                                                 |
+| `read_screen`          | all_screens?             | Capture once and read the text                                   |
 
 ### Safety
 
@@ -1263,11 +1270,11 @@ JARVIS has a typed conversation window as well as the voice pipeline. Both use t
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `app/text_chat.py` | Conversation for text mode: send, messages, reset, error text. No window code. |
-| `app/text_ui.py` | Tkinter window: chat view, input field, Send button, loading line, New conversation button |
-| `tests/test_text_mode.py` | 25 tests with a faked model |
+| File                        | Role                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `app/text_chat.py`        | Conversation for text mode: send, messages, reset, error text. No window code.             |
+| `app/text_ui.py`          | Tkinter window: chat view, input field, Send button, loading line, New conversation button |
+| `tests/test_text_mode.py` | 25 tests with a faked model                                                                |
 
 Tkinter is part of Python, so no new dependency is needed. `app/voice_assistant.py` is unchanged.
 
@@ -1326,18 +1333,18 @@ This step adds the foundation only. No new tool is registered yet, so the curren
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `tools/schema.py` | `Parameter` and argument checks: types, ranges, lengths, choices |
-| `tools/registry.py` | `Tool` and `ToolRegistry`: unique names, schemas, listing |
-| `tools/permissions.py` | `PermissionPolicy`: granted scopes and blocked tools |
-| `tools/audit.py` | `ToolAuditLog`: every call and error, with secrets removed |
-| `tools/executor.py` | `ToolExecutor` and `ToolResult`: the only door to a tool |
-| `tools/selection.py` | `ToolSelector`: native function calls and strict JSON |
-| `tools/pipeline.py` | `ToolPipeline`: choose, check, run, answer, loop limit |
-| `tests/test_tool_system.py` | 78 tests with mock tools and a faked model |
-| `app/llm_client.py` | New `chat()` method that can send the tool list |
-| `app/assistant.py` | One `tool_system` stage for text and voice |
+| File                          | Role                                                               |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `tools/schema.py`           | `Parameter` and argument checks: types, ranges, lengths, choices |
+| `tools/registry.py`         | `Tool` and `ToolRegistry`: unique names, schemas, listing      |
+| `tools/permissions.py`      | `PermissionPolicy`: granted scopes and blocked tools             |
+| `tools/audit.py`            | `ToolAuditLog`: every call and error, with secrets removed       |
+| `tools/executor.py`         | `ToolExecutor` and `ToolResult`: the only door to a tool       |
+| `tools/selection.py`        | `ToolSelector`: native function calls and strict JSON            |
+| `tools/pipeline.py`         | `ToolPipeline`: choose, check, run, answer, loop limit           |
+| `tests/test_tool_system.py` | 78 tests with mock tools and a faked model                         |
+| `app/llm_client.py`         | New `chat()` method that can send the tool list                  |
+| `app/assistant.py`          | One `tool_system` stage for text and voice                       |
 
 ### How Granite asks for a tool
 
@@ -1433,29 +1440,29 @@ Real mouse and keyboard control is now registered in the unified tool system. Ty
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `computer_control/toolset.py` | The 10 tools, built on `MouseControl` and `KeyboardControl` |
-| `computer_control/control_commands.py` | Direct phrases now run through the shared executor |
-| `app/assistant.py` | Builds the registry when the master switch is on |
-| `tools/registry.py` | New optional `confirm_if` check for a risky argument |
-| `tools/executor.py` | Uses `confirm_if` before a destructive tool runs |
-| `tests/test_mouse_keyboard_tools.py` | 54 tests with a fake mouse and keyboard |
+| File                                     | Role                                                            |
+| ---------------------------------------- | --------------------------------------------------------------- |
+| `computer_control/toolset.py`          | The 10 tools, built on `MouseControl` and `KeyboardControl` |
+| `computer_control/control_commands.py` | Direct phrases now run through the shared executor              |
+| `app/assistant.py`                     | Builds the registry when the master switch is on                |
+| `tools/registry.py`                    | New optional `confirm_if` check for a risky argument          |
+| `tools/executor.py`                    | Uses `confirm_if` before a destructive tool runs              |
+| `tests/test_mouse_keyboard_tools.py`   | 54 tests with a fake mouse and keyboard                         |
 
 ### The tools
 
-| Tool | Arguments | Action |
-| --- | --- | --- |
-| `move_mouse` | x, y (whole numbers, 0 to 100000) | Move the pointer; screen bounds are checked |
-| `click_mouse` | button? (left, right, middle; default left) | One click at the pointer |
-| `double_click` | button? (left, right, middle; default left) | Two clicks at the pointer |
-| `right_click` | none | One right click at the pointer |
-| `scroll_mouse` | direction (up, down), amount? (1 to 20; default 3) | Scroll the page |
-| `get_mouse_position` | none | Read the pointer position |
-| `get_screen_size` | none | Read the screen width and height |
-| `type_text` | text (1 to `CONTROL_MAX_TYPED_CHARS` characters) | Type into the focused window |
-| `press_key` | key (a name from the key list) | Press one key |
-| `press_shortcut` | keys (such as ctrl+c or alt+tab) | Press a shortcut |
+| Tool                   | Arguments                                          | Action                                      |
+| ---------------------- | -------------------------------------------------- | ------------------------------------------- |
+| `move_mouse`         | x, y (whole numbers, 0 to 100000)                  | Move the pointer; screen bounds are checked |
+| `click_mouse`        | button? (left, right, middle; default left)        | One click at the pointer                    |
+| `double_click`       | button? (left, right, middle; default left)        | Two clicks at the pointer                   |
+| `right_click`        | none                                               | One right click at the pointer              |
+| `scroll_mouse`       | direction (up, down), amount? (1 to 20; default 3) | Scroll the page                             |
+| `get_mouse_position` | none                                               | Read the pointer position                   |
+| `get_screen_size`    | none                                               | Read the screen width and height            |
+| `type_text`          | text (1 to `CONTROL_MAX_TYPED_CHARS` characters) | Type into the focused window                |
+| `press_key`          | key (a name from the key list)                     | Press one key                               |
+| `press_shortcut`     | keys (such as ctrl+c or alt+tab)                   | Press a shortcut                            |
 
 Every tool needs the `computer` permission. Coordinates outside the screen are refused before any Windows call. An unknown button, direction or key is refused. Text is limited. No tool runs a command, a script or a program.
 
@@ -1526,15 +1533,15 @@ JARVIS can take one picture of the screen and read its text. Everything runs on 
 
 ### Files
 
-| File | Role |
-| --- | --- |
-| `computer_control/screen_toolset.py` | The five screen and OCR tools, with the permission and consent checks |
-| `computer_control/screen.py` | One capture, one window capture, screen information, temp file cleanup |
-| `computer_control/ocr.py` | Tesseract OCR, structured text result |
-| `computer_control/control_commands.py` | Direct screen phrases now use the `extract_screen_text` tool |
-| `app/assistant.py` | Registers the screen tools when `SCREEN_CAPTURE_ENABLED` is on |
-| `tools/pipeline.py` | Sends the OCR text in the tool data to the model |
-| `tests/test_screen_tools.py` | 40 tests with a fake screen and a fake OCR reader |
+| File                                     | Role                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| `computer_control/screen_toolset.py`   | The five screen and OCR tools, with the permission and consent checks  |
+| `computer_control/screen.py`           | One capture, one window capture, screen information, temp file cleanup |
+| `computer_control/ocr.py`              | Tesseract OCR, structured text result                                  |
+| `computer_control/control_commands.py` | Direct screen phrases now use the `extract_screen_text` tool         |
+| `app/assistant.py`                     | Registers the screen tools when `SCREEN_CAPTURE_ENABLED` is on       |
+| `tools/pipeline.py`                    | Sends the OCR text in the tool data to the model                       |
+| `tests/test_screen_tools.py`           | 40 tests with a fake screen and a fake OCR reader                      |
 
 ### OCR engine
 
@@ -1544,13 +1551,13 @@ Tesseract reads letters and numbers. It does not see pictures, colours, icons, b
 
 ### The tools
 
-| Tool | Arguments | Action |
-| --- | --- | --- |
-| `capture_screen` | none | One capture of the main screen; the picture is deleted at once and no text is read |
-| `capture_active_window` | none | One capture of the window in front; best effort; deleted at once |
-| `get_screen_information` | none | Size of the main screen and number of displays; no capture |
-| `extract_screen_text` | none | One capture, OCR, then delete; returns the text in the tool data |
-| `extract_text_from_image` | image (a path) | OCR one local image file |
+| Tool                        | Arguments      | Action                                                                             |
+| --------------------------- | -------------- | ---------------------------------------------------------------------------------- |
+| `capture_screen`          | none           | One capture of the main screen; the picture is deleted at once and no text is read |
+| `capture_active_window`   | none           | One capture of the window in front; best effort; deleted at once                   |
+| `get_screen_information`  | none           | Size of the main screen and number of displays; no capture                         |
+| `extract_screen_text`     | none           | One capture, OCR, then delete; returns the text in the tool data                   |
+| `extract_text_from_image` | image (a path) | OCR one local image file                                                           |
 
 Every tool needs the `screen` permission. A capture tool also asks for a spoken `confirm` the first time in a session.
 
@@ -1630,21 +1637,21 @@ paid plan are needed for normal, non-commercial use.
 ### Provider
 
 - Geocoding: `https://geocoding-api.open-meteo.com/v1/search` resolves a name
-to a city, region, country and coordinates.
+  to a city, region, country and coordinates.
 - Forecast: `https://api.open-meteo.com/v1/forecast` returns the current
-conditions and the daily forecast in Celsius, kilometres per hour, percent and
-millimetres.
+  conditions and the daily forecast in Celsius, kilometres per hour, percent and
+  millimetres.
 - Every request has a timeout (`WEATHER_TIMEOUT`, 10 seconds by default).
 - Nothing is hardcoded: no fixed locations and no fixed weather values.
 - A cached or missing value is never shown as live. If the provider does not
-send a field, the field stays out of the answer.
+  send a field, the field stays out of the answer.
 
 ### Available tools
 
-| Tool | Parameters | Returns |
-|------|------------|---------|
-| `get_current_weather` | `location` (string, 1-80 characters) | Temperature, apparent temperature, condition, humidity, wind speed and observation time |
-| `get_weather_forecast` | `location`, `days` (integer, 1 to `WEATHER_FORECAST_DAYS`, default 3) | Daily minimum and maximum temperature, condition, rain probability and date |
+| Tool                     | Parameters                                                                  | Returns                                                                                 |
+| ------------------------ | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `get_current_weather`  | `location` (string, 1-80 characters)                                      | Temperature, apparent temperature, condition, humidity, wind speed and observation time |
+| `get_weather_forecast` | `location`, `days` (integer, 1 to `WEATHER_FORECAST_DAYS`, default 3) | Daily minimum and maximum temperature, condition, rain probability and date             |
 
 Both tools use the permission scope `weather`. `TOOL_PERMISSIONS` includes it,
 so the tools are granted by default. The forecast length is limited to the
@@ -1668,27 +1675,27 @@ the same assistant, so both reach the same tools.
 ### Location handling
 
 - A name is resolved through geocoding. The reply names the resolved city,
-region and country, for example `Vadodara, Gujarat, India`.
+  region and country, for example `Vadodara, Gujarat, India`.
 - When several places share the name and none is clearly larger, JARVIS lists
-up to three choices and asks which one is meant. It never picks an unrelated
-place.
+  up to three choices and asks which one is meant. It never picks an unrelated
+  place.
 - A larger city wins only when its population is clearly above the others
-(`WEATHER_AMBIGUITY_RATIO`, 3.0 by default).
+  (`WEATHER_AMBIGUITY_RATIO`, 3.0 by default).
 - An unknown name gives a plain "I could not find the place ..." message.
 - With no name in the question, `WEATHER_DEFAULT_LOCATION` is used when it is
-set.
+  set.
 
 ### Error handling
 
 - No internet or a blocked request: "I could not reach the weather service.
-Please check your connection."
+  Please check your connection."
 - Timeout: the message says the service took too long.
 - Provider error or unreadable answer: the status or parse problem is stated.
 - Unknown place and ambiguous place: as above, with no forecast request made.
 - Invalid `days` (0, 6, text): the executor rejects the call before any network
-request.
+  request.
 - Current conditions always show the observation time; the forecast always
-shows its dates and is labelled as a forecast.
+  shows its dates and is labelled as a forecast.
 
 Example current reply:
 
@@ -1721,14 +1728,14 @@ and registration, plus text and voice integration.
 1. Make sure the computer is online and `WEATHER_ENABLED` is true.
 2. Start JARVIS in text mode: `.venv/Scripts/python.exe -m app.text_chat`.
 3. Ask: "What's the temperature in Vadodara?" The reply names the place and
-the observation time.
+   the observation time.
 4. Ask: "What is the 3 day forecast for Vadodara?" The reply lists each date
-with minimum and maximum temperature and rain probability.
+   with minimum and maximum temperature and rain probability.
 5. Ask about a tiny place name shared by several towns: JARVIS asks which one
-is meant.
+   is meant.
 6. Ask for a place that does not exist: JARVIS says it could not find it.
 7. Disconnect the network and ask again: JARVIS reports the connection
-problem instead of old data.
+   problem instead of old data.
 8. Repeat step 3 in voice mode: the same answer is spoken.
 
 ### Limits
@@ -1736,9 +1743,9 @@ problem instead of old data.
 - Only the provider range of 5 days is available.
 - Units are fixed to Celsius, kilometres per hour, percent and millimetres.
 - Weather replies are in English, like the rest of the assistant's fixed
-answers.
+  answers.
 - A direct weather sentence answers from the tool message without an extra
-model call; other wording gets a Granite explanation.
+  model call; other wording gets a Granite explanation.
 - No history, alerts or air quality are included in this step.
 
 ---
@@ -1751,13 +1758,13 @@ tool registry and executor as every other tool.
 ### Search provider
 
 - Default: Tavily Search API (`https://api.tavily.com/search`). It has a
-free tier with no card, clear terms, and it returns titles, links, snippets
-and publication dates.
+  free tier with no card, clear terms, and it returns titles, links, snippets
+  and publication dates.
 - Alternate: Brave Search API (`https://api.search.brave.com/res/v1/web/search`),
-which also has a free tier.
+  which also has a free tier.
 - The old DuckDuckGo HTML reader is kept only when it is chosen on purpose
-(`WEB_SEARCH_PROVIDER = "duckduckgo"`). It is not the default, because its
-page is not an API and scraping it can break the site's terms.
+  (`WEB_SEARCH_PROVIDER = "duckduckgo"`). It is not the default, because its
+  page is not an API and scraping it can break the site's terms.
 
 Provider code lives in `websearch/provider.py`. The assistant only sees the
 `SearchProvider` interface.
@@ -1784,11 +1791,11 @@ Settings: `WEB_SEARCH_ENABLED`, `WEB_SEARCH_PROVIDER`,
 
 ### Registered tools
 
-| Tool | Parameters | Returns |
-|------|------------|---------|
-| `search_web` | `query` (2-300 characters), `max_results` (1-10, default 5) | Titles, links, snippets and publication dates, plus the retrieval time |
-| `fetch_webpage` | `url` (10-2048 characters, http or https) | Page title, readable text, final address and a shortened flag |
-| `summarize_webpage` | `url` | A short local-model summary with the source link |
+| Tool                  | Parameters                                                      | Returns                                                                |
+| --------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `search_web`        | `query` (2-300 characters), `max_results` (1-10, default 5) | Titles, links, snippets and publication dates, plus the retrieval time |
+| `fetch_webpage`     | `url` (10-2048 characters, http or https)                     | Page title, readable text, final address and a shortened flag          |
+| `summarize_webpage` | `url`                                                         | A short local-model summary with the source link                       |
 
 All three use the permission scope `web`, which is in `TOOL_PERMISSIONS`.
 
@@ -1809,23 +1816,23 @@ presents old or cached results as a live search.
 ### Security restrictions
 
 - Only `http` and `https` links are opened. Ports other than 80 and 443 are
-refused.
+  refused.
 - `localhost`, `*.local`, `*.internal`, `*.home.arpa`, loopback, private,
-link-local, multicast and other non-global addresses are blocked, including
-IPv4-mapped IPv6 forms.
+  link-local, multicast and other non-global addresses are blocked, including
+  IPv4-mapped IPv6 forms.
 - A host name is resolved before download and every address must be public.
 - Every redirect is checked again before it is followed; at most
-`WEB_PAGE_MAX_REDIRECTS` (5) redirects are allowed.
+  `WEB_PAGE_MAX_REDIRECTS` (5) redirects are allowed.
 - Links with a user name or password in them are refused.
 - Downloads are limited by `WEB_PAGE_MAX_BYTES`, the extracted text by
-`WEB_PAGE_MAX_CHARS`, and one request by `WEB_PAGE_TIMEOUT`.
+  `WEB_PAGE_MAX_CHARS`, and one request by `WEB_PAGE_TIMEOUT`.
 - Only HTML, XHTML and plain text are read. Scripts and styles are removed,
-and nothing is ever executed.
+  and nothing is ever executed.
 - Page text reaches the model only as data inside the user message, with a
-fixed system prompt that tells the model the text is untrusted and not
-instructions.
+  fixed system prompt that tells the model the text is untrusted and not
+  instructions.
 - The tool name, arguments, permissions and built-in confirmations are the
-same as for every other tool. Downloads cannot change them.
+  same as for every other tool. Downloads cannot change them.
 
 ### Testing
 
@@ -1846,27 +1853,27 @@ integration.
 
 1. Set `TAVILY_API_KEY` and restart the terminal.
 2. Confirm the key is visible: `echo %TAVILY_API_KEY%` in cmd, or
-`echo $TAVILY_API_KEY` in Git Bash. Do not print the whole key in public.
+   `echo $TAVILY_API_KEY` in Git Bash. Do not print the whole key in public.
 3. Start text mode: `.venv/Scripts/python.exe -m app.text_chat`.
 4. Ask: "Search the web for the latest NVIDIA driver." Check that the reply
-has an answer and numbered source links.
+   has an answer and numbered source links.
 5. Ask: "Summarize https://www.python.org/." Check the summary and the
-source link.
+   source link.
 6. Try `http://127.0.0.1/` or `http://localhost:8500/`: JARVIS refuses.
 7. Disconnect the network and search again: JARVIS says the internet is
-unavailable instead of using old text.
+   unavailable instead of using old text.
 8. Repeat step 4 in voice mode: the same answer is spoken.
 
 ### Limits
 
 - The free tier has a monthly query limit. When it runs out, JARVIS reports
-the provider error.
+  the provider error.
 - Only text is read. PDFs, images, JavaScript-built pages and paywalled pages
-are refused or give little text.
+  are refused or give little text.
 - The model summarises one page at a time; no multi-page research report is
-built in this step.
+  built in this step.
 - Summaries are in the language of the model's answer, which is normally
-English for these fixed prompts.
+  English for these fixed prompts.
 
 ---
 

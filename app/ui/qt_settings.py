@@ -9,8 +9,8 @@ and FolderAccessStore objects used by the main window.
 
 import threading
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -60,6 +60,38 @@ PAGES = (
 )
 
 
+class CompactScroll(QScrollArea):
+    """A settings page that never forces the dialog wider."""
+
+    def minimumSizeHint(self):
+        return QSize(260, 220)
+
+    def sizeHint(self):
+        return QSize(620, 520)
+
+
+class CompactPage(QWidget):
+    """The page body; its rows shrink with the settings window."""
+
+    def minimumSizeHint(self):
+        return QSize(220, 180)
+
+    def sizeHint(self):
+        return QSize(600, 480)
+
+
+class CompactTable(QTableWidget):
+    """A table that can shrink inside the settings column."""
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        return QSize(320, min(hint.height(), 320))
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QSize(620, hint.height())
+
+
 class FolderPathDialog(QDialog):
     """Small modal for editing one stored folder path."""
 
@@ -95,7 +127,7 @@ class QtSettingsDialog(QDialog):
     models_ready = Signal(list, str)
     mics_ready = Signal(list, str)
 
-    def __init__(self, app, access_store=None):
+    def __init__(self, app, access_store=None, page="general"):
         super().__init__(app)
 
         self.app = app
@@ -108,8 +140,8 @@ class QtSettingsDialog(QDialog):
             )
 
         self.setWindowTitle("JARVIS settings")
-        self.resize(1020, 740)
-        self.setMinimumSize(860, 620)
+        self.resize(1080, 760)
+        self.setMinimumSize(900, 640)
         self.setModal(True)
         self.setObjectName("settingsDialog")
 
@@ -136,7 +168,7 @@ class QtSettingsDialog(QDialog):
             layout = self._page(key, title, description)
             builder(layout)
 
-        self._show_page("general")
+        self._show_page(page if page in self._pages else "general")
 
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.reject)
 
@@ -211,12 +243,13 @@ class QtSettingsDialog(QDialog):
         outer.addWidget(body, 1)
 
     def _page(self, key, title, description=""):
-        scroll = QScrollArea()
+        scroll = CompactScroll()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        inner = QWidget()
+        inner = CompactPage()
+        inner.setMinimumWidth(0)
         layout = QVBoxLayout(inner)
         layout.setContentsMargins(22, 20, 22, 24)
         layout.setSpacing(14)
@@ -558,9 +591,9 @@ class QtSettingsDialog(QDialog):
         page = self._section(
             layout,
             "Folders JARVIS can access",
-            "These grants are stored in this app's database and remembered "
-            "between restarts. Turn off Access or Modify for a folder, or "
-            "remove it to stop using it.",
+            "JARVIS can only use the folders in this list. Read lets it list, "
+            "open and read files. Change lets it create, write, rename, move "
+            "or copy files. Everything outside this list stays blocked.",
         )
 
         if self.access_store is None:
@@ -571,24 +604,42 @@ class QtSettingsDialog(QDialog):
             )
             return
 
-        self.access_table = QTableWidget(0, 4, self)
+        legend = QLabel(
+            "Read = look at files  ·  Change = create or edit files"
+        )
+        legend.setFont(self.fonts["tiny"])
+        legend.setStyleSheet(f"color:{self.colors['muted']};")
+        page.addWidget(legend)
+
+        self.access_table = CompactTable(0, 4, self)
         self.access_table.setObjectName("accessTable")
         self.access_table.setHorizontalHeaderLabels(
-            ["Folder", "Access", "Modify", "Status"]
+            ["Folder and location", "Read", "Change", "Status"]
         )
+        self.access_table.setWordWrap(True)
         self.access_table.verticalHeader().setVisible(False)
+        self.access_table.verticalHeader().setDefaultSectionSize(48)
+        self.access_table.setAlternatingRowColors(True)
         self.access_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
         self.access_table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
         )
+        self.access_table.setTextElideMode(Qt.ElideRight)
+        self.access_table.setMinimumSize(0, 0)
+        self.access_table.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Expanding
+        )
         header = self.access_table.horizontalHeader()
+        header.setMinimumSectionSize(24)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2, 3):
-            header.setSectionResizeMode(
-                column, QHeaderView.ResizeMode.ResizeToContents
-            )
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(1, 58)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(2, 70)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(3, 96)
         page.addWidget(self.access_table, 1)
 
         buttons = QWidget()
@@ -596,11 +647,13 @@ class QtSettingsDialog(QDialog):
         buttons_layout.setContentsMargins(0, 0, 0, 0)
         buttons_layout.setSpacing(8)
 
-        edit_button = QPushButton("Edit path")
+        edit_button = QPushButton("Change location")
+        edit_button.setToolTip("Point this row at a different folder")
         edit_button.clicked.connect(self._edit_selected_path)
         buttons_layout.addWidget(edit_button)
 
-        remove_button = QPushButton("Remove")
+        remove_button = QPushButton("Remove folder")
+        remove_button.setToolTip("Stop allowing JARVIS to use this folder")
         remove_button.clicked.connect(self._remove_selected)
         buttons_layout.addWidget(remove_button)
 
@@ -610,9 +663,9 @@ class QtSettingsDialog(QDialog):
         add_section = self._section(
             page,
             "Add a folder",
-            "Choose a folder JARVIS may read and change. Use Modify only "
-            "when you want JARVIS to create, rename, move or copy files "
-            "there.",
+            "Pick a folder on this computer. Read is enough for looking at "
+            "files. Turn on Change only if JARVIS should also create or "
+            "edit files there.",
         )
 
         self.access_path_var = QLineEdit()
@@ -628,9 +681,9 @@ class QtSettingsDialog(QDialog):
         options_layout.setContentsMargins(0, 0, 0, 0)
         options_layout.setSpacing(16)
 
-        self.access_read_var = QCheckBox("Access (read, list, search, open)")
+        self.access_read_var = QCheckBox("Read files (list, open, search)")
         self.access_read_var.setChecked(True)
-        self.access_modify_var = QCheckBox("Modify (create, write, rename, move, copy)")
+        self.access_modify_var = QCheckBox("Change files (create, write, rename, move, copy)")
         self.access_modify_var.setChecked(True)
         options_layout.addWidget(self.access_read_var)
         options_layout.addWidget(self.access_modify_var)
@@ -672,13 +725,19 @@ class QtSettingsDialog(QDialog):
             self.access_table.insertRow(row)
             self._access_paths.append(entry.path)
 
-            name_item = QTableWidgetItem(entry.name)
-            name_item.setToolTip(str(entry.path))
-            if entry.is_default:
-                name_item.setText(f"{entry.name}  (default)")
-            self.access_table.setItem(row, 0, name_item)
+            path_text = str(entry.path)
+            if len(path_text) > 58:
+                path_text = path_text[:26].rstrip() + "…" + path_text[-28:].lstrip()
+
+            label = entry.name + ("  (default)" if entry.is_default else "")
+            folder_item = QTableWidgetItem(f"{label}\n{path_text}")
+            folder_item.setToolTip(f"{entry.name}\n{entry.path}")
+            self.access_table.setItem(row, 0, folder_item)
 
             read_check = QCheckBox()
+            read_check.setToolTip(
+                "Allow JARVIS to list, open and read files in this folder"
+            )
             read_check.setChecked(bool(entry.can_read))
             read_check.stateChanged.connect(
                 lambda checked, path=entry.path: self._set_permission(
@@ -688,6 +747,10 @@ class QtSettingsDialog(QDialog):
             self.access_table.setCellWidget(row, 1, read_check)
 
             modify_check = QCheckBox()
+            modify_check.setToolTip(
+                "Allow JARVIS to create, write, rename, move or copy files "
+                "in this folder"
+            )
             modify_check.setChecked(bool(entry.can_modify))
             modify_check.stateChanged.connect(
                 lambda checked, path=entry.path: self._set_permission(
@@ -697,18 +760,25 @@ class QtSettingsDialog(QDialog):
             self.access_table.setCellWidget(row, 2, modify_check)
 
             if entry.path.is_dir():
-                status = "Ready"
+                status = "Available"
             elif entry.path.exists():
                 status = "Not a folder"
             else:
-                status = "Missing — update the path"
+                status = "Missing"
             status_item = QTableWidgetItem(status)
-            status_item.setToolTip(str(entry.path))
+            status_item.setToolTip(
+                str(entry.path)
+                if entry.path.is_dir()
+                else f"This path is not available:\n{entry.path}"
+            )
+            if not entry.path.is_dir():
+                status_item.setForeground(QColor(self.colors["error"]))
             self.access_table.setItem(row, 3, status_item)
 
+        count = len(entries)
+        noun = "folder" if count == 1 else "folders"
         self.access_status.setText(
-            f"{len(entries)} folder(s). Missing paths can be repointed with "
-            "Edit path."
+            f"{count} {noun}. Change a location if a path moved."
         )
         if entries:
             self.access_table.setCurrentCell(0, 0)
@@ -898,6 +968,15 @@ class QtSettingsDialog(QDialog):
             return
 
         self.stack.setCurrentWidget(self._pages[key][0])
+
+        if isinstance(current, str) and hasattr(self, "nav"):
+            for row in range(self.nav.count()):
+                item = self.nav.item(row)
+                if item.data(Qt.ItemDataRole.UserRole) == key:
+                    self.nav.blockSignals(True)
+                    self.nav.setCurrentRow(row)
+                    self.nav.blockSignals(False)
+                    break
 
     def _theme_changed(self, text):
         for key, palette in qt_theme.PALETTES.items():

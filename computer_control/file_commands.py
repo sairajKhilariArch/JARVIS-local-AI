@@ -495,6 +495,9 @@ def _parse_write(text):
     return {"action": "write", "content": content, "name": name, "folder": folder}
 
 
+OPEN_TYPOS = re.compile(r"^(?:oppen|openn|opeen|opne|ope)\b", re.IGNORECASE)
+
+
 def parse_file_command(text):
     """A file command description, or None for every other sentence."""
 
@@ -503,6 +506,8 @@ def parse_file_command(text):
     if not message:
         return None
 
+    # A common typing slip must not send an open request to the model.
+    message = OPEN_TYPOS.sub("open", message)
     lowered = message.lower()
 
     if lowered.startswith(SEARCH_PREFIXES):
@@ -518,7 +523,7 @@ def parse_file_command(text):
         if listing is not None:
             return listing
 
-    if lowered.startswith(("create ", "make ", "new ")) and "folder" in lowered:
+    if MKDIR_COMMAND.match(message) is not None:
         return _parse_mkdir(message)
 
     if lowered.startswith("rename "):
@@ -580,6 +585,34 @@ def parse_file_command(text):
             return write
 
     return _parse_open(message)
+
+
+FILE_ACTION = re.compile(
+    r"\b(?:create|make|write|save|put|generate|build)\b", re.IGNORECASE
+)
+FILE_OBJECT = re.compile(
+    r"\b(?:file|files|script|program|game|document|text)\b",
+    re.IGNORECASE,
+)
+FILE_NAME = re.compile(r"[^\s/\\]+\.[A-Za-z0-9]{1,8}\b")
+
+
+def looks_like_file_request(text):
+    """True when a sentence asks to create or save a file.
+
+    The local model may choose the write_file tool for these sentences, so
+    the tool pipeline must see them. Normal conversation stays out.
+    """
+
+    message = strip_request_prefix(str(text or "").strip())
+
+    if not message or not FILE_ACTION.search(message):
+        return False
+
+    if FILE_NAME.search(message):
+        return True
+
+    return FILE_OBJECT.search(message) is not None
 
 
 class FileController:

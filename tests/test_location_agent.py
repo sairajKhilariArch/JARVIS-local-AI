@@ -105,6 +105,41 @@ class LocationAgentTests(unittest.TestCase):
         chosen = self.agent.handle("2")
         self.assertIn(str(other / "programming"), chosen)
 
+    def test_choice_accepts_an_exact_path(self):
+        self.make_folder()
+        other = self.tmp / "other"
+        other.mkdir()
+        (other / "programming").mkdir()
+
+        self.agent.handle("find programming")
+        self.agent.handle("yes")
+
+        direct = self.tmp / "chosen-by-path"
+        direct.mkdir()
+        (direct / "main.rs").write_text("fn main() {}", encoding="utf-8")
+
+        reply = self.agent.handle(str(direct))
+
+        self.assertIn("Found it:", reply)
+        self.assertIn(str(direct), reply)
+        self.assertNotIn("Which one", reply)
+
+    def test_choice_keeps_open_after_a_missing_path(self):
+        self.make_folder()
+        other = self.tmp / "other"
+        other.mkdir()
+        (other / "programming").mkdir()
+
+        self.agent.handle("find programming")
+        self.agent.handle("yes")
+
+        missing = self.agent.handle(r"C:\definitely-not-here\programming")
+        self.assertIn("couldn't find", missing)
+        self.assertIn("number from the list", missing)
+
+        chosen = self.agent.handle("1")
+        self.assertIn("programming", chosen)
+
     def test_missing_path_falls_back_to_name_search(self):
         target = self.make_folder()
 

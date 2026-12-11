@@ -405,6 +405,31 @@ class LocationAgent(Agent):
             self._choice = None
             return "Cancelled. Nothing was saved."
 
+        # The user may answer with the real location instead of a list
+        # number. Accept a typed path, even when it is not in the list.
+        path = self._path_from_choice(message)
+
+        if path is not None:
+            target = Path(path)
+
+            if not target.exists():
+                return (
+                    f"I couldn't find {path}. Reply with a folder path, "
+                    "a number from the list, or say cancel."
+                )
+
+            if not target.is_dir():
+                return (
+                    f"{path} is a file, not a folder. Reply with a folder "
+                    "path or a number from the list."
+                )
+
+            if save:
+                self._save_folder(str(target))
+
+            self._choice = None
+            return self._inspect(str(target), mode)
+
         words = {
             "first": 1,
             "one": 1,
@@ -432,6 +457,17 @@ class LocationAgent(Agent):
 
         self._choice = None
         return self._inspect(path, mode)
+
+    def _path_from_choice(self, message):
+        """An absolute folder path typed as the answer to a choice."""
+
+        text = str(message or "").strip().strip("\"'")
+        text = re.sub(r"\s+(?:please|now)\s*$", "", text, flags=re.IGNORECASE)
+
+        if not PATH_RE.fullmatch(text):
+            return None
+
+        return os.path.expandvars(os.path.expanduser(text))
 
     # ------------------------------------------------------------------
     # request detection

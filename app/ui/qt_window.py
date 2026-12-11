@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import qt_theme, qt_render
-from app.ui.prefs import Preferences
+from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
     VoiceService,
@@ -134,6 +134,8 @@ class ChatView(QScrollArea):
         bubble_object,
         align_right=False,
         max_width=900,
+        raw_text=None,
+        copyable=False,
     ):
         row = QWidget()
         row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
@@ -153,6 +155,23 @@ class ChatView(QScrollArea):
         name_label.setObjectName(name_object)
         name_label.setFont(self.fonts["bold"])
 
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(6)
+        header_layout.addWidget(name_label)
+        header_layout.addStretch(1)
+
+        if copyable:
+            copy_button = QPushButton("Copy")
+            copy_button.setObjectName("copyButton")
+            copy_button.setFixedHeight(20)
+            copy_button.setToolTip("Copy this message")
+            copy_button.clicked.connect(
+                lambda: QApplication.clipboard().setText(str(raw_text or ""))
+            )
+            header_layout.addWidget(copy_button)
+
         text_label = QLabel(html_text)
         text_label.setTextFormat(Qt.RichText)
         text_label.setWordWrap(True)
@@ -161,7 +180,7 @@ class ChatView(QScrollArea):
         )
         text_label.setFont(self.fonts["body"])
 
-        bubble_layout.addWidget(name_label)
+        bubble_layout.addWidget(header)
         bubble_layout.addWidget(text_label)
 
         if align_right:
@@ -199,6 +218,8 @@ class ChatView(QScrollArea):
             "bubbleAssistant",
             align_right=False,
             max_width=940,
+            raw_text=text,
+            copyable=True,
         )
 
     def add_error(self, text):
@@ -256,6 +277,14 @@ class ChatView(QScrollArea):
 
     def scroll_to_bottom(self):
         QTimer.singleShot(0, self._scroll_now)
+
+    def scroll_to_top(self):
+        def reset():
+            self.verticalScrollBar().setValue(0)
+
+        # The scroll range settles after the labels have been laid out.
+        QTimer.singleShot(0, reset)
+        QTimer.singleShot(50, reset)
 
     def _scroll_now(self):
         bar = self.verticalScrollBar()
@@ -507,21 +536,27 @@ class QtJarvisWindow(QMainWindow):
         history_layout = QVBoxLayout(history_area)
         history_layout.setContentsMargins(0, 0, 0, 0)
         history_layout.setSpacing(2)
-        history_layout.addStretch(1)
 
         self.history = QListWidget()
         self.history.setObjectName("history")
-        self.history.setWordWrap(True)
+        self.history.setWordWrap(False)
+        self.history.setTextElideMode(Qt.ElideRight)
+        self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.history.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.history.setSpacing(2)
+        self.history.setUniformItemSizes(True)
+        self.history.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
         self.history.currentItemChanged.connect(self._history_selected)
         self.history.setContextMenuPolicy(Qt.CustomContextMenu)
         self.history.customContextMenuRequested.connect(self._open_history_menu)
         history_layout.addWidget(self.history, 1)
 
         self.no_history = QLabel(
-            "No conversations yet.\nStart one above."
+            "No conversations yet.\nStart one with New conversation."
         )
         self.no_history.setAlignment(Qt.AlignCenter)
         self.no_history.setFont(fonts["small"])
+        self.no_history.setWordWrap(True)
         self.no_history.setStyleSheet(f"color:{colors['subtle']};")
         history_layout.addWidget(self.no_history, 1)
 
@@ -534,12 +569,12 @@ class QtJarvisWindow(QMainWindow):
 
         settings = QPushButton("⚙   Settings")
         settings.setObjectName("ghost")
-        settings.clicked.connect(self.open_settings)
+        settings.clicked.connect(lambda: self.open_settings("general"))
         footer_layout.addWidget(settings)
 
         access = QPushButton("🔒   Access")
         access.setObjectName("ghost")
-        access.clicked.connect(self.open_settings)
+        access.clicked.connect(lambda: self.open_settings("access"))
         footer_layout.addWidget(access)
 
         layout.addWidget(footer)
@@ -598,7 +633,7 @@ class QtJarvisWindow(QMainWindow):
         settings_button = QPushButton("⚙")
         settings_button.setObjectName("iconButton")
         settings_button.setFixedSize(32, 32)
-        settings_button.clicked.connect(self.open_settings)
+        settings_button.clicked.connect(lambda: self.open_settings("general"))
         header_layout.addWidget(settings_button)
 
         layout.addWidget(header)
@@ -711,7 +746,8 @@ class QtJarvisWindow(QMainWindow):
         self.input.setObjectName("input")
         self.input.setPlaceholderText(PLACEHOLDER)
         self.input.setMinimumHeight(44)
-        self.input.setMaximumHeight(150)
+        self.input.setMaximumHeight(76)
+        self.input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.input.textSubmitted.connect(self.send_text)
         shell_layout.addWidget(self.input)
 
@@ -748,6 +784,7 @@ class QtJarvisWindow(QMainWindow):
         row_layout.addWidget(self.send_button)
 
         shell_layout.addWidget(row)
+        shell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.input_shell = shell
         self.center.layout().insertWidget(
             self.center.layout().count() - 1, shell
@@ -836,6 +873,50 @@ class QtJarvisWindow(QMainWindow):
         now_layout.addWidget(self.activity_var)
         layout.addWidget(now)
 
+        details = QFrame()
+        details.setObjectName("section")
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(12, 10, 12, 12)
+        details_layout.setSpacing(7)
+
+        details_title = QLabel("LIVE DATA")
+        details_title.setFont(fonts["tiny"])
+        details_title.setStyleSheet(f"color:{colors['subtle']};")
+        details_layout.addWidget(details_title)
+
+        self.detail_labels = {}
+
+        for key, label, initial in (
+            ("model", "Model", "Checking…"),
+            ("microphone", "Microphone", "Checking…"),
+            ("voice_mode", "Replies", "Text + voice"),
+            ("messages", "Messages", "0"),
+        ):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+            name = QLabel(label)
+            name.setFont(fonts["tiny"])
+            name.setStyleSheet(f"color:{colors['subtle']};")
+            value = QLabel(initial)
+            value.setFont(fonts["tiny"])
+            value.setStyleSheet(f"color:{colors['text']};")
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setWordWrap(False)
+            row_layout.addWidget(name)
+            row_layout.addWidget(value, 1)
+            details_layout.addWidget(row)
+            self.detail_labels[key] = value
+
+        self.last_action = QLabel("Last action: none yet.")
+        self.last_action.setFont(fonts["tiny"])
+        self.last_action.setWordWrap(True)
+        self.last_action.setStyleSheet(f"color:{colors['muted']};")
+        details_layout.addWidget(self.last_action)
+
+        layout.addWidget(details)
+
         self.speaking_button = QPushButton("Stop voice")
         self.speaking_button.clicked.connect(self.stop_speaking)
         self.speaking_button.setVisible(False)
@@ -864,7 +945,8 @@ class QtJarvisWindow(QMainWindow):
                 self._render_stored(message)
 
         self._sync_empty_state()
-        self.chat_view.scroll_to_bottom()
+        self._refresh_details()
+        self.chat_view.scroll_to_top()
 
     def _render_stored(self, message):
         role = message.get("role")
@@ -872,11 +954,11 @@ class QtJarvisWindow(QMainWindow):
         source = message.get("source", "text")
 
         if role == "user":
-            self._show_user(text, source)
+            self.chat_view.add_user(text, source)
         elif role == "assistant":
-            self._show_assistant(text)
+            self.chat_view.add_assistant(text)
         elif role == "error":
-            self._show_error(text)
+            self.chat_view.add_error(text)
         elif role == "tool":
             self._render_tool_json(text)
         elif text.strip():
@@ -900,14 +982,17 @@ class QtJarvisWindow(QMainWindow):
     def _show_user(self, text, source="text"):
         self._sync_empty_state()
         self.chat_view.add_user(text, source)
+        self.chat_view.scroll_to_bottom()
 
     def _show_assistant(self, text):
         self._sync_empty_state()
         self.chat_view.add_assistant(text)
+        self.chat_view.scroll_to_bottom()
 
     def _show_error(self, text):
         self._sync_empty_state()
         self.chat_view.add_error(text)
+        self.chat_view.scroll_to_bottom()
 
     def _show_tool_line(self, tool, status, message):
         self.chat_view.add_tool(tool, status, message)
@@ -948,6 +1033,7 @@ class QtJarvisWindow(QMainWindow):
 
         self._loading_history = False
         self.history.blockSignals(False)
+        self.history.setVisible(bool(rows))
         self.no_history.setVisible(not rows)
 
         row = self.service.current()
@@ -1188,6 +1274,26 @@ class QtJarvisWindow(QMainWindow):
                 colors["success"] if self._mic_ready() else colors["muted"],
             )
 
+    def _refresh_details(self):
+        if not hasattr(self, "detail_labels"):
+            return
+
+        mode = VOICE_MODES.get(
+            self.prefs.get("voice_mode", "text_voice"), "Text + voice"
+        )
+        self.detail_labels["voice_mode"].setText(mode)
+
+        try:
+            count = sum(
+                1
+                for message in self.service.messages()
+                if message.get("role") in ("user", "assistant", "error")
+            )
+        except Exception:
+            count = 0
+
+        self.detail_labels["messages"].setText(str(count))
+
     def _set_activity(self, text):
         self.activity = text
         self.activity_var.setText(text)
@@ -1239,6 +1345,8 @@ class QtJarvisWindow(QMainWindow):
         else:
             self.voice_toggle.setText("🔇  Voice off")
 
+        self._refresh_details()
+
     def _can_listen(self):
         return not (
             self.busy or self.voice.recording or self.voice.speaking
@@ -1281,8 +1389,13 @@ class QtJarvisWindow(QMainWindow):
                 break
             self._handle_event(event)
 
-        if self.busy and self.prefs.get("animations", True):
+        if self.busy:
             self.tool_mark = self._collect_tools(self.tool_mark)
+            live = str(getattr(self.service, "activity", "") or "")
+            if live and live != self.activity_var.text():
+                self.activity_var.setText(live)
+
+        if self.busy and self.prefs.get("animations", True):
             self._think_step = (self._think_step + 1) % 4
             self.thinking.setText(
                 "● Thinking" + "." * self._think_step
@@ -1358,6 +1471,12 @@ class QtJarvisWindow(QMainWindow):
 
         self.tool_mark = self._collect_tools(self.tool_mark)
 
+        if source == "background":
+            failed = text.lower().startswith("i could not")
+            self._set_last_action(
+                "write_file", "error" if failed else "ok", text
+            )
+
         if role == "error":
             self._show_error(text)
         else:
@@ -1365,6 +1484,7 @@ class QtJarvisWindow(QMainWindow):
 
         self._end_busy()
         self._refresh_history()
+        self._refresh_details()
 
         if role == "assistant" and self.prefs.speaks(source):
             self.voice.speak(text, language=self.service.language())
@@ -1389,8 +1509,27 @@ class QtJarvisWindow(QMainWindow):
             self._show_tool_line(
                 record.tool, record.status, record.message
             )
+            self._set_last_action(record.tool, record.status, record.message)
 
         return self.service.audit_mark()
+
+    def _set_last_action(self, tool, status, message):
+        if not hasattr(self, "last_action"):
+            return
+
+        mark = "done" if status == "ok" else "failed"
+        detail = " ".join(str(message or "").split())
+
+        if len(detail) > 90:
+            detail = detail[:87].rstrip() + "…"
+
+        line = f"Last action: {time.strftime('%H:%M')}  {tool_label(tool)} — {mark}"
+
+        if detail:
+            line += f"\n{detail}"
+
+        self.last_action.setText(line)
+        self.last_action.setToolTip(str(message or ""))
 
     # ------------------------------------------------------------------
     # status
@@ -1456,6 +1595,13 @@ class QtJarvisWindow(QMainWindow):
         self._set_dots(
             "ai", colors["success"] if connected else colors["error"]
         )
+        model = str(Settings.LLM_MODEL or "").strip()
+        self.detail_labels["model"].setText(
+            model if connected and model else "No model loaded"
+        )
+        self.detail_labels["model"].setToolTip(
+            f"Model loaded in LM Studio: {model}" if model else "LM Studio"
+        )
 
         self.status_labels["voice"].setText(
             "Ready" if self._voice_ready() else "Unavailable"
@@ -1473,6 +1619,9 @@ class QtJarvisWindow(QMainWindow):
             "microphone",
             colors["success"] if microphone else colors["muted"],
         )
+        short_mic = microphone if len(microphone) <= 24 else microphone[:21] + "…"
+        self.detail_labels["microphone"].setText(short_mic or "Not found")
+        self.detail_labels["microphone"].setToolTip(microphone)
 
         computer = bool(data.get("computer"))
         self.status_labels["computer"].setText(
@@ -1513,7 +1662,7 @@ class QtJarvisWindow(QMainWindow):
         self._render_current()
         self._update_voice_toggle()
 
-    def open_settings(self):
+    def open_settings(self, page="general"):
         from app.ui.qt_settings import QtSettingsDialog
 
         if self.settings_dialog is not None:
@@ -1522,6 +1671,7 @@ class QtJarvisWindow(QMainWindow):
         dialog = QtSettingsDialog(
             self,
             access_store=getattr(self.service, "folder_access", None),
+            page=page,
         )
         self.settings_dialog = dialog
         dialog.exec()

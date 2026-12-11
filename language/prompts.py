@@ -27,6 +27,7 @@ Rules:
 5. Be clear and correct. Use short sentences for a spoken answer.
 6. If you are not sure what the user means, ask one short question.
 7. Do not claim to understand every language perfectly. Say when you are unsure.
+8. In a normal answer you cannot create, open, run or change files. Never say that you did. Only a real tool result can confirm an action.
 """
 
 LANGUAGE_NOTES = {
