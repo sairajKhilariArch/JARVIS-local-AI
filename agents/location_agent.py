@@ -603,11 +603,33 @@ class LocationAgent(Agent):
         target = name.lower()
         exact = []
         fuzzy = []
+        roots = self._roots()
 
-        # A root can itself be the folder the user named.
-        for root in self._roots():
-            if Path(root).name.lower() == target:
+        # Check the short, obvious locations before a deep scan. A folder at
+        # the root of a drive (for example C:\programming) is the one users
+        # mean, and a deep scan can reach its time limit before it gets there.
+        for root in roots:
+            root_path = Path(root)
+
+            # A root can itself be the folder the user named.
+            if root_path.name.lower() == target and root_path.is_dir():
                 exact.append(root)
+
+            direct = root_path / target
+
+            if direct.is_dir() and not self._skip(str(direct)):
+                exact.append(str(direct))
+
+        if exact:
+            seen = set()
+            unique = []
+
+            for match in exact:
+                if match not in seen:
+                    seen.add(match)
+                    unique.append(match)
+
+            return unique[: Settings.LOCATION_SEARCH_MAX_RESULTS], 0, False
 
         skipped = 0
         truncated = False

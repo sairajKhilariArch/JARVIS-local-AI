@@ -90,54 +90,78 @@ class LocationAgentTests(unittest.TestCase):
         self.assertIn("notes.txt", reply)
 
     def test_multiple_matches_ask_which_one(self):
-        first = self.make_folder()
+        first_root = self.tmp / "first"
+        second_root = self.tmp / "second"
+        first_root.mkdir()
+        second_root.mkdir()
+        first = first_root / "programming"
+        second = second_root / "programming"
+        first.mkdir()
+        second.mkdir()
+        agent = LocationAgent(roots=[first_root, second_root])
+
+        agent.handle("find programming")
+        reply = agent.handle("yes")
+
+        self.assertIn("Which one", reply)
+        self.assertIn(str(first), reply)
+        self.assertIn(str(second), reply)
+
+        chosen = agent.handle("2")
+        self.assertIn(str(second), chosen)
+
+    def test_exact_root_folder_comes_before_fuzzy_matches(self):
+        exact = self.make_folder()
         other = self.tmp / "other"
         other.mkdir()
-        (other / "programming").mkdir()
+        (other / "WindowsProgramming").mkdir()
 
         self.agent.handle("find programming")
         reply = self.agent.handle("yes")
 
-        self.assertIn("Which one", reply)
-        self.assertIn(str(first), reply)
-        self.assertIn(str(other / "programming"), reply)
-
-        chosen = self.agent.handle("2")
-        self.assertIn(str(other / "programming"), chosen)
+        self.assertIn(str(exact), reply)
+        self.assertNotIn("WindowsProgramming", reply)
+        self.assertNotIn("Which one", reply)
 
     def test_choice_accepts_an_exact_path(self):
-        self.make_folder()
-        other = self.tmp / "other"
-        other.mkdir()
-        (other / "programming").mkdir()
+        first_root = self.tmp / "first"
+        second_root = self.tmp / "second"
+        first_root.mkdir()
+        second_root.mkdir()
+        (first_root / "programming").mkdir()
+        (second_root / "programming").mkdir()
+        agent = LocationAgent(roots=[first_root, second_root])
 
-        self.agent.handle("find programming")
-        self.agent.handle("yes")
+        agent.handle("find programming")
+        agent.handle("yes")
 
         direct = self.tmp / "chosen-by-path"
         direct.mkdir()
         (direct / "main.rs").write_text("fn main() {}", encoding="utf-8")
 
-        reply = self.agent.handle(str(direct))
+        reply = agent.handle(str(direct))
 
         self.assertIn("Found it:", reply)
         self.assertIn(str(direct), reply)
         self.assertNotIn("Which one", reply)
 
     def test_choice_keeps_open_after_a_missing_path(self):
-        self.make_folder()
-        other = self.tmp / "other"
-        other.mkdir()
-        (other / "programming").mkdir()
+        first_root = self.tmp / "first"
+        second_root = self.tmp / "second"
+        first_root.mkdir()
+        second_root.mkdir()
+        (first_root / "programming").mkdir()
+        (second_root / "programming").mkdir()
+        agent = LocationAgent(roots=[first_root, second_root])
 
-        self.agent.handle("find programming")
-        self.agent.handle("yes")
+        agent.handle("find programming")
+        agent.handle("yes")
 
-        missing = self.agent.handle(r"C:\definitely-not-here\programming")
+        missing = agent.handle(r"C:\definitely-not-here\programming")
         self.assertIn("couldn't find", missing)
         self.assertIn("number from the list", missing)
 
-        chosen = self.agent.handle("1")
+        chosen = agent.handle("1")
         self.assertIn("programming", chosen)
 
     def test_missing_path_falls_back_to_name_search(self):

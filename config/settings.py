@@ -108,6 +108,10 @@ class Settings:
     WAKE_WORD_MODEL = "hey_jarvis"
     WAKE_THRESHOLD = 0.25
 
+    # A new wake word is ignored for this many seconds after the last one.
+    # This stops one spoken phrase from starting two commands.
+    WAKE_COOLDOWN_SECONDS = 2.5
+
     # Microphone used for the wake word and for recording commands.
     # None means the Windows default input device.
     # Run "python -m speech.wake_debug" to see the device numbers and the
@@ -130,11 +134,21 @@ class Settings:
 
     RECORDING_CHUNK_SIZE = 1600
     RECORDING_SILENCE_DURATION = 1.2
-    RECORDING_MAX_DURATION = 15
-    RECORDING_START_TIMEOUT = 5
+    RECORDING_MAX_DURATION = 30
+    RECORDING_START_TIMEOUT = 6
+
+    # Audio kept from just before speech starts, so the first word is not cut.
+    RECORDING_PREROLL_SECONDS = 0.35
 
     # Microphone volume sensitivity
     RECORDING_THRESHOLD = 350
+
+    # Continuous conversation ends after this many seconds without a command.
+    CONVERSATION_TIMEOUT = 20
+
+    # A broken microphone is reopened this many times before voice gives up.
+    VOICE_RECOVERY_ATTEMPTS = 3
+    VOICE_RECOVERY_DELAY = 2.0
 
 
     # ==========================================
