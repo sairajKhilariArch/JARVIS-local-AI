@@ -519,6 +519,16 @@ class VoiceService:
 
         self.events.put({"type": "recording", "on": False})
 
+    def transcribe(self, audio_path):
+        """Transcribe a WAV file with the one shared recogniser.
+
+        The continuous listener records with its own stream, then asks this
+        service to read the file. No second Faster-Whisper model is loaded.
+        """
+
+        recognizer = self._get_recognizer()
+        return recognizer.transcribe(str(audio_path))
+
     # ------------------------------------------------------------------
 
     def speak(self, text, language=None):

@@ -90,6 +90,40 @@ class FakeWake:
         return True
 
 
+class FakeListener:
+    def __init__(self):
+        self.running = False
+        self.mode = "wake"
+        self.paused = False
+        self.replies = 0
+
+    def start(self, mode="wake"):
+        if self.running:
+            self.set_mode(mode)
+            return False
+
+        self.running = True
+        self.mode = mode
+        return True
+
+    def stop(self, wait=True):
+        self.running = False
+        return True
+
+    def set_mode(self, mode):
+        self.mode = mode
+
+    def pause(self, wait=False):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def after_reply(self):
+        self.replies += 1
+        self.paused = False
+
+
 class FakeMessage:
     def __init__(self, role, text):
         self.role = role
@@ -151,11 +185,13 @@ class QtWindowTests(unittest.TestCase):
         self.prefs = Preferences(
             path=Path(self.folder.name) / "prefs.json"
         )
+        self.listener = FakeListener()
         self.window = QtJarvisWindow(
             service=self.service,
             voice=FakeVoice(),
             wake=FakeWake(),
             prefs=self.prefs,
+            voice_listener=self.listener,
         )
         self.window.events = self.service.events
         self.window.show()
@@ -314,6 +350,44 @@ class QtWindowTests(unittest.TestCase):
         dialog.accept()
         dialog.deleteLater()
         QApplication.processEvents()
+
+    def test_continuous_conversation_control_changes_mode(self):
+        self.assertFalse(self.window._continuous_active)
+
+        self.window.toggle_continuous()
+        QApplication.processEvents()
+
+        self.assertTrue(self.window._continuous_active)
+        self.assertTrue(self.listener.running)
+        self.assertEqual(self.listener.mode, "continuous")
+        self.assertIn("End continuous", self.window.continuous_button.text())
+
+        self.window.toggle_continuous()
+        QApplication.processEvents()
+
+        self.assertFalse(self.window._continuous_active)
+        self.assertFalse(self.listener.running)
+
+    def test_voice_state_changes_listening_status(self):
+        self.window._handle_event({
+            "type": "voice_state",
+            "state": "listening",
+            "mode": "wake",
+            "text": "Listening",
+        })
+
+        self.assertTrue(self.window._voice_listening)
+        self.assertEqual(self.window.activity_var.text(), "Listening")
+
+        self.window._handle_event({
+            "type": "voice_state",
+            "state": "waiting",
+            "mode": "wake",
+            "text": "Waiting",
+        })
+
+        self.assertFalse(self.window._voice_listening)
+        self.assertIn("Hey Jarvis", self.window.activity_var.text())
 
     def test_text_ui_sends_and_resets(self):
         chat = FakeChat()

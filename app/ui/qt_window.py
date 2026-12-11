@@ -2,9 +2,10 @@
 PySide6 desktop window for JARVIS.
 
 This is the primary GUI. It uses the same DesktopService, VoiceService,
-WakeWordListener and conversation store as the legacy Tk window, so text and
-voice keep sharing one assistant and one history. The UI is a three-column
-layout: conversations, chat/activity controls and a live status panel.
+ContinuousVoiceListener and conversation store as the legacy Tk window, so
+text and voice keep sharing one assistant and one history. The UI is a
+three-column layout: conversations, chat/activity controls and a live status
+panel.
 """
 
 import json
@@ -41,12 +42,12 @@ from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
     VoiceService,
-    WakeWordListener,
     microphone_name,
     probe_lmstudio,
     tool_label,
 )
 from config.settings import Settings
+from speech.continuous_listener import ContinuousVoiceListener
 
 
 APP_TITLE = "JARVIS"
@@ -321,6 +322,7 @@ class QtJarvisWindow(QMainWindow):
         voice=None,
         wake=None,
         prefs=None,
+        voice_listener=None,
     ):
         super().__init__()
 
@@ -339,13 +341,19 @@ class QtJarvisWindow(QMainWindow):
             voice if voice is not None
             else VoiceService(events=self.events)
         )
-        self.wake = (
-            wake if wake is not None
-            else WakeWordListener(
-                events=self.events,
-                can_listen=self._can_listen,
-            )
+        # One audio worker owns the wake word and command recording. The old
+        # WakeWordListener is kept only for the legacy Tk interface.
+        self.wake = wake
+        self.voice_loop = (
+            voice_listener if voice_listener is not None
+            else ContinuousVoiceListener(events=self.events)
         )
+
+        self._continuous_active = False
+        self._voice_state = "stopped"
+        self._voice_listening = False
+        self._goodbye_pending = False
+        self._voice_generation = 0
 
         self.busy = False
         self.tool_mark = 0
@@ -369,9 +377,10 @@ class QtJarvisWindow(QMainWindow):
         self._render_current()
         self._refresh_history()
         self._update_voice_toggle()
+        self._update_voice_controls()
 
         if self.prefs.get("wake_word"):
-            self.wake.start()
+            self._start_wake()
 
         QShortcut(QKeySequence("Ctrl+N"), self).activated.connect(
             self.new_conversation
@@ -737,7 +746,7 @@ class QtJarvisWindow(QMainWindow):
         recording_layout.addWidget(listening, 1)
 
         self.recording_stop = QPushButton("Stop")
-        self.recording_stop.clicked.connect(self.toggle_recording)
+        self.recording_stop.clicked.connect(self.stop_current)
         recording_layout.addWidget(self.recording_stop)
         self.recording_bar.setVisible(False)
         shell_layout.addWidget(self.recording_bar)
@@ -916,6 +925,33 @@ class QtJarvisWindow(QMainWindow):
         details_layout.addWidget(self.last_action)
 
         layout.addWidget(details)
+
+        voice_controls = QFrame()
+        voice_controls.setObjectName("section")
+        voice_layout = QVBoxLayout(voice_controls)
+        voice_layout.setContentsMargins(12, 10, 12, 12)
+        voice_layout.setSpacing(6)
+
+        voice_label = QLabel("VOICE")
+        voice_label.setFont(fonts["tiny"])
+        voice_label.setStyleSheet(f"color:{colors['subtle']};")
+        voice_layout.addWidget(voice_label)
+
+        self.voice_on_button = QPushButton("Start voice")
+        self.voice_on_button.setToolTip(
+            "Listen for the wake word. Text chat always keeps working."
+        )
+        self.voice_on_button.clicked.connect(self.toggle_voice_listening)
+        voice_layout.addWidget(self.voice_on_button)
+
+        self.continuous_button = QPushButton("Continuous: off")
+        self.continuous_button.setToolTip(
+            "Keep listening for follow-up commands without the wake word."
+        )
+        self.continuous_button.clicked.connect(self.toggle_continuous)
+        voice_layout.addWidget(self.continuous_button)
+
+        layout.addWidget(voice_controls)
 
         self.speaking_button = QPushButton("Stop voice")
         self.speaking_button.clicked.connect(self.stop_speaking)
@@ -1211,6 +1247,7 @@ class QtJarvisWindow(QMainWindow):
     def _begin_busy(self, activity):
         self.busy = True
         self.activity = activity
+        self.voice_loop.pause()
         self._set_activity(activity)
         self._set_header("Working…")
         self._set_dots("assistant", self.colors["accent"])
@@ -1245,6 +1282,10 @@ class QtJarvisWindow(QMainWindow):
             self._set_activity("Please wait for the current answer")
             return
 
+        if self._voice_listening:
+            self.stop_current()
+            return
+
         if self.voice.recording:
             self.voice.stop_recording()
             return
@@ -1252,13 +1293,31 @@ class QtJarvisWindow(QMainWindow):
         if self.voice.speaking:
             self.voice.stop_speaking()
 
+        # Stop the always-on listener before the Speak button opens its own
+        # stream. This keeps one microphone stream active at a time.
+        self.voice_loop.pause(wait=True)
+        self._voice_listening = False
+
         if self.voice.start_recording():
             self._set_recording_ui(True)
+        else:
+            self.voice_loop.after_reply()
+
+    def _set_voice_listening_ui(self, on):
+        self._voice_listening = bool(on)
+
+        if on:
+            self.recording_bar.setVisible(True)
+            self.mic_button.setText("■  Stop")
+        else:
+            self.recording_bar.setVisible(False)
+            self.mic_button.setText("🎙  Speak")
 
     def _set_recording_ui(self, on):
         colors = self.colors
 
         if on:
+            self._voice_listening = False
             self.recording_bar.setVisible(True)
             self.mic_button.setText("■  Stop")
             self._set_activity("Listening")
@@ -1315,6 +1374,21 @@ class QtJarvisWindow(QMainWindow):
     def stop_current(self):
         if self.voice.recording:
             self.voice.stop_recording()
+            self.voice_loop.after_reply()
+            return
+
+        if self._voice_listening:
+            self._voice_generation += 1
+            self._set_voice_listening_ui(False)
+            self._set_activity("Listening stopped")
+
+            if self._continuous_active:
+                self._set_continuous(False, announce=False)
+            elif self.voice_loop.running:
+                self.voice_loop.set_mode("wake")
+
+            self.voice_loop.pause()
+            self.voice_loop.after_reply()
             return
 
         if self.voice.speaking:
@@ -1322,10 +1396,16 @@ class QtJarvisWindow(QMainWindow):
             self._set_activity("Voice stopped")
             return
 
+        if self._continuous_active:
+            self._set_continuous(False)
+            self._set_activity("Continuous conversation ended")
+            return
+
         if self.busy:
             self.service.cancel()
             self._set_activity("Stopping")
             self._end_busy()
+            self.voice_loop.after_reply()
 
     def stop_speaking(self):
         if self.voice.stop_speaking():
@@ -1349,30 +1429,161 @@ class QtJarvisWindow(QMainWindow):
 
     def _can_listen(self):
         return not (
-            self.busy or self.voice.recording or self.voice.speaking
+            self.busy
+            or self.voice.recording
+            or self.voice.speaking
+            or self._voice_listening
         )
 
     def _start_wake(self):
-        if self.wake.start():
-            self._set_activity("Wake word listening on")
+        self._continuous_active = False
+        started = self.voice_loop.start("wake")
+
+        if not started:
+            self.voice_loop.set_mode("wake")
+
+        self.prefs.set("wake_word", True)
+        self._update_voice_controls()
+        self._set_activity("Starting voice…")
+        self._set_header("Starting voice…")
+
+        return started
 
     def _stop_wake(self):
-        if self.wake.stop():
-            self._set_activity("Wake word listening off")
+        self._continuous_active = False
+        self._voice_generation += 1
+        self.voice_loop.stop(wait=False)
+        self.prefs.set("wake_word", False)
+        self._voice_state = "stopped"
+        self._set_voice_listening_ui(False)
+        self._update_voice_controls()
+        self._set_activity("Voice off")
+        self._set_header("Ready")
 
     def toggle_wake(self):
-        if self.prefs.get("wake_word"):
+        if self.voice_loop.running:
             self._stop_wake()
         else:
             self._start_wake()
 
+    def toggle_voice_listening(self):
+        if self.voice_loop.running:
+            self._stop_wake()
+        else:
+            self._start_wake()
+
+    def toggle_continuous(self):
+        if self.busy:
+            self._set_activity("Please wait for the current answer")
+            return
+
+        if self._continuous_active:
+            self._set_continuous(False)
+            self._set_activity("Continuous conversation ended")
+            return
+
+        if self.voice.speaking:
+            self.voice.stop_speaking()
+
+        self._continuous_active = True
+
+        if self.voice_loop.running:
+            self.voice_loop.set_mode("continuous")
+        else:
+            self.voice_loop.start("continuous")
+
+        self._update_voice_controls()
+        self._set_activity("Starting continuous conversation…")
+        self._set_header("Starting voice…")
+
+    def _set_continuous(self, on, announce=True):
+        self._continuous_active = bool(on)
+
+        if not self._continuous_active:
+            self._voice_generation += 1
+
+        if self._continuous_active:
+            if self.voice_loop.running:
+                self.voice_loop.set_mode("continuous")
+            else:
+                self.voice_loop.start("continuous")
+        else:
+            if self.voice_loop.running:
+                if self.prefs.get("wake_word"):
+                    self.voice_loop.set_mode("wake")
+                else:
+                    self.voice_loop.stop(wait=False)
+                    self._voice_state = "stopped"
+                    self._set_voice_listening_ui(False)
+
+        self._update_voice_controls()
+
+        if announce:
+            self._set_activity(
+                "Continuous conversation active"
+                if self._continuous_active
+                else "Continuous conversation ended"
+            )
+
+    def _update_voice_controls(self):
+        running = bool(self.voice_loop.running)
+
+        if hasattr(self, "voice_on_button"):
+            self.voice_on_button.setText(
+                "■  Stop voice" if running else "●  Start voice"
+            )
+
+        if hasattr(self, "continuous_button"):
+            self.continuous_button.setText(
+                "■  End continuous"
+                if self._continuous_active
+                else "◌  Continuous: off"
+            )
+
+        if hasattr(self, "status_labels"):
+            if self._voice_state == "unavailable":
+                label = "Unavailable"
+                color = self.colors["error"]
+            elif self._voice_state == "loading":
+                label = "Starting"
+                color = self.colors["accent"]
+            elif self._voice_state == "recovering":
+                label = "Recovering"
+                color = self.colors["error"]
+            elif self._voice_state == "listening":
+                label = "Listening"
+                color = self.colors["accent"]
+            elif self._voice_state == "processing":
+                label = "Processing"
+                color = self.colors["accent"]
+            elif self._continuous_active:
+                label = "Continuous"
+                color = self.colors["accent"]
+            elif running:
+                label = "Wake word"
+                color = self.colors["success"]
+            elif not self._status or self._voice_ready():
+                label = "Off"
+                color = self.colors["muted"]
+            else:
+                label = "Unavailable"
+                color = self.colors["muted"]
+
+            self.status_labels["voice"].setText(label)
+            self._set_dots("voice", color)
+
     def _escape(self):
         if self.voice.recording:
             self.voice.stop_recording()
+            self.voice_loop.after_reply()
+        elif self._voice_listening:
+            self.stop_current()
         elif self.voice.speaking:
             self.voice.stop_speaking()
         elif self.busy:
             self.stop_current()
+        elif self._continuous_active:
+            self._set_continuous(False)
 
     # ------------------------------------------------------------------
     # events and status
@@ -1401,7 +1612,10 @@ class QtJarvisWindow(QMainWindow):
                 "● Thinking" + "." * self._think_step
             )
 
-        if self.voice.recording and self.prefs.get("animations", True):
+        if (
+            (self.voice.recording or self._voice_listening)
+            and self.prefs.get("animations", True)
+        ):
             self._mic_pulse = not self._mic_pulse
             color = (
                 self.colors["background"]
@@ -1426,28 +1640,234 @@ class QtJarvisWindow(QMainWindow):
             self._show_error(event.get("message", "Voice failed."))
             self._end_busy()
             self._set_recording_ui(False)
+            self._update_voice_controls()
+            self._resume_voice_loop()
+        elif kind == "voice_state":
+            self._on_voice_state(event)
+        elif kind == "voice_command":
+            self._on_voice_command(event)
+        elif kind == "voice_transcription":
+            if int(event.get("generation", -1)) == self._voice_generation:
+                self._on_speech(event)
+        elif kind == "voice_timeout":
+            self._set_voice_listening_ui(False)
+            self._set_activity("I did not hear anything. Still listening.")
+            self._set_header("No speech detected")
+        elif kind == "voice_transcription_empty":
+            self._set_activity("I did not catch any words")
+            self._set_header("No speech detected")
+            self._set_voice_listening_ui(False)
+            self._resume_voice_loop()
+        elif kind == "voice_transcription_error":
+            self._show_error(event.get("message", "Voice failed."))
+            self._set_voice_listening_ui(False)
+            self._resume_voice_loop()
+        elif kind == "voice_recovering":
+            self._set_activity(event.get("message", "Recovering microphone"))
+            self._set_header("Recovering microphone…", ok=False)
+            self._set_dots("voice", self.colors["error"])
+        elif kind == "conversation_timeout":
+            self._continuous_active = False
+            self._update_voice_controls()
+            self._set_activity("Continuous conversation ended")
+
+            if not self.prefs.get("wake_word"):
+                self.voice_loop.stop(wait=False)
+                self._voice_state = "stopped"
+                self._set_voice_listening_ui(False)
+                self._update_voice_controls()
         elif kind == "recording":
             self._set_recording_ui(bool(event.get("on")))
         elif kind == "recording_cancelled":
             self._set_activity("Recording cancelled")
             self._set_recording_ui(False)
+            self._resume_voice_loop()
         elif kind == "speaking":
-            self._set_speaking_ui(bool(event.get("on")))
+            on = bool(event.get("on"))
+            self._set_speaking_ui(on)
+
+            if not on:
+                self._resume_voice_loop()
         elif kind == "activity":
             self.activity_var.set(event.get("text", "Ready"))
         elif kind == "wake":
-            if self._can_listen():
-                self._set_activity("Wake word heard")
-                self.toggle_recording()
+            self._set_activity("Wake word heard")
+            self._set_header("Listening…")
+            self._set_dots("voice", self.colors["accent"])
         elif kind == "wake_error":
             self.prefs.set("wake_word", False)
             self._set_activity("Wake word unavailable")
+            self._update_voice_controls()
             self._show_error(event.get("message", "Wake word failed."))
         elif kind == "status":
             self._apply_status(event.get("data", {}))
 
+    def _on_voice_state(self, event):
+        state = str(event.get("state", ""))
+        mode = str(event.get("mode", self.voice_loop.mode))
+        text = str(event.get("text", ""))
+
+        self._voice_state = state
+
+        if state == "unavailable":
+            self._continuous_active = False
+            self._voice_listening = False
+            self.prefs.set("wake_word", False)
+            self._set_voice_listening_ui(False)
+            self._update_voice_controls()
+            self._set_activity(text or "Microphone unavailable")
+            self._set_header("Voice unavailable", ok=False)
+            self._set_dots("voice", self.colors["error"])
+            return
+
+        self._update_voice_controls()
+
+        if state == "loading":
+            self._set_voice_listening_ui(False)
+
+            if not self.busy:
+                self._set_activity("Starting voice…")
+                self._set_header("Starting voice…")
+                self._set_dots("voice", self.colors["accent"])
+
+        elif state == "waiting":
+            self._set_voice_listening_ui(False)
+
+            if not self.busy and not self.voice.speaking:
+                self._set_activity(
+                    "Continuous conversation active"
+                    if self._continuous_active
+                    else "Waiting for “Hey Jarvis”"
+                )
+                self._set_header("Voice ready")
+                self._set_dots("voice", self.colors["success"])
+
+        elif state == "wake":
+            self._set_activity("Wake word heard")
+            self._set_header("Listening…")
+            self._set_dots("voice", self.colors["accent"])
+
+        elif state == "listening":
+            if self.busy or self.voice.speaking:
+                return
+
+            self._set_voice_listening_ui(True)
+            self._set_activity(
+                "Listening · continuous" if mode == "continuous" else "Listening"
+            )
+            self._set_header("Listening…")
+            self._set_dots("voice", self.colors["accent"])
+
+        elif state == "processing":
+            self._set_voice_listening_ui(False)
+
+            if not self.busy:
+                self._set_activity("Processing speech")
+                self._set_header("Processing…")
+                self._set_dots("voice", self.colors["accent"])
+
+        elif state == "recovering":
+            self._set_voice_listening_ui(False)
+            self._set_activity("Recovering microphone")
+            self._set_header("Recovering microphone…", ok=False)
+            self._set_dots("voice", self.colors["error"])
+
+        elif state == "stopped":
+            self._set_voice_listening_ui(False)
+            self._set_activity("Voice off" if not self.busy else "Working")
+            self._set_header("Ready" if not self.busy else "Working…")
+
+    def _on_voice_command(self, event):
+        path = str(event.get("path", "") or "")
+
+        if not path:
+            self.voice_loop.after_reply()
+            return
+
+        generation = self._voice_generation
+
+        self._set_voice_listening_ui(False)
+        self._set_activity("Processing speech")
+        self._set_header("Processing…")
+        self._set_dots("voice", self.colors["accent"])
+
+        threading.Thread(
+            target=self._voice_transcribe_worker,
+            args=(path, generation),
+            daemon=True,
+        ).start()
+
+    def _voice_transcribe_worker(self, path, generation):
+        if generation != self._voice_generation:
+            return
+
+        try:
+            result = self.voice.transcribe(path)
+        except Exception as error:
+            self.events.put({
+                "type": "voice_transcription_error",
+                "message": f"I could not understand the recording. {error}",
+            })
+            return
+
+        if generation != self._voice_generation:
+            return
+
+        text = " ".join(str(result.get("text", "")).split())
+
+        if not text:
+            self.events.put({"type": "voice_transcription_empty"})
+            return
+
+        self.events.put({
+            "type": "voice_transcription",
+            "text": text,
+            "language": result.get("language"),
+            "confidence": result.get("confidence"),
+            "mode": self.voice_loop.mode,
+            "generation": generation,
+        })
+
+    def _resume_voice_loop(self):
+        if (
+            self.busy
+            or self.voice.recording
+            or self._voice_listening
+            or not self.voice_loop.running
+        ):
+            return
+
+        if self._continuous_active or self.prefs.get("wake_word"):
+            self.voice_loop.after_reply()
+            return
+
+        self.voice_loop.stop(wait=False)
+        self._voice_state = "stopped"
+        self._update_voice_controls()
+
+    def _is_goodbye(self, text):
+        normalized = " ".join(str(text or "").lower().split())
+        normalized = normalized.strip(" .,!?।")
+
+        if not normalized:
+            return False
+
+        phrases = (
+            "goodbye jarvis",
+            "bye jarvis",
+            "good bye jarvis",
+            "stop listening",
+            "अलविदा जार्विस",
+            "गुडबाय जार्विस",
+            "बाय जार्विस",
+            "अलविदा",
+        )
+
+        return any(phrase in normalized for phrase in phrases)
+
     def _set_speaking_ui(self, on):
         if on:
+            self._set_voice_listening_ui(False)
             self.stop_voice_button.show()
             self.speaking_button.show()
             self._set_activity("Speaking")
@@ -1463,6 +1883,7 @@ class QtJarvisWindow(QMainWindow):
                 self.colors["success"] if self._voice_ready()
                 else self.colors["muted"],
             )
+            self._update_voice_controls()
 
     def _on_reply(self, event):
         source = event.get("source", "text")
@@ -1482,17 +1903,30 @@ class QtJarvisWindow(QMainWindow):
         else:
             self._show_assistant(text)
 
+        if self._goodbye_pending:
+            self._goodbye_pending = False
+            self._set_continuous(False, announce=False)
+            self._set_activity("Continuous conversation ended")
+
         self._end_busy()
         self._refresh_history()
         self._refresh_details()
 
+        speaking = False
+
         if role == "assistant" and self.prefs.speaks(source):
-            self.voice.speak(text, language=self.service.language())
+            speaking = self.voice.speak(
+                text, language=self.service.language()
+            )
+
+        if not speaking and not self.voice.speaking:
+            self._resume_voice_loop()
 
     def _on_speech(self, event):
         text = " ".join(str(event.get("text", "")).split())
 
         if not text:
+            self.voice_loop.after_reply()
             return
 
         if self.busy:
@@ -1500,6 +1934,10 @@ class QtJarvisWindow(QMainWindow):
             return
 
         self._set_recording_ui(False)
+
+        if self._continuous_active and self._is_goodbye(text):
+            self._goodbye_pending = True
+
         self._start_message(text, "voice")
 
     def _collect_tools(self, mark):
@@ -1603,13 +2041,7 @@ class QtJarvisWindow(QMainWindow):
             f"Model loaded in LM Studio: {model}" if model else "LM Studio"
         )
 
-        self.status_labels["voice"].setText(
-            "Ready" if self._voice_ready() else "Unavailable"
-        )
-        self._set_dots(
-            "voice",
-            colors["success"] if self._voice_ready() else colors["muted"],
-        )
+        self._update_voice_controls()
 
         microphone = data.get("microphone") or ""
         self.status_labels["microphone"].setText(
@@ -1697,7 +2129,7 @@ class QtJarvisWindow(QMainWindow):
         self._closed = True
 
         for action in (
-            self.wake.stop,
+            self.voice_loop.stop,
             self.voice.stop_all,
             self.service.close,
         ):

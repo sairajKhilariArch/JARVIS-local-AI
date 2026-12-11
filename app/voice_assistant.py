@@ -1,5 +1,12 @@
-﻿
+"""Console voice loop for JARVIS.
+
+The desktop window uses the same pieces: one OpenWakeWord model, one
+microphone stream, the shared recorder/recogniser and the Piper speaker.
+This file stays small for terminals and microphone debugging.
+"""
+
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +34,6 @@ WAKE_THRESHOLD = Settings.WAKE_THRESHOLD
 RECORDING_PATH = Settings.RECORDING_PATH
 
 
-
-
 class VoiceAssistant:
     def __init__(self):
         print("\nInitializing JARVIS components...\n")
@@ -44,76 +49,89 @@ class VoiceAssistant:
 
         print("\nJARVIS is ready!")
 
-    def listen_for_wake_word(self):
-        device = Settings.VOICE_INPUT_DEVICE
-        name = sd.query_devices(device) if device is not None else sd.query_devices(kind="input")
+    # ------------------------------------------------------------------
 
-        print(f"\nListening for 'Hey Jarvis' on: {name['name']}")
-
-        with sd.InputStream(
+    def _open_microphone(self):
+        return sd.InputStream(
             samplerate=SAMPLE_RATE,
             channels=1,
             dtype="int16",
             blocksize=CHUNK_SIZE,
-            device=device,
-        ) as microphone:
+            device=Settings.VOICE_INPUT_DEVICE,
+        )
 
-            while True:
-                audio, overflowed = microphone.read(CHUNK_SIZE)
+    def listen_for_wake_word(self, microphone):
+        name = (
+            sd.query_devices(Settings.VOICE_INPUT_DEVICE)
+            if Settings.VOICE_INPUT_DEVICE is not None
+            else sd.query_devices(kind="input")
+        )
 
-                if overflowed:
-                    continue
+        print(f"\nListening for 'Hey Jarvis' on: {name['name']}")
 
-                predictions = self.wake_model.predict(
-                    np.squeeze(audio)
-                )
+        last_detection = 0.0
 
-                score = max(predictions.values())
+        while True:
+            audio, overflowed = microphone.read(CHUNK_SIZE)
 
-                if score >= Settings.WAKE_SCORE_PRINT_THRESHOLD:
-                    print(f"  wake score: {score:.2f}")
+            if overflowed:
+                continue
 
-                if score >= WAKE_THRESHOLD:
-                    print("\nWake word detected!")
-                    self.wake_model.reset()
-                    return
+            predictions = self.wake_model.predict(np.squeeze(audio))
+            score = max(predictions.values()) if predictions else 0.0
 
-    def record_command(self):
-        self.speaker.speak("Yes? I am listening.")
+            if score >= Settings.WAKE_SCORE_PRINT_THRESHOLD:
+                print(f"  wake score: {score:.2f}")
 
-        recorded = self.recorder.record(RECORDING_PATH)
+            if (
+                score >= WAKE_THRESHOLD
+                and time.monotonic() - last_detection >= Settings.WAKE_COOLDOWN_SECONDS
+            ):
+                print("\nWake word detected!")
+                last_detection = time.monotonic()
+                self.wake_model.reset()
+                return
+
+    def _discard_audio(self, microphone, seconds=0.4):
+        """Drop old audio and the start of the speaker's own voice."""
+
+        end = time.monotonic() + seconds
+
+        while time.monotonic() < end:
+            try:
+                microphone.read(CHUNK_SIZE)
+            except Exception:
+                return
+
+    def record_command(self, microphone, announce=True):
+        if announce:
+            self.speaker.speak("Yes? I am listening.")
+
+        self._discard_audio(microphone)
+
+        recorded = self.recorder.record_from_stream(
+            microphone,
+            RECORDING_PATH,
+            read_size=CHUNK_SIZE,
+        )
 
         if not recorded:
-            self.speaker.speak("Sorry, I did not hear anything.")
+            if announce:
+                self.speaker.speak("Sorry, I did not hear anything.")
             return False
 
         return True
 
-    def process_command(self):
-        if not self.record_command():
-            return
-        print("\nRecognizing your speech...")
+    def process_command(self, microphone, text):
+        print(f"\nYou: {text}")
 
-        result = self.recognizer.transcribe(
-            str(RECORDING_PATH)
-        )
-
-        user_text = result["text"]
-
-        if not user_text:
-            print("No speech detected.")
-            self.speaker.speak("Sorry, I did not catch that.")
-            return
-
-        print(f"\nYou: {user_text}")
-
-        if user_text.lower().strip() in ["exit", "quit", "shutdown"]:
+        if text.lower().strip() in ("exit", "quit", "shutdown"):
             self.speaker.speak("Goodbye. Shutting down JARVIS.")
             raise KeyboardInterrupt
 
         print("\nJARVIS is thinking...")
 
-        response = self.brain.ask(user_text)
+        response = self.brain.ask(text)
 
         print(f"\nJARVIS: {response}")
 
@@ -122,12 +140,67 @@ class VoiceAssistant:
             response, language=getattr(self.brain, "language", None)
         )
 
+    def transcribe_recording(self):
+        print("\nRecognizing your speech...")
+
+        result = self.recognizer.transcribe(str(RECORDING_PATH))
+        text = " ".join(str(result.get("text", "")).split())
+
+        if not text:
+            print("No speech detected.")
+            self.speaker.speak("Sorry, I did not catch that.")
+            return ""
+
+        return text
+
     def run(self):
         self.speaker.speak("JARVIS is online.")
 
-        while True:
-            self.listen_for_wake_word()
-            self.process_command()
+        # One stream lives for the whole session. It is used for the wake
+        # word and for every command, so the microphone is not reopened for
+        # each sentence.
+        with self._open_microphone() as microphone:
+
+            while True:
+                self.listen_for_wake_word(microphone)
+                self._discard_audio(microphone)
+
+                deadline = (
+                    time.monotonic() + Settings.CONVERSATION_TIMEOUT
+                )
+
+                while time.monotonic() < deadline:
+
+                    if not self.record_command(
+                        microphone, announce=False
+                    ):
+                        continue
+
+                    text = self.transcribe_recording()
+
+                    if not text:
+                        continue
+
+                    self.process_command(microphone, text)
+
+                    if text.lower().strip() in (
+                        "goodbye jarvis",
+                        "goodbye",
+                        "bye jarvis",
+                    ):
+                        break
+
+                    print(
+                        "\nListening for a follow-up "
+                        "(no wake word needed)..."
+                    )
+
+                    # Half-duplex: the stream is not read while JARVIS speaks.
+                    # The stream stays open; only old audio is dropped.
+                    self._discard_audio(microphone)
+                    deadline = (
+                        time.monotonic() + Settings.CONVERSATION_TIMEOUT
+                    )
 
 
 if __name__ == "__main__":

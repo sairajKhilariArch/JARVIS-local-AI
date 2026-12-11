@@ -1,5 +1,6 @@
 import time
 from collections import deque
+from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
@@ -69,6 +70,7 @@ class VoiceRecorder:
         if output_path is None:
             output_path = Settings.RECORDING_PATH
 
+        output_path = Path(output_path)
         read_size = int(read_size or self.chunk_size)
 
         print("\nSpeak now...")

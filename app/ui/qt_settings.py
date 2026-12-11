@@ -1115,6 +1115,7 @@ class QtSettingsDialog(QDialog):
         if choice <= 0:
             Settings.VOICE_INPUT_DEVICE = None
             self.app.prefs.set("microphone", None)
+            self._restart_voice_loop()
             return
 
         try:
@@ -1124,6 +1125,19 @@ class QtSettingsDialog(QDialog):
 
         Settings.VOICE_INPUT_DEVICE = index
         self.app.prefs.set("microphone", index)
+        self._restart_voice_loop()
+
+    def _restart_voice_loop(self):
+        """Apply a new microphone without leaving an old stream open."""
+
+        listener = getattr(self.app, "voice_loop", None)
+
+        if listener is None or not listener.running:
+            return
+
+        mode = "continuous" if self.app._continuous_active else "wake"
+        listener.stop()
+        listener.start(mode)
 
     def _mode_changed(self, _text=None):
         label = self.mode_box.currentText()
@@ -1166,4 +1180,8 @@ class QtSettingsDialog(QDialog):
             executor.confirm_destructive = value
 
     def test_voice(self):
-        self.app.voice.speak("This is the JARVIS voice test.")
+        if self.app.voice_loop.running:
+            self.app.voice_loop.pause()
+
+        if not self.app.voice.speak("This is the JARVIS voice test."):
+            self.app.voice_loop.after_reply()
