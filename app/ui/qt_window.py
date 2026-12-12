@@ -1501,6 +1501,40 @@ class QtJarvisWindow(QMainWindow):
             now_layout.addWidget(_row)
         layout.addWidget(now)
 
+        # Phase 4: approval card. Same pending truth as the HUD.
+        # Buttons call hud_activity approve/reject (existing paths).
+        self.approval_card = QFrame()
+        self.approval_card.setObjectName("approvalCard")
+        approval_layout = QVBoxLayout(self.approval_card)
+        approval_layout.setContentsMargins(12, 10, 12, 12)
+        approval_layout.setSpacing(6)
+        self.approval_main_title = QLabel(
+            "Waiting for approval", self.approval_card
+        )
+        self.approval_main_title.setFont(fonts["bold"])
+        self.approval_main_title.setWordWrap(True)
+        approval_layout.addWidget(self.approval_main_title)
+        self.approval_main_text = QLabel("", self.approval_card)
+        self.approval_main_text.setFont(fonts["small"])
+        self.approval_main_text.setWordWrap(True)
+        approval_layout.addWidget(self.approval_main_text)
+        approval_row = QHBoxLayout()
+        approval_row.setContentsMargins(0, 0, 0, 0)
+        approval_row.setSpacing(8)
+        self.approve_main_btn = QPushButton("Approve", self.approval_card)
+        self.approve_main_btn.setCursor(Qt.PointingHandCursor)
+        self.approve_main_btn.clicked.connect(self._on_approve_main)
+        approval_row.addWidget(self.approve_main_btn)
+        self.reject_main_btn = QPushButton("Reject", self.approval_card)
+        self.reject_main_btn.setCursor(Qt.PointingHandCursor)
+        self.reject_main_btn.clicked.connect(self._on_reject_main)
+        approval_row.addWidget(self.reject_main_btn)
+        approval_row.addStretch(1)
+        approval_layout.addLayout(approval_row)
+        self.approval_card.setVisible(False)
+        self.approval_snapshot_main = None
+        layout.addWidget(self.approval_card)
+
         # Details-page widgets are built on the Details page itself.
         self._build_details_cards()
 
@@ -2290,6 +2324,65 @@ class QtJarvisWindow(QMainWindow):
             QApplication.clipboard().setText(str(path))
             self._set_activity("Path copied. The file was not found.")
 
+    def _on_approve_main(self):
+        from app.ui.hud_activity import approve, approve_critical
+
+        snap = getattr(self, "approval_snapshot_main", None) or {}
+        try:
+            if snap.get("kind") == "workflow" and snap.get("critical"):
+                ok, msg = approve_critical(self.service)
+            else:
+                ok, msg = approve(self.service)
+        except Exception as error:
+            ok, msg = False, f"I could not approve that. {error}"
+        if not ok:
+            self._set_activity(msg)
+        self._refresh_approval_main()
+
+    def _on_reject_main(self):
+        from app.ui.hud_activity import reject
+
+        try:
+            ok, msg = reject(self.service)
+        except Exception as error:
+            ok, msg = False, f"I could not reject that. {error}"
+        if not ok:
+            self._set_activity(msg)
+        self._refresh_approval_main()
+
+    def _refresh_approval_main(self):
+        from app.ui.hud_activity import approval_snapshot
+
+        try:
+            snap = approval_snapshot(
+                getattr(self.service, "assistant", None)
+            )
+        except Exception:
+            snap = None
+        self.approval_snapshot_main = snap
+        card = getattr(self, "approval_card", None)
+        if card is None:
+            return
+        if snap is None:
+            card.setVisible(False)
+            return
+        lines = []
+        if snap.get("what"):
+            lines.append(str(snap["what"]))
+        if snap.get("why"):
+            lines.append(f"Why: {snap['why']}")
+        if snap.get("target"):
+            lines.append(f"Target: {snap['target']}")
+        if snap.get("impact"):
+            lines.append(f"Impact: {snap['impact']}")
+        self.approval_main_text.setText("\n".join(lines))
+        card.setVisible(True)
+        # NOW line mirrors the waiting truth while pending.
+        try:
+            self._set_activity("Waiting for approval")
+        except Exception:
+            pass
+
     def _set_activity(self, text):
         self.activity = text
         self.activity_var.setText(text)
@@ -2588,6 +2681,11 @@ class QtJarvisWindow(QMainWindow):
                 self.hud._poll_tick()
             except Exception:
                 pass
+
+        try:
+            self._refresh_approval_main()
+        except Exception:
+            pass
 
         if self.busy:
             self.tool_mark = self._collect_tools(self.tool_mark)

@@ -100,6 +100,13 @@ class JarvisHud(QWidget):
         self._last_status = {}
         self._screen_capture = None
         self._ocr = None
+        self._activity_snapshot = None
+        self._last_reply_role = ""
+        self._history_expanded = set()
+        self._history_rows = []
+        self._approval_key = ""
+        self._terminal_until = 0.0
+        self.approval_snapshot = None
 
         self._build()
         self.apply_prefs()
@@ -230,6 +237,86 @@ class JarvisHud(QWidget):
         self.error_label.setVisible(False)
         body_layout.addWidget(self.error_label)
 
+        # Phase 4: live state, steps, approval, history. All fed by
+        # app/ui/hud_activity.py from real pipeline/workflow/audit data.
+        self.state_label = QLabel("", self.body)
+        self.state_label.setObjectName("hudState")
+        self.state_label.setWordWrap(True)
+        self.state_label.setVisible(False)
+        body_layout.addWidget(self.state_label)
+
+        self.steps_label = QLabel("", self.body)
+        self.steps_label.setObjectName("hudSteps")
+        self.steps_label.setWordWrap(True)
+        self.steps_label.setVisible(False)
+        body_layout.addWidget(self.steps_label)
+
+        self.approval_box = QWidget(self.body)
+        self.approval_box.setObjectName("hudApproval")
+        approval_layout = QVBoxLayout(self.approval_box)
+        approval_layout.setContentsMargins(0, 0, 0, 0)
+        approval_layout.setSpacing(4)
+        self.approval_title = QLabel("Waiting for approval", self.approval_box)
+        self.approval_title.setObjectName("hudTitle")
+        self.approval_title.setWordWrap(True)
+        approval_layout.addWidget(self.approval_title)
+        self.approval_text = QLabel("", self.approval_box)
+        self.approval_text.setObjectName("hudActivity")
+        self.approval_text.setWordWrap(True)
+        approval_layout.addWidget(self.approval_text)
+        approval_row = QHBoxLayout()
+        approval_row.setContentsMargins(0, 0, 0, 0)
+        approval_row.setSpacing(6)
+        self.approve_btn = QPushButton("Approve", self.approval_box)
+        self.approve_btn.setObjectName("hudSendButton")
+        self.approve_btn.setCursor(Qt.PointingHandCursor)
+        self.approve_btn.clicked.connect(self._on_approve)
+        approval_row.addWidget(self.approve_btn)
+        self.reject_btn = QPushButton("Reject", self.approval_box)
+        self.reject_btn.setObjectName("hudOpenButton")
+        self.reject_btn.setCursor(Qt.PointingHandCursor)
+        self.reject_btn.clicked.connect(self._on_reject)
+        approval_row.addWidget(self.reject_btn)
+        approval_row.addStretch(1)
+        approval_layout.addLayout(approval_row)
+        self.approval_box.setVisible(False)
+        body_layout.addWidget(self.approval_box)
+
+        self.history_box = QWidget(self.body)
+        self.history_box.setObjectName("hudHistory")
+        history_layout = QVBoxLayout(self.history_box)
+        history_layout.setContentsMargins(0, 0, 0, 0)
+        history_layout.setSpacing(2)
+        self.history_title = QLabel("Recent activity", self.history_box)
+        self.history_title.setObjectName("hudStatus")
+        history_layout.addWidget(self.history_title)
+        self.history_list = QLabel("", self.history_box)
+        self.history_list.setObjectName("hudActivity")
+        self.history_list.setWordWrap(True)
+        self.history_list.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        history_layout.addWidget(self.history_list)
+        self.history_rows_box = QWidget(self.history_box)
+        self.history_rows_box.setObjectName("hudHistoryRows")
+        self.history_rows_layout = QVBoxLayout(self.history_rows_box)
+        self.history_rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.history_rows_layout.setSpacing(2)
+        history_layout.addWidget(self.history_rows_box)
+        self.history_box.setVisible(False)
+        body_layout.addWidget(self.history_box)
+
+        self.cancel_btn = QPushButton("Cancel running task", self.body)
+        self.cancel_btn.setObjectName("hudOpenButton")
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setToolTip(
+            "Stop the current answer, or cancel a waiting workflow. "
+            "Shown only when cancellation can really happen."
+        )
+        self.cancel_btn.clicked.connect(self._on_cancel_task)
+        self.cancel_btn.setVisible(False)
+        body_layout.addWidget(self.cancel_btn)
+
         outer.addWidget(self.body, 1)
 
         # Composer.
@@ -300,9 +387,16 @@ class JarvisHud(QWidget):
             self.setWindowFlags(flags & ~Qt.WindowStaysOnTopHint)
         opacity = max(40, min(100, int(self.prefs.get("hud_transparency", 95))))
         self.setWindowOpacity(opacity / 100.0)
-        self.activity_label.setVisible(
-            bool(self.prefs.get("hud_show_activity", True))
-        )
+        show_act = bool(self.prefs.get("hud_show_activity", True))
+        self.activity_label.setVisible(show_act)
+        if not show_act:
+            self.state_label.setVisible(False)
+            self.steps_label.setVisible(False)
+            self.history_box.setVisible(False)
+            # Approval still shows when waiting: the user must see it.
+            if self.approval_snapshot is None:
+                self.approval_box.setVisible(False)
+            self.cancel_btn.setVisible(False)
         self.mic_btn.setEnabled(bool(self.prefs.get("hud_voice", True)))
         self._apply_collapse()
         self.refresh_footer()
@@ -539,53 +633,398 @@ class JarvisHud(QWidget):
         """Main window forwards polled events here (reply, voice, status)."""
         kind = event.get("type")
         if kind == "reply":
+            self._last_reply_role = str(event.get("role", "") or "")
             self.sync_from_main()
             self._busy = False
-            # Speaking may follow; _poll_tick() corrects status each tick.
-            self.set_status("Ready")
+            if self._last_reply_role == "error":
+                self._terminal_until = time.monotonic() + 12
+                self.set_status("Failed")
+            else:
+                # Keep Completed visible briefly via _poll_tick truth;
+                # do not force Ready over a real approval wait.
+                self._refresh_activity()
+                if not self._approval_waiting():
+                    self.set_status("Ready")
         elif kind == "stopped":
             self.sync_from_main()
             self._busy = False
-            self.set_status("Stopped")
+            self._terminal_until = time.monotonic() + 12
+            self.set_status("Cancelled")
         elif kind == "speech":
             text = " ".join(str(event.get("text", "")).split())
             if text:
                 self._append_local("YOU", text)
         elif kind == "activity":
-            self.set_status(str(event.get("text", "Ready")))
+            self._refresh_activity()
         elif kind == "status":
             self._last_status = event.get("data", {}) or {}
             self.refresh_footer()
             self._refresh_dots()
         elif kind == "recording":
-            self.set_status("Listening…" if event.get("on") else "Ready")
+            self._refresh_activity()
             self._refresh_dots()
         elif kind == "speaking":
-            self.set_status("Speaking…" if event.get("on") else "Ready")
+            self._refresh_activity()
             self._refresh_dots()
         elif kind == "voice_state":
-            state = str(event.get("state", ""))
-            if state == "waiting":
-                self.set_status("Voice ready")
-            elif state == "wake":
-                self.set_status("Listening…")
-            elif state == "unavailable":
-                self.set_status("Voice unavailable")
+            self._refresh_activity()
             self._refresh_dots()
         self._refresh_activity()
+
+    def _approval_waiting(self):
+        return getattr(self, "_activity_snapshot", None) is not None and bool(
+            getattr(self, "_activity_snapshot", {}).get("approval")
+        )
 
     def _poll_tick(self):
         """Called by main _poll each tick: keep status truthful."""
         self._busy = bool(getattr(self.main, "busy", False))
-        if self._busy:
-            self.set_status("Thinking…")
-        elif getattr(self.voice, "speaking", False):
-            self.set_status("Speaking…")
-        elif getattr(self.voice, "recording", False) or getattr(self.main, "_voice_listening", False):
-            self.set_status("Listening…")
-        elif self.status_label.text() in ("Thinking…", "Speaking…"):
-            self.set_status("Ready")
         self._refresh_activity()
+
+    # ------------------------------------------------------------------
+    # Phase 4: live activity, steps, approval, history
+    # ------------------------------------------------------------------
+
+    def _on_approve(self):
+        from app.ui.hud_activity import approve, approve_critical
+
+        snap = getattr(self, "approval_snapshot", None) or {}
+        try:
+            if snap.get("kind") == "workflow" and snap.get("critical"):
+                ok, msg = approve_critical(self.service)
+            else:
+                ok, msg = approve(self.service)
+        except Exception as error:
+            ok, msg = False, f"I could not approve that. {error}"
+        if not ok:
+            self.error_label.setText(msg)
+            self.error_label.setVisible(True)
+        self._refresh_activity(force=True)
+
+    def _on_reject(self):
+        from app.ui.hud_activity import reject
+
+        try:
+            ok, msg = reject(self.service)
+        except Exception as error:
+            ok, msg = False, f"I could not reject that. {error}"
+        if not ok:
+            self.error_label.setText(msg)
+            self.error_label.setVisible(True)
+        self._refresh_activity(force=True)
+
+    def _on_cancel_task(self):
+        from app.ui.hud_activity import cancel_current
+
+        try:
+            ok, msg = cancel_current(self.service)
+        except Exception as error:
+            ok, msg = False, f"I could not cancel that. {error}"
+        if not ok:
+            self.error_label.setText(msg)
+            self.error_label.setVisible(True)
+        else:
+            # If a workflow was cancelled, the engine reply comes back
+            # as a normal reply event; also stop a busy send if any.
+            if bool(getattr(self.main, "busy", False)):
+                try:
+                    self.main._set_activity("Stopping")
+                except Exception:
+                    pass
+        self._refresh_activity(force=True)
+
+    def _on_history_open(self, row):
+        """Open button inside an expanded history row."""
+        from app.ui.hud_activity import open_target_for_row
+
+        ok, msg = open_target_for_row(self.service, row)
+        if not ok:
+            self.error_label.setText(msg)
+            self.error_label.setVisible(True)
+        else:
+            self.error_label.setVisible(False)
+
+    def _refresh_activity(self, force=False):
+        from app.ui.hud_activity import (
+            WAITING_APPROVAL,
+            activity_history,
+            approval_snapshot,
+            clean_activity_text,
+            derive_state,
+            task_steps_snapshot,
+        )
+
+        show_act = bool(self.prefs.get("hud_show_activity", True))
+        assistant = getattr(self.service, "assistant", None)
+
+        try:
+            state = derive_state(
+                self.service,
+                assistant,
+                voice=self.voice,
+                recording=bool(getattr(self.voice, "recording", False))
+                or bool(getattr(self.main, "_voice_listening", False)),
+                speaking=bool(getattr(self.voice, "speaking", False)),
+            )
+        except Exception:
+            state = "Ready"
+        # Terminal states from replies: Failed (error reply) and
+        # Cancelled (stopped event recently) stay visible briefly.
+        until = getattr(self, "_terminal_until", 0.0)
+        if time.monotonic() < until and state == "Ready":
+            if self._last_reply_role == "error":
+                state = "Failed"
+            elif self.status_label.text() == "Cancelled":
+                state = "Cancelled"
+        if state == "Ready" and time.monotonic() >= until:
+            self._last_reply_role = ""
+
+        # A screen flow owns the header for up to 120s (capture /
+        # analyse states). Do not stomp it with the generic state.
+        if time.monotonic() < getattr(self, "_screen_until", 0.0):
+            screen_text = self.status_label.text()
+            if screen_text in (
+                "Capturing screen…", "Analysing image…",
+                "Analysis complete", "Vision model unavailable",
+                "Capture failed",
+            ):
+                # Still refresh approval + cancel truth, keep header.
+                try:
+                    self.approval_box.setVisible(approval is not None)
+                    if approval is not None:
+                        lines = []
+                        if approval.get("what"):
+                            lines.append(str(approval["what"]))
+                        if approval.get("why"):
+                            lines.append(f"Why: {approval['why']}")
+                        if approval.get("target"):
+                            lines.append(f"Target: {approval['target']}")
+                        if approval.get("impact"):
+                            lines.append(f"Impact: {approval['impact']}")
+                        self.approval_text.setText("\n".join(lines))
+                        self.approval_snapshot = approval
+                except Exception:
+                    pass
+                return
+        # Header status: map to the exact Phase 4 words. Voice states
+        # keep their words only when truly listening/speaking.
+        label = state
+        if state == "Listening":
+            label = "Listening…"
+        elif state == "Speaking":
+            label = "Speaking…"
+        elif state == "Thinking":
+            label = "Thinking…"
+        elif state == "Stopping":
+            label = "Stopping…"
+        self.set_status(label)
+
+        try:
+            approval = approval_snapshot(assistant)
+        except Exception:
+            approval = None
+        self.approval_snapshot = approval
+        key = ""
+        if approval:
+            key = "|".join([
+                str(approval.get("kind", "")),
+                str(approval.get("id", "")),
+                str(approval.get("what", ""))[:80],
+            ])
+        shown_key = getattr(self, "_approval_key", "")
+        if approval and key == shown_key and not force:
+            pass  # keep current text; buttons already wired
+        elif approval:
+            self._approval_key = key
+            lines = []
+            if approval.get("what"):
+                lines.append(str(approval["what"]))
+            if approval.get("why"):
+                lines.append(f"Why: {approval['why']}")
+            if approval.get("target"):
+                lines.append(f"Target: {approval['target']}")
+            if approval.get("impact"):
+                lines.append(f"Impact: {approval['impact']}")
+            if approval.get("critical"):
+                lines.append("Critical file: approve sends confirm.")
+            self.approval_text.setText("\n".join(lines))
+        elif not approval:
+            self._approval_key = ""
+
+        # State + steps + history panels.
+        if not show_act:
+            self.activity_label.setVisible(False)
+            self.state_label.setVisible(False)
+            self.steps_label.setVisible(False)
+            self.history_box.setVisible(False)
+        else:
+            self.activity_label.setVisible(True)
+            try:
+                snap_steps = task_steps_snapshot(self.service, assistant)
+            except Exception:
+                snap_steps = None
+            state_lines = [f"State: {state}"]
+            busy_now = bool(
+                getattr(self.service, "busy", False)
+                or getattr(self.main, "busy", False)
+            )
+            if snap_steps and snap_steps.get("title"):
+                state_lines.append(
+                    clean_activity_text(str(snap_steps["title"]), 120)
+                )
+            if snap_steps and int(snap_steps.get("total") or 0) > 0:
+                state_lines.append(
+                    f"Steps: {snap_steps.get('done', 0)} of "
+                    f"{snap_steps.get('total', 0)} done"
+                )
+            self.state_label.setText("\n".join(state_lines))
+            self.state_label.setVisible(True)
+
+            if snap_steps and snap_steps.get("steps"):
+                step_lines = []
+                for step in snap_steps["steps"][:8]:
+                    mark = str(step.get("mark", "pending"))
+                    name = clean_activity_text(
+                        str(step.get("stage", "")).replace("_", " "),
+                        60,
+                    )
+                    if mark == "done":
+                        step_lines.append(f"✓ {name}")
+                    elif mark == "current":
+                        step_lines.append(f"▶ {name} (current)")
+                    elif mark == "failed":
+                        step_lines.append(f"✗ {name} (failed)")
+                    else:
+                        step_lines.append(f"○ {name}")
+                self.steps_label.setText("\n".join(step_lines))
+                self.steps_label.setVisible(True)
+            else:
+                self.steps_label.setVisible(False)
+
+            try:
+                rows = activity_history(self.service, limit=6)
+            except Exception:
+                rows = []
+            self._history_rows = rows
+            if rows:
+                lines = []
+                for idx, row in enumerate(rows):
+                    expanded = (
+                        f"{row.get('time','')}|{row.get('tool','')}"
+                        in self._history_expanded
+                    )
+                    head = (
+                        f"{row.get('time','')}  {row.get('label','')} "
+                        f"— {row.get('status','')}"
+                    ).strip()
+                    if row.get("message"):
+                        head += f" · {row['message']}"
+                    lines.append(head + ("  (expanded)" if expanded else ""))
+                    if expanded:
+                        if row.get("detail"):
+                            lines.append(f"    Args: {row['detail']}")
+                        if row.get("code"):
+                            lines.append(f"    Code: {row['code']}")
+                        dur = row.get("duration", 0)
+                        lines.append(f"    Took: {dur:.2f}s")
+                self.history_list.setText("\n".join(lines))
+                # Real Expand/Open buttons, rebuilt only when rows change.
+                sig = tuple(
+                    (r.get("time", ""), r.get("tool", ""), r.get("status", ""))
+                    for r in rows
+                )
+                if getattr(self, "_history_sig", None) != sig or force:
+                    self._history_sig = sig
+                    layout = self.history_rows_layout
+                    while layout.count():
+                        item = layout.takeAt(0)
+                        widget = item.widget()
+                        if widget is not None:
+                            widget.deleteLater()
+                    for row in rows:
+                        key = f"{row.get('time','')}|{row.get('tool','')}"
+                        btn_row = QWidget(self.history_rows_box)
+                        row_layout = QHBoxLayout(btn_row)
+                        row_layout.setContentsMargins(0, 0, 0, 0)
+                        row_layout.setSpacing(6)
+                        expanded = key in self._history_expanded
+                        expand_btn = QPushButton(
+                            "Collapse" if expanded else "Expand",
+                            btn_row,
+                        )
+                        expand_btn.setObjectName("hudOpenButton")
+                        expand_btn.setCursor(Qt.PointingHandCursor)
+                        expand_btn.setToolTip(
+                            "Show arguments, code and time for this step"
+                        )
+                        expand_btn.clicked.connect(
+                            lambda _checked=False, k=key: (
+                                self._history_expanded.discard(k)
+                                if k in self._history_expanded
+                                else self._history_expanded.add(k),
+                                self._refresh_activity(force=True),
+                            )
+                        )
+                        row_layout.addWidget(expand_btn)
+                        # Open only when this row names a real path.
+                        from app.ui.hud_activity import _row_has_path
+
+                        if _row_has_path(self.service, row):
+                            open_btn = QPushButton("Open", btn_row)
+                            open_btn.setObjectName("hudOpenButton")
+                            open_btn.setCursor(Qt.PointingHandCursor)
+                            open_btn.setToolTip(
+                                "Open the file or folder from this step"
+                            )
+                            open_btn.clicked.connect(
+                                lambda _checked=False, r=dict(row): (
+                                    self._on_history_open(r)
+                                )
+                            )
+                            row_layout.addWidget(open_btn)
+                        row_layout.addStretch(1)
+                        layout.addWidget(btn_row)
+                self.history_box.setVisible(True)
+            else:
+                self.history_box.setVisible(False)
+
+            # Legacy one-line activity: latest tool only, truthful.
+            if rows:
+                latest = rows[0]
+                self.activity_label.setText(
+                    f"{latest['label']} — {latest['status']}"
+                    + (f" · {latest['message']}" if latest.get("message") else "")
+                )
+            elif busy_now:
+                self.activity_label.setText("Thinking…")
+            else:
+                self.activity_label.setText("")
+
+        # Approval box: visible whenever waiting, even if activity off.
+        self.approval_box.setVisible(approval is not None)
+        if approval is None:
+            self._approval_key = ""
+
+        # Cancel button: only when cancellation can really happen.
+        cancellable = False
+        try:
+            if bool(getattr(self.service, "busy", False)):
+                cancellable = True
+            snap = None
+            try:
+                from app.ui.hud_activity import workflow_snapshot
+
+                snap = workflow_snapshot(assistant)
+            except Exception:
+                snap = None
+            if snap and snap["status"] in (
+                "planning", "awaiting_approval",
+                "awaiting_test_approval",
+            ) and not snap["written"]:
+                cancellable = True
+        except Exception:
+            cancellable = False
+        self.cancel_btn.setVisible(bool(cancellable))
 
     def _render_messages(self, messages):
         parts = []
@@ -678,39 +1117,9 @@ class JarvisHud(QWidget):
         self.voice_label.setText(f"{voice_text} · {str(lang).upper()}")
         self._refresh_dots()
 
-    def _refresh_activity(self):
-        if not bool(self.prefs.get("hud_show_activity", True)):
-            self.activity_label.setVisible(False)
-            return
-        self.activity_label.setVisible(True)
-        parts = []
-        if self._busy or bool(getattr(self.main, "busy", False)):
-            parts.append("Thinking…")
-        records = []
-        try:
-            records = self.service.audit_since(self._tool_mark)
-        except Exception:
-            records = []
-        for record in records[-3:]:
-            msg = " ".join(str(record.message or "").split())
-            if len(msg) > 90:
-                msg = msg[:87].rstrip() + "…"
-            line = f"{tool_label(record.tool)} — {record.status}"
-            if msg:
-                line += f" · {msg}"
-            parts.append(line)
-        activity = str(getattr(self.service, "activity", "") or "").strip()
-        if activity and activity not in ("Ready", "Thinking"):
-            parts.append(activity)
-        if getattr(self.voice, "recording", False):
-            parts.append("Listening…")
-        if getattr(self.voice, "speaking", False):
-            parts.append("Speaking…")
-        self.activity_label.setText("\n".join(parts))
-
-    # ------------------------------------------------------------------
-    # send and voice (same paths as the main window)
-    # ------------------------------------------------------------------
+    def _refresh_activity_legacy_tail(self):
+        # Kept unreachable: Phase 4 _refresh_activity replaces this.
+        pass
 
     def send_text(self):
         text = self.input_edit.text().strip()
@@ -803,6 +1212,7 @@ class JarvisHud(QWidget):
             return
         self.error_label.setVisible(False)
         self.set_status("Ready")
+        self._screen_until = time.monotonic() + 120
         try:
             from app.ui.screen_menu import run_capture_flow
 
