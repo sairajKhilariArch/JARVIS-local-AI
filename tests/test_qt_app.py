@@ -545,6 +545,21 @@ class QtWindowTests(unittest.TestCase):
         self.window._set_workspace_mode("Chat", save=False)
         self.assertFalse(self.window.code_studio.isVisible())
 
+    def test_studio_code_studio_has_save_and_editor_height(self):
+        self.assertTrue(hasattr(self.window, "code_save_btn"))
+        self.assertEqual(self.window.code_save_btn.text(), "Save")
+        self.window._set_workspace_mode("Code", save=False)
+        QApplication.processEvents()
+        self.assertGreaterEqual(self.window.code_tabs.height(), 100)
+        self.assertEqual(self.window.file_tree.topLevelItemCount(), 1)
+
+    def test_studio_metrics_label_updates_from_real_data(self):
+        self.window._update_metrics_label({"cpu": 12.0, "ram": 40.0})
+        self.assertIn("CPU 12%", self.window.status_metrics.text())
+        self.window._last_metrics = {}
+        self.window._update_metrics_label({})
+        self.assertIn("unavailable", self.window.status_metrics.text())
+
     def test_activity_event_updates_the_activity_label(self):
         # Regression: "activity" events use setText, not the Tk-style set.
         self.window._handle_event({"type": "activity", "text": "Working"})

@@ -11,9 +11,10 @@ panel.
 import json
 import queue
 import re
+import subprocess
+import sys
 import threading
 import time
-import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
@@ -383,6 +384,9 @@ def _escape(text):
 class QtJarvisWindow(QMainWindow):
     """The main PySide6 window."""
 
+    metrics_ready = Signal(object)
+    terminal_line = Signal(object, str)
+
     def _resize_for_screen(self):
         screen = QApplication.primaryScreen()
         if screen is None:
@@ -454,7 +458,6 @@ class QtJarvisWindow(QMainWindow):
         self._rail_buttons = {}
         self._rail_section = "chat"
         self._message_queue = []
-        self._task_started = None
         self._code_open = []
         self._code_dirty = set()
         self._code_active = None
@@ -1116,8 +1119,7 @@ class QtJarvisWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         body = QWidget()
-        body.setFixedWidth(panel.width() - 12)
-        body.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(16, 16, 16, 14)
         layout.setSpacing(8)
@@ -1342,7 +1344,10 @@ class QtJarvisWindow(QMainWindow):
             "Ask about code, files or tests…" if mode == "Code" else PLACEHOLDER
         )
         if hasattr(self, "code_studio"):
+            was_visible = self.code_studio.isVisible()
             self.code_studio.setVisible(mode == "Code")
+            if mode == "Code" and not was_visible:
+                self._refresh_file_tree()
         if save:
             self.prefs.set("workspace_mode", mode)
             self._set_activity(f"{mode} workspace")
@@ -1408,6 +1413,8 @@ class QtJarvisWindow(QMainWindow):
         if hours:
             text = f"{hours}:{minutes:02d}:{seconds:02d}"
         self.session_timer.setText(f"Local session {text}")
+        if hasattr(self, "status_session"):
+            self.status_session.setText(f"Local session {text}")
 
     def _mark_onboarding(self, key):
         if self.prefs.get(f"onboard_{key}"):
@@ -2966,7 +2973,9 @@ class QtJarvisWindow(QMainWindow):
         central = self.centralWidget()
         central.layout().addWidget(bar)
 
+        self.terminal_line.connect(lambda view, text: view.appendPlainText(text) if view else None)
         self._metrics_timer = QTimer(self)
+        self.metrics_ready.connect(self._update_metrics_label)
         self._metrics_timer.timeout.connect(self._refresh_metrics)
         self._metrics_timer.start(5000)
         self._refresh_metrics()
@@ -3010,14 +3019,14 @@ class QtJarvisWindow(QMainWindow):
         self._last_metrics = data
         self._metrics_busy = False
         try:
-            QTimer.singleShot(0, self._update_metrics_label)
+            self.metrics_ready.emit(data)
         except Exception:
             pass
 
-    def _update_metrics_label(self):
+    def _update_metrics_label(self, data=None):
         if not hasattr(self, "status_metrics"):
             return
-        data = self._last_metrics or {}
+        data = self._last_metrics if data is None else data
         bits = []
         if "cpu" in data:
             bits.append(f"CPU {data['cpu']:.0f}%")
@@ -3197,6 +3206,7 @@ class QtJarvisWindow(QMainWindow):
 
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
+        split.setHandleWidth(6)
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -3210,7 +3220,7 @@ class QtJarvisWindow(QMainWindow):
         self.code_search.setObjectName("contextSearch")
         self.code_search.setPlaceholderText("Search files…")
         self.code_search.setClearButtonEnabled(True)
-        self.code_search.textChanged.connect(self._refresh_file_tree)
+        self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
         search_layout.addWidget(self.code_search, 1)
         left_layout.addWidget(search_row)
 
@@ -3229,8 +3239,14 @@ class QtJarvisWindow(QMainWindow):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
 
+        self.code_save_btn = QPushButton("Save")
+        self.code_save_btn.setToolTip("Save the open file (Ctrl+S)")
+        self.code_save_btn.clicked.connect(self._code_save_active)
+        head_layout.addWidget(self.code_save_btn)
+
         self.code_tabs = QTabWidget()
         self.code_tabs.setObjectName("codeTabs")
+        self.code_tabs.setMinimumHeight(120)
         self.code_tabs.setTabsClosable(True)
         self.code_tabs.tabCloseRequested.connect(self._code_close_tab)
         self.code_tabs.currentChanged.connect(self._code_tab_changed)
@@ -3258,6 +3274,7 @@ class QtJarvisWindow(QMainWindow):
 
         self.terminal_tabs = QTabWidget()
         self.terminal_tabs.setObjectName("terminalTabs")
+        self.terminal_tabs.setMinimumHeight(90)
         self.terminal_tabs.setTabsClosable(True)
         self.terminal_tabs.tabCloseRequested.connect(self._terminal_close_tab)
         right_layout.addWidget(self.terminal_tabs, 2)
@@ -3300,6 +3317,7 @@ class QtJarvisWindow(QMainWindow):
         git_layout = QHBoxLayout(git_row)
         git_layout.setContentsMargins(0, 0, 0, 0)
         self.git_refresh_btn = QPushButton("Git status")
+        self.git_refresh_btn.setToolTip("Show real git status")
         self.git_refresh_btn.clicked.connect(lambda: self._refresh_git(prefer_diff=False))
         git_layout.addWidget(self.git_refresh_btn)
         self.git_diff_btn = QPushButton("Show diff")
@@ -3322,6 +3340,8 @@ class QtJarvisWindow(QMainWindow):
         git_layout.addWidget(self.git_pull_btn)
         git_layout.addStretch(1)
         root.addWidget(git_row)
+
+        QShortcut(QKeySequence("Ctrl+S"), self).activated.connect(self._code_save_active)
 
         panel.setVisible(False)
         layout.addWidget(panel, 1)
@@ -3358,7 +3378,7 @@ class QtJarvisWindow(QMainWindow):
     def _fill_tree(self, parent, folder, query, depth):
         if depth > 4:
             return
-        skip = {".git", "__pycache__", ".venv", "venv", "node_modules"}
+        skip = {".git", "__pycache__", ".venv", "venv", "node_modules", ".jarvis_backups", ".cloud-attachments", ".freebuff", "voice_notes", "memory"}
         try:
             entries = sorted(
                 folder.iterdir(),
@@ -3511,7 +3531,6 @@ class QtJarvisWindow(QMainWindow):
         self._code_open.append(key)
         self.code_tabs.setCurrentIndex(index)
         self._code_active = key
-        self.prefs.set("code_active_file", key)
         self._set_activity(f"Opened {target.name}")
 
     def _code_editor_changed(self, path):
@@ -3533,7 +3552,6 @@ class QtJarvisWindow(QMainWindow):
         if index < 0 or index >= len(self._code_open):
             return
         self._code_active = self._code_open[index]
-        self.prefs.set("code_active_file", self._code_active)
 
     def _code_close_tab(self, index):
         if index < 0 or index >= len(self._code_open):
@@ -3684,9 +3702,7 @@ class QtJarvisWindow(QMainWindow):
                     text = line.rstrip("\n")
                     if text:
                         try:
-                            QTimer.singleShot(
-                                0, lambda t=text: view.appendPlainText(t)
-                            )
+                            self.terminal_line.emit(view, text)
                         except Exception:
                             pass
             proc.wait(timeout=5)
@@ -3806,13 +3822,14 @@ class QtJarvisWindow(QMainWindow):
         if not hasattr(self, "context_task_detail"):
             return
         try:
-            self._refresh_task_tab()
+            records = self._tool_records()
+            self._refresh_task_tab(records)
             self._refresh_context_tab()
             self._refresh_changes_tab()
-            self._refresh_review_tab()
+            self._refresh_review_tab(records)
             self._refresh_memory_tab()
-            self._refresh_agents_tab()
-            self._refresh_environment_tab()
+            self._refresh_agents_tab(records)
+            self._refresh_environment_tab(records)
         except Exception:
             pass
 
@@ -3831,8 +3848,9 @@ class QtJarvisWindow(QMainWindow):
                 records.append(record)
         return records
 
-    def _refresh_task_tab(self):
-        records = self._tool_records()
+    def _refresh_task_tab(self, records=None):
+        if records is None:
+            records = self._tool_records()
         state = "Running" if self.busy else ("Completed" if records else "Pending")
         elapsed = ""
         if self._run_started is not None:
@@ -3884,8 +3902,9 @@ class QtJarvisWindow(QMainWindow):
             text = "Changed files:\n" + output
         self.context_changes_detail.setText(text)
 
-    def _refresh_review_tab(self):
-        records = self._tool_records()
+    def _refresh_review_tab(self, records=None):
+        if records is None:
+            records = self._tool_records()
         checks = [
             r for r in records
             if any(word in str(r.get("tool", "")).lower() for word in CHECK_HINTS)
@@ -3910,25 +3929,16 @@ class QtJarvisWindow(QMainWindow):
     def _refresh_memory_tab(self):
         row = self.service.current() if hasattr(self, "service") else None
         messages = row.get("messages", []) if row else []
-        memory_count = 0
-        try:
-            from app.memory.manager import MemoryManager
-
-            manager = MemoryManager()
-            memory_count = len(manager.search("", limit=1)) if hasattr(manager, "search") else 0
-        except Exception:
-            memory_count = 0
         text = (
             "This conversation is saved on disk and restored on restart.\n"
-            f"Messages in this conversation: {len(messages)}\n"
-            f"Persistent memory entries found: {memory_count}\n\n"
-            "Conversation context is separate from long-term memory. "
-            "Use Settings to review memory controls."
+            f"Messages in this conversation: {len(messages)}\n\n"
+            "Long-term memory is managed in Settings."
         )
         self.context_memory_detail.setText(text)
 
-    def _refresh_agents_tab(self):
-        records = self._tool_records()
+    def _refresh_agents_tab(self, records=None):
+        if records is None:
+            records = self._tool_records()
         lines = ["This is a single-agent application. There is no multi-agent backend."]
         lines.append(f"Tool actions in this conversation: {len(records)}.")
         if records:
@@ -3940,25 +3950,21 @@ class QtJarvisWindow(QMainWindow):
         text = "\n".join(lines)
         self.context_agents_detail.setText(text)
 
-    def _refresh_environment_tab(self):
+    def _refresh_environment_tab(self, records=None):
         model = str(Settings.LLM_MODEL or "no model")
-        tools = len(self._tool_records())
+        if records is None:
+            records = self._tool_records()
+        tools = len(records)
         text = (
             f"Active model (configured): {model}\n"
             f"Provider: LM Studio · local\n"
             f"Project path: {self._project_root()}\n"
-            f"Python: {self._python_label()}\n"
+            f"Python: {sys.executable}\n"
             f"Tool actions recorded: {tools}\n"
             f"Workspace mode: {self.prefs.get('workspace_mode', 'Chat')}\n"
             f"Prompt mode: {self.prefs.get('prompt_mode', 'Build')}"
         )
         self.context_environment_detail.setText(text)
-
-    def _python_label(self):
-        import sys
-
-        return sys.executable
-
 
     # ------------------------------------------------------------------
     # shutdown

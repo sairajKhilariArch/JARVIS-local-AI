@@ -26,8 +26,6 @@ DEFAULTS = {
     "workspace_mode": "Chat",
     "rail_section": "chat",
     "context_tab": "task",
-    "code_open_files": [],
-    "code_active_file": None,
     "prompt_mode": "Build",
     "onboard_message": False,
     "onboard_voice": False,
