@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from app.llm_client import LLMClient
+from app.llm_client import LLMClient, StreamStopped
 from agents.location_agent import LocationAgent
 from computer_control.clipboard_commands import ClipboardController
 from computer_control.control_commands import (
@@ -446,12 +446,17 @@ class JARVIS:
             }
         ]
 
-    def ask(self, message):
-        """One turn. Every reply is kept in the same conversation history."""
+    def ask(self, message, on_chunk=None, should_stop=None):
+        """One turn. Every reply is kept in the same conversation history.
+
+        on_chunk(full_text_so_far) and should_stop() are only used by
+        the final model answer. Local controllers and tools answer in
+        one shot, as before. Text is plain here; windows render it.
+        """
 
         self._remember_path(message)
         before = len(self.conversation)
-        reply = self._ask(message)
+        reply = self._ask(message, on_chunk=on_chunk, should_stop=should_stop)
 
         if (
             len(self.conversation) == before
@@ -481,7 +486,7 @@ class JARVIS:
         if len(self.conversation) > limit + 1:
             self.conversation = [self.conversation[0]] + self.conversation[-limit:]
 
-    def _ask(self, message):
+    def _ask(self, message, on_chunk=None, should_stop=None):
 
         # A development workflow plans the whole task and stops for
         # approval. It runs first so "run the tests" is not taken for an
@@ -680,7 +685,23 @@ class JARVIS:
 
         try:
 
-            response = str(self.llm.generate(self.conversation) or "")
+            if (
+                getattr(Settings, "LLM_STREAMING", True)
+                and on_chunk is not None
+                and hasattr(self.llm, "generate_stream")
+            ):
+                def _forward(piece, full):
+                    on_chunk(full)
+
+                response = str(
+                    self.llm.generate_stream(
+                        self.conversation,
+                        on_chunk=_forward,
+                        should_stop=should_stop,
+                    ) or ""
+                )
+            else:
+                response = str(self.llm.generate(self.conversation) or "")
 
             # This branch did not run a tool or a computer controller. A
             # sentence that says a file or folder action happened is false,

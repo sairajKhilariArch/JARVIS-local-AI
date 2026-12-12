@@ -128,6 +128,7 @@ class JarvisHud(QWidget):
         self.approval_snapshot = None
         self._hud_attachments = []
         self._hud_sending = False
+        self._live_text = ""
 
         self._build()
         self.apply_prefs()
@@ -395,6 +396,15 @@ class JarvisHud(QWidget):
         self.send_btn.setCursor(Qt.PointingHandCursor)
         self.send_btn.clicked.connect(self.send_text)
         composer_layout.addWidget(self.send_btn)
+
+        self.stop_btn = QPushButton("Stop", self.composer)
+        self.stop_btn.setObjectName("hudOpenButton")
+        self.stop_btn.setFixedHeight(32)
+        self.stop_btn.setToolTip("Stop the current answer")
+        self.stop_btn.setCursor(Qt.PointingHandCursor)
+        self.stop_btn.clicked.connect(self.stop_generation)
+        self.stop_btn.setVisible(False)
+        composer_layout.addWidget(self.stop_btn)
 
         outer.addWidget(self.composer)
 
@@ -681,7 +691,22 @@ class JarvisHud(QWidget):
     def on_main_event(self, event):
         """Main window forwards polled events here (reply, voice, status)."""
         kind = event.get("type")
-        if kind == "reply":
+        if kind == "stream_chunk":
+            self._live_text = str(event.get("text", "") or "")
+            self.set_status("Generating…")
+            # Re-render from the stored history plus the live tail.
+            # The live tail is NOT stored yet, so append it here only.
+            try:
+                messages = self.service.messages()
+            except Exception:
+                messages = []
+            # Drop any stored assistant tail that duplicates live text:
+            # stored history only gains the reply at the reply event.
+            self._render_messages(messages, live_text=self._live_text)
+        elif kind == "stream_stopped":
+            self.set_status("Stopping…")
+            self._refresh_activity()
+        elif kind == "reply":
             self._last_reply_role = str(event.get("role", "") or "")
             self.sync_from_main()
             self._busy = False
@@ -695,6 +720,7 @@ class JarvisHud(QWidget):
                 if not self._approval_waiting():
                     self.set_status("Ready")
         elif kind == "stopped":
+            self._live_text = ""
             self.sync_from_main()
             self._busy = False
             self._terminal_until = time.monotonic() + 12
@@ -1079,7 +1105,7 @@ class JarvisHud(QWidget):
             cancellable = False
         self.cancel_btn.setVisible(bool(cancellable))
 
-    def _render_messages(self, messages):
+    def _render_messages(self, messages, live_text=""):
         parts = []
         for message in messages or []:
             role = message.get("role")
@@ -1092,6 +1118,8 @@ class JarvisHud(QWidget):
                     f"<div><b style='color:{self.colors.get('accent', '#fff')}'>{_escape(name)}</b><br>{_escape(text)}</div>"
                 )
             elif role == "assistant":
+                if live_text and text == live_text.strip():
+                    continue
                 parts.append(
                     f"<div><b style='color:{self.colors.get('success', '#fff')}'>JARVIS</b><br>{_escape(text)}</div>"
                 )
@@ -1099,6 +1127,10 @@ class JarvisHud(QWidget):
                 parts.append(
                     f"<div><b style='color:{self.colors.get('error', '#fff')}'>PROBLEM</b><br>{_escape(text)}</div>"
                 )
+        if live_text and str(live_text).strip():
+            parts.append(
+                f"<div><b style='color:{self.colors.get('success', '#fff')}'>JARVIS  ·  WRITING</b><br>{_escape(str(live_text))}</div>"
+            )
         html = "<br><br>".join(parts[-30:])
         self.messages_label.setText(html)
         self._scroll_messages_bottom()
@@ -1327,8 +1359,23 @@ class JarvisHud(QWidget):
         self._sync_send_buttons()
         self.input_edit.setFocus()
 
+    def stop_generation(self):
+        """Stop now through the main window (one backend, one stop)."""
+        try:
+            if hasattr(self.main, "stop_current"):
+                self.main.stop_current()
+            elif hasattr(self.main, "service"):
+                self.main.service.cancel()
+        except Exception:
+            pass
+        self.set_status("Stopping…")
+
     def _sync_send_buttons(self):
         busy = bool(getattr(self.main, "busy", False)) or self._hud_sending
+        try:
+            self.stop_btn.setVisible(bool(busy))
+        except Exception:
+            pass
         has_text = bool(self.input_edit.toPlainText().strip())
         ready = any(
             a.get("block")

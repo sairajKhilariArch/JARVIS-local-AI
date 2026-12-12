@@ -23,6 +23,10 @@ class Settings:
     # 0 means the model or LM Studio chooses the answer length.
     LLM_MAX_TOKENS = 0
 
+    # Phase 6 live streaming for the final chat answer. Turn off to use
+    # the old one-shot answer path. Tool and code calls never stream.
+    LLM_STREAMING = True
+
     # Seconds allowed when JARVIS asks LM Studio which models it serves.
     LM_STUDIO_STATUS_TIMEOUT = 2
 

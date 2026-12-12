@@ -270,6 +270,77 @@ class ChatView(QScrollArea):
         self._run_layout = None
         self._run_count = 0
         self._run_title = None
+        self._live_label = None
+        self._live_row = None
+
+    # ------------------------------------------------------------------
+    # Phase 6 live streaming bubble (one bubble, updated in place)
+    # ------------------------------------------------------------------
+
+    def start_live(self):
+        """Create the live bubble. Called once per streamed reply."""
+        if self._live_label is not None:
+            return
+        self._end_run()
+        row = QWidget()
+        row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
+        bubble = QFrame()
+        bubble.setObjectName("bubbleAssistant")
+        bubble.setMinimumWidth(0)
+        bubble.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        bubble_layout = QVBoxLayout(bubble)
+        bubble_layout.setContentsMargins(14, 12, 14, 13)
+        bubble_layout.setSpacing(5)
+        name_label = QLabel("JARVIS  ·  WRITING", )
+        name_label.setObjectName("chatAssistant")
+        name_label.setFont(self.fonts["bold"])
+        bubble_layout.addWidget(name_label)
+        self._live_label = QLabel("")
+        self._live_label.setTextFormat(Qt.RichText)
+        self._live_label.setWordWrap(True)
+        self._live_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
+        self._live_label.setFont(self.fonts["body"])
+        bubble_layout.addWidget(self._live_label)
+        row_layout.addWidget(bubble, 1, Qt.AlignTop)
+        self.layout.addWidget(row)
+        self._live_row = row
+
+    def update_live(self, text):
+        if self._live_label is None:
+            self.start_live()
+        html_text = qt_render.render_markdown(
+            str(text or ""),
+            self.colors,
+            self.fonts["family"],
+            self.fonts["code_family"],
+        )
+        self._live_label.setText(html_text)
+
+    def finish_live(self, final_text=None):
+        """Turn the live bubble into the final bubble, or drop it."""
+        if self._live_label is None:
+            return False
+        label = self._live_label
+        row = self._live_row
+        self._live_label = None
+        self._live_row = None
+        if row is not None:
+            self.layout.removeWidget(row)
+            widget = row
+            widget.setParent(None)
+            widget.deleteLater()
+        if final_text is not None and str(final_text).strip():
+            self.add_assistant(str(final_text))
+            return True
+        return False
+
+    def clear_live(self):
+        self.finish_live(None)
 
     # ------------------------------------------------------------------
 
@@ -280,6 +351,8 @@ class ChatView(QScrollArea):
         self._run_title = None
 
     def clear(self):
+        self._live_label = None
+        self._live_row = None
         self._end_run()
         while self.layout.count():
             item = self.layout.takeAt(0)
@@ -1819,7 +1892,11 @@ class QtJarvisWindow(QMainWindow):
 
     def _show_assistant(self, text):
         self._sync_empty_state()
-        self.chat_view.add_assistant(text)
+        shown = False
+        if getattr(self.chat_view, "_live_label", None) is not None:
+            shown = self.chat_view.finish_live(text)
+        if not shown:
+            self.chat_view.add_assistant(text)
         self.chat_view.scroll_to_bottom()
 
     def _show_error(self, text):
@@ -2160,6 +2237,14 @@ class QtJarvisWindow(QMainWindow):
         self._sync_send_state()
 
     def _end_busy(self):
+        # A live bubble must never outlive the busy state. On a normal
+        # reply it was already turned into the final bubble; on stop
+        # or error this drops the partial text at once.
+        try:
+            if getattr(self.chat_view, "_live_label", None) is not None:
+                self.chat_view.clear_live()
+        except Exception:
+            pass
         if self._message_queue:
             text = self._message_queue.pop(0)
             self._refresh_queue_ui()
@@ -2781,9 +2866,23 @@ class QtJarvisWindow(QMainWindow):
                     pass
             return
 
-        if kind == "reply":
+        if kind == "stream_chunk":
+            text = str(event.get("text", "") or "")
+            if text:
+                self.chat_view.update_live(text)
+                self._set_activity("Generating")
+                self.thinking.setText("● Generating")
+                self.chat_view.scroll_to_bottom()
+        elif kind == "stream_stopped":
+            self.chat_view.clear_live()
+            self._set_activity("Stopping")
+            if self.busy:
+                self.service.cancel()
+                self._end_busy()
+        elif kind == "reply":
             self._on_reply(event)
         elif kind == "stopped":
+            self.chat_view.clear_live()
             self._set_activity("Stopped")
             self._end_busy()
         elif kind == "speech":
@@ -3055,6 +3154,7 @@ class QtJarvisWindow(QMainWindow):
             )
 
         if role == "error":
+            self.chat_view.clear_live()
             self._show_error(text)
         else:
             self._show_assistant(text)

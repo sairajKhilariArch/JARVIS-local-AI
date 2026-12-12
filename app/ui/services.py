@@ -190,10 +190,20 @@ class DesktopService:
     def busy(self):
         return self._busy
 
+    def _stream_should_stop(self):
+        with self._lock:
+            return bool(self._cancel)
+
     def cancel(self):
-        """Discard the current answer when it arrives."""
+        """Stop the current answer now.
+
+        Sets the stop flag the stream reader checks between chunks, so
+        generation ends at once instead of after the full reply. The
+        partial text is never kept in history.
+        """
 
         with self._lock:
+            was_busy = bool(self._busy)
             if self._busy:
                 self._cancel = True
 
@@ -302,15 +312,81 @@ class DesktopService:
         snapshot = list(self.assistant.conversation)
         mark = self.audit_mark()
         role = "assistant"
+        last_stream_at = [0.0]
+        stream_text = [""]
+        last_sent = [""]
+
+        def _on_chunk(full):
+            stream_text[0] = str(full or "")
+            now = time.monotonic()
+            # Buffer: at most one event per 80 ms. Small pieces still
+            # feel live; the UI never repaints per token.
+            if now - last_stream_at[0] < 0.08:
+                return
+            last_stream_at[0] = now
+            last_sent[0] = stream_text[0]
+            self.events.put({
+                "type": "stream_chunk",
+                "text": stream_text[0],
+                "conversation": self.current_id,
+            })
+            self.activity = "Generating"
+
+        def _ask_with_stream():
+            try:
+                return self.assistant.ask(
+                    message,
+                    on_chunk=_on_chunk,
+                    should_stop=self._stream_should_stop,
+                )
+            except TypeError:
+                # Older ask() fakes in tests take one argument. The
+                # real JARVIS.ask accepts the streaming arguments.
+                return self.assistant.ask(message)
 
         try:
-            reply = self.assistant.ask(message)
+            reply = _ask_with_stream()
             reply = str(reply if reply is not None else "").strip()
 
+            # Flush the last pieces once. The throttle above may hold
+            # the tail; the final bubble must show every word.
+            if stream_text[0] and stream_text[0] != last_sent[0]:
+                self.events.put({
+                    "type": "stream_chunk",
+                    "text": stream_text[0],
+                    "conversation": self.current_id,
+                })
+
             if not reply:
+                # A stopped stream also lands here with partial text.
+                # Keep the stop honest: no fake empty-answer error.
+                with self._lock:
+                    was_cancelled = bool(self._cancel)
+                if was_cancelled:
+                    from app.llm_client import StreamStopped
+
+                    raise StreamStopped()
                 reply = "The model returned an empty answer."
                 role = "error"
         except Exception as error:
+            from app.llm_client import StreamStopped
+
+            if isinstance(error, StreamStopped):
+                with self._lock:
+                    self._cancel = True
+                    cancelled_now = True
+                # Fall through to the cancelled handling below.
+                reply = ""
+                role = "assistant"
+                with self._lock:
+                    cancelled = self._cancel
+                    self._cancel = False
+                    self._busy = False
+                self.assistant.conversation = snapshot
+                self.store.remove_last_user(self.current_id)
+                self.activity = "Stopped"
+                self.events.put({"type": "stopped"})
+                return None
             reply = friendly_error(error)
             role = "error"
 
