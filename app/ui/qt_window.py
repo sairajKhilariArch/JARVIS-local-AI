@@ -10,13 +10,17 @@ panel.
 
 import json
 import queue
+import re
 import threading
 import time
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -46,7 +50,7 @@ from app.ui.services import (
     probe_lmstudio,
     tool_label,
 )
-from config.settings import Settings
+from config.settings import PROJECT_ROOT, Settings
 from speech.continuous_listener import ContinuousVoiceListener
 
 
@@ -64,6 +68,15 @@ SUGGESTIONS = (
 
 STATUS_OK = "ok"
 STATUS_BAD = "bad"
+
+PROJECTS = ("JARVIS-local-AI", "Saarthi-Studio", "YTDL-TUI")
+WORKSPACE_MODES = ("Code", "Chat")
+PROMPT_MODES = ("Build", "Plan", "Mission", "Skills")
+FILE_PATTERN = re.compile(
+    r"[A-Za-z0-9_.\\/-]+\.(?:py|md|json|txt|ts|tsx|js|jsx|html|css|qss|"
+    r"yml|yaml|toml|ini|cfg|bat|ps1|sh)"
+)
+CHECK_HINTS = ("test", "check", "verify", "health", "lint")
 
 
 def greeting():
@@ -116,10 +129,21 @@ class ChatView(QScrollArea):
         self.layout.setAlignment(Qt.AlignTop)
 
         self.setWidget(container)
+        self._run_card = None
+        self._run_layout = None
+        self._run_count = 0
+        self._run_title = None
 
     # ------------------------------------------------------------------
 
+    def _end_run(self):
+        self._run_card = None
+        self._run_layout = None
+        self._run_count = 0
+        self._run_title = None
+
     def clear(self):
+        self._end_run()
         while self.layout.count():
             item = self.layout.takeAt(0)
             widget = item.widget()
@@ -195,6 +219,7 @@ class ChatView(QScrollArea):
         return row
 
     def add_user(self, text, source="text"):
+        self._end_run()
         name = "YOU  ·  VOICE" if source == "voice" else "YOU"
         self._bubble(
             name,
@@ -206,6 +231,7 @@ class ChatView(QScrollArea):
         )
 
     def add_assistant(self, text):
+        self._end_run()
         html_text = qt_render.render_markdown(
             text,
             self.colors,
@@ -224,6 +250,7 @@ class ChatView(QScrollArea):
         )
 
     def add_error(self, text):
+        self._end_run()
         self._bubble(
             "JARVIS  ·  PROBLEM",
             "chatError",
@@ -234,6 +261,34 @@ class ChatView(QScrollArea):
         )
 
     def add_tool(self, tool, status, message):
+        if self._run_card is None:
+            self._run_card = QFrame()
+            self._run_card.setObjectName("runCard")
+            self._run_layout = QVBoxLayout(self._run_card)
+            self._run_layout.setContentsMargins(12, 9, 12, 10)
+            self._run_layout.setSpacing(3)
+            header = QWidget()
+            header_layout = QHBoxLayout(header)
+            header_layout.setContentsMargins(0, 0, 0, 0)
+            title = QLabel("AGENT RUN")
+            title.setFont(self.fonts["tiny"])
+            title.setStyleSheet(f"color:{self.colors['subtle']};")
+            self._run_title = QLabel("0 actions")
+            self._run_title.setFont(self.fonts["tiny"])
+            self._run_title.setStyleSheet(f"color:{self.colors['muted']};")
+            header_layout.addWidget(title)
+            header_layout.addStretch(1)
+            header_layout.addWidget(self._run_title)
+            self._run_layout.addWidget(header)
+            self.layout.addWidget(self._run_card)
+
+        self._run_count += 1
+        if self._run_title is not None:
+            self._run_title.setText(
+                f"{self._run_count} action"
+                if self._run_count == 1 else f"{self._run_count} actions"
+            )
+
         icon = {
             "ok": "✓",
             "error": "✕",
@@ -267,9 +322,10 @@ class ChatView(QScrollArea):
         )
         label.setProperty("ok", ok)
         label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        self.layout.addWidget(label)
+        self._run_layout.addWidget(label)
 
     def add_system(self, text):
+        self._end_run()
         label = QLabel(_escape(str(text)))
         label.setWordWrap(True)
         label.setStyleSheet("color:#5f7189;")
@@ -367,6 +423,13 @@ class QtJarvisWindow(QMainWindow):
         self.activity = "Ready"
         self._loading_history = False
         self.settings_dialog = None
+        self._session_started = time.monotonic()
+        self._project_buttons = {}
+        self._workspace_buttons = {}
+        self._prompt_buttons = {}
+        self._model_names = []
+        self._populating_models = False
+        self._onboarding_rows = {}
 
         self.setWindowTitle("JARVIS — Personal Assistant")
         self._resize_for_screen()
@@ -374,8 +437,10 @@ class QtJarvisWindow(QMainWindow):
         self.setObjectName("MainWindow")
 
         self._build()
+        self._restore_workspace_controls()
         self._render_current()
         self._refresh_history()
+        self._refresh_onboarding()
         self._update_voice_toggle()
         self._update_voice_controls()
 
@@ -402,6 +467,12 @@ class QtJarvisWindow(QMainWindow):
         self._status_timer.setInterval(8000)
         self._status_timer.timeout.connect(self._refresh_status)
         self._status_timer.start()
+
+        self._session_timer = QTimer(self)
+        self._session_timer.setInterval(1000)
+        self._session_timer.timeout.connect(self._tick_session)
+        self._session_timer.start()
+        self._tick_session()
 
         self.input.setFocus()
 
@@ -461,7 +532,7 @@ class QtJarvisWindow(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(256)
+        self.sidebar.setFixedWidth(282)
         root.addWidget(self.sidebar)
 
         self.center = QFrame()
@@ -470,7 +541,7 @@ class QtJarvisWindow(QMainWindow):
 
         self.activity_panel = QFrame()
         self.activity_panel.setObjectName("activityPanel")
-        self.activity_panel.setFixedWidth(268)
+        self.activity_panel.setFixedWidth(292)
         root.addWidget(self.activity_panel)
 
         self._build_sidebar()
@@ -533,7 +604,39 @@ class QtJarvisWindow(QMainWindow):
 
         layout.addWidget(header)
 
-        new_button = QPushButton("＋   New conversation")
+        projects = QLabel("PROJECTS")
+        projects.setFont(fonts["tiny"])
+        projects.setStyleSheet(
+            f"color:{colors['subtle']}; padding:4px 4px 0 4px;"
+        )
+        layout.addWidget(projects)
+
+        for index, name in enumerate(PROJECTS):
+            row = QFrame()
+            row.setObjectName("projectRowActive" if index == 0 else "projectRow")
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(8, 5, 8, 5)
+            row_layout.setSpacing(7)
+            icon = QLabel("▣")
+            icon.setStyleSheet(
+                f"color:{colors['accent'] if index == 0 else colors['subtle']};"
+            )
+            label = QLabel(name)
+            label.setFont(fonts["small"])
+            label.setStyleSheet(
+                f"color:{colors['text'] if index == 0 else colors['muted']};"
+            )
+            row_layout.addWidget(icon)
+            row_layout.addWidget(label, 1)
+            row.setToolTip(
+                "This workspace is open."
+                if index == 0
+                else "Local repository. JARVIS is working in JARVIS-local-AI."
+            )
+            layout.addWidget(row)
+            self._project_buttons[name] = row
+
+        new_button = QPushButton("＋   New task")
         new_button.setObjectName("primary")
         new_button.setMinimumHeight(40)
         new_button.clicked.connect(self.new_conversation)
@@ -551,7 +654,7 @@ class QtJarvisWindow(QMainWindow):
         search_layout.addWidget(self.search)
         layout.addWidget(search_shell)
 
-        recent = QLabel("RECENT")
+        recent = QLabel("TASKS")
         recent.setFont(fonts["tiny"])
         recent.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
         layout.addWidget(recent)
@@ -591,6 +694,64 @@ class QtJarvisWindow(QMainWindow):
         footer_layout.setContentsMargins(0, 0, 0, 0)
         footer_layout.setSpacing(6)
 
+        usage = QFrame()
+        usage.setObjectName("section")
+        usage_layout = QVBoxLayout(usage)
+        usage_layout.setContentsMargins(10, 8, 10, 9)
+        usage_layout.setSpacing(4)
+
+        session_row = QWidget()
+        session_layout = QHBoxLayout(session_row)
+        session_layout.setContentsMargins(0, 0, 0, 0)
+        session_label = QLabel("SESSION LEFT")
+        session_label.setFont(fonts["tiny"])
+        session_label.setStyleSheet(f"color:{colors['subtle']};")
+        self.session_left = QLabel("Unlimited")
+        self.session_left.setFont(fonts["small"])
+        session_layout.addWidget(session_label)
+        session_layout.addStretch(1)
+        session_layout.addWidget(self.session_left)
+        usage_layout.addWidget(session_row)
+
+        self.session_timer = QLabel("Local session 00:00")
+        self.session_timer.setFont(fonts["tiny"])
+        self.session_timer.setStyleSheet(f"color:{colors['muted']};")
+        usage_layout.addWidget(self.session_timer)
+
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet(
+            f"background:{colors['border_soft']}; border:none;"
+        )
+        usage_layout.addWidget(line)
+
+        onboard_row = QWidget()
+        onboard_layout = QHBoxLayout(onboard_row)
+        onboard_layout.setContentsMargins(0, 0, 0, 0)
+        onboard = QLabel("GET STARTED")
+        onboard.setFont(fonts["tiny"])
+        onboard.setStyleSheet(f"color:{colors['subtle']};")
+        self.onboarding_count = QLabel("0/4")
+        self.onboarding_count.setFont(fonts["small"])
+        onboard_layout.addWidget(onboard)
+        onboard_layout.addStretch(1)
+        onboard_layout.addWidget(self.onboarding_count)
+        usage_layout.addWidget(onboard_row)
+
+        for key, label in (
+            ("message", "Send a message"),
+            ("voice", "Try voice input"),
+            ("settings", "Open Settings"),
+            ("pin", "Pin a task"),
+        ):
+            step = QLabel(f"◻  {label}")
+            step.setFont(fonts["tiny"])
+            step.setStyleSheet(f"color:{colors['subtle']};")
+            usage_layout.addWidget(step)
+            self._onboarding_rows[key] = step
+
+        footer_layout.addWidget(usage)
+
         settings = QPushButton("⚙   Settings")
         settings.setObjectName("ghost")
         settings.clicked.connect(lambda: self.open_settings("general"))
@@ -622,6 +783,28 @@ class QtJarvisWindow(QMainWindow):
         menu.setFixedSize(32, 32)
         menu.clicked.connect(self.toggle_sidebar)
         header_layout.addWidget(menu)
+
+        mode_switch = QFrame()
+        mode_switch.setObjectName("modeSwitch")
+        mode_layout = QHBoxLayout(mode_switch)
+        mode_layout.setContentsMargins(3, 3, 3, 3)
+        mode_layout.setSpacing(2)
+        self._workspace_group = QButtonGroup(self)
+        self._workspace_group.setExclusive(True)
+
+        for name in WORKSPACE_MODES:
+            button = QPushButton(name)
+            button.setObjectName("modeSegment")
+            button.setCheckable(True)
+            button.setMinimumHeight(26)
+            button.clicked.connect(
+                lambda _checked=False, value=name: self._set_workspace_mode(value)
+            )
+            self._workspace_group.addButton(button)
+            mode_layout.addWidget(button)
+            self._workspace_buttons[name] = button
+
+        header_layout.addWidget(mode_switch)
 
         titles = QWidget()
         titles_layout = QVBoxLayout(titles)
@@ -766,6 +949,32 @@ class QtJarvisWindow(QMainWindow):
         self.recording_bar.setVisible(False)
         shell_layout.addWidget(self.recording_bar)
 
+        prompt_strip = QWidget()
+        prompt_layout = QHBoxLayout(prompt_strip)
+        prompt_layout.setContentsMargins(2, 0, 2, 0)
+        prompt_layout.setSpacing(4)
+        prompt_label = QLabel("MODE")
+        prompt_label.setFont(fonts["tiny"])
+        prompt_label.setStyleSheet(f"color:{colors['subtle']};")
+        prompt_layout.addWidget(prompt_label)
+        self._prompt_group = QButtonGroup(self)
+        self._prompt_group.setExclusive(True)
+
+        for name in PROMPT_MODES:
+            button = QPushButton(name)
+            button.setObjectName("promptChip")
+            button.setCheckable(True)
+            button.setMinimumHeight(24)
+            button.clicked.connect(
+                lambda _checked=False, value=name: self._set_prompt_mode(value)
+            )
+            self._prompt_group.addButton(button)
+            prompt_layout.addWidget(button)
+            self._prompt_buttons[name] = button
+
+        prompt_layout.addStretch(1)
+        shell_layout.addWidget(prompt_strip)
+
         self.input = ChatInput()
         self.input.setObjectName("input")
         self.input.setPlaceholderText(PLACEHOLDER)
@@ -823,6 +1032,37 @@ class QtJarvisWindow(QMainWindow):
         row_layout.addWidget(self.send_button)
 
         shell_layout.addWidget(row)
+
+        model_row = QWidget()
+        model_layout = QHBoxLayout(model_row)
+        model_layout.setContentsMargins(2, 0, 2, 0)
+        model_layout.setSpacing(6)
+        model_label = QLabel("LOCAL MODEL")
+        model_label.setFont(fonts["tiny"])
+        model_label.setStyleSheet(f"color:{colors['subtle']};")
+        model_layout.addWidget(model_label)
+
+        self.model_combo = QComboBox()
+        self.model_combo.setObjectName("modelCombo")
+        self.model_combo.setMinimumWidth(220)
+        self.model_combo.setMaximumWidth(340)
+        self.model_combo.setToolTip(
+            "Choose a model loaded in LM Studio. Cloud models are not used."
+        )
+        self.model_combo.addItem(
+            "Local · " + (Settings.LLM_MODEL or "no model"),
+            Settings.LLM_MODEL or "",
+        )
+        self.model_combo.currentIndexChanged.connect(self._model_selected)
+        model_layout.addWidget(self.model_combo)
+
+        self.model_note = QLabel("LM Studio · local only")
+        self.model_note.setFont(fonts["tiny"])
+        self.model_note.setStyleSheet(f"color:{colors['subtle']};")
+        model_layout.addWidget(self.model_note)
+        model_layout.addStretch(1)
+        shell_layout.addWidget(model_row)
+
         shell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.input_shell = shell
         self.center.layout().insertWidget(
@@ -837,9 +1077,24 @@ class QtJarvisWindow(QMainWindow):
         colors = self.colors
         fonts = self.fonts
         panel = self.activity_panel
-        layout = QVBoxLayout(panel)
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        body = QWidget()
+        body.setFixedWidth(panel.width() - 12)
+        body.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        layout = QVBoxLayout(body)
         layout.setContentsMargins(16, 16, 16, 14)
         layout.setSpacing(8)
+        scroll.setWidget(body)
+        outer.addWidget(scroll)
+        self.activity_body = body
+        self.activity_scroll = scroll
 
         header = QWidget()
         header_layout = QHBoxLayout(header)
@@ -956,6 +1211,38 @@ class QtJarvisWindow(QMainWindow):
 
         layout.addWidget(details)
 
+        run = QFrame()
+        run.setObjectName("section")
+        run_layout = QVBoxLayout(run)
+        run_layout.setContentsMargins(12, 10, 12, 11)
+        run_layout.setSpacing(5)
+
+        run_header = QWidget()
+        run_header_layout = QHBoxLayout(run_header)
+        run_header_layout.setContentsMargins(0, 0, 0, 0)
+        run_title = QLabel("RUN LOG")
+        run_title.setFont(fonts["tiny"])
+        run_title.setStyleSheet(f"color:{colors['subtle']};")
+        self.run_summary = QLabel("No actions")
+        self.run_summary.setFont(fonts["tiny"])
+        self.run_summary.setStyleSheet(f"color:{colors['muted']};")
+        run_header_layout.addWidget(run_title)
+        run_header_layout.addStretch(1)
+        run_header_layout.addWidget(self.run_summary)
+        run_layout.addWidget(run_header)
+
+        self.run_files = QVBoxLayout()
+        self.run_files.setContentsMargins(0, 0, 0, 0)
+        self.run_files.setSpacing(3)
+        run_layout.addLayout(self.run_files)
+
+        self.run_checks = QVBoxLayout()
+        self.run_checks.setContentsMargins(0, 0, 0, 0)
+        self.run_checks.setSpacing(3)
+        run_layout.addLayout(self.run_checks)
+
+        layout.addWidget(run)
+
         voice_controls = QFrame()
         voice_controls.setObjectName("section")
         voice_layout = QVBoxLayout(voice_controls)
@@ -998,6 +1285,132 @@ class QtJarvisWindow(QMainWindow):
         layout.addWidget(footer, 1)
 
     # ------------------------------------------------------------------
+    # workspace controls
+    # ------------------------------------------------------------------
+
+    def _restore_workspace_controls(self):
+        workspace = self.prefs.get("workspace_mode", "Chat")
+        prompt = self.prefs.get("prompt_mode", "Build")
+        self._set_workspace_mode(
+            workspace if workspace in WORKSPACE_MODES else "Chat",
+            save=False,
+        )
+        self._set_prompt_mode(
+            prompt if prompt in PROMPT_MODES else "Build",
+            save=False,
+        )
+
+    def _set_workspace_mode(self, mode, save=True):
+        mode = mode if mode in WORKSPACE_MODES else "Chat"
+        button = self._workspace_buttons.get(mode)
+        if button is not None:
+            button.setChecked(True)
+        self.input.setPlaceholderText(
+            "Ask about code, files or tests…" if mode == "Code" else PLACEHOLDER
+        )
+        if save:
+            self.prefs.set("workspace_mode", mode)
+            self._set_activity(f"{mode} workspace")
+
+    def _set_prompt_mode(self, mode, save=True):
+        mode = mode if mode in PROMPT_MODES else "Build"
+        button = self._prompt_buttons.get(mode)
+        if button is not None:
+            button.setChecked(True)
+        if save:
+            self.prefs.set("prompt_mode", mode)
+            self._set_activity(f"{mode} mode")
+
+    def _model_selected(self, index):
+        if self._populating_models or index < 0:
+            return
+        name = self.model_combo.itemData(index)
+        if not name:
+            return
+        Settings.LLM_MODEL = str(name)
+        self.prefs.set("model", str(name))
+        if hasattr(self, "detail_labels"):
+            self.detail_labels["model"].setText(str(name))
+        self._set_activity(f"Model: {name}")
+
+    def _sync_model_combo(self, models):
+        names = [str(name) for name in models if str(name).strip()]
+        if names == self._model_names:
+            chosen = str(Settings.LLM_MODEL or "").strip()
+            index = self.model_combo.findData(chosen)
+            if index >= 0 and index != self.model_combo.currentIndex():
+                self.model_combo.blockSignals(True)
+                self.model_combo.setCurrentIndex(index)
+                self.model_combo.blockSignals(False)
+            return
+        self._model_names = names
+        self._populating_models = True
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        for name in names:
+            self.model_combo.addItem(f"Local · {name}", name)
+        if not names:
+            self.model_combo.addItem("Local · LM Studio offline", "")
+        chosen = str(Settings.LLM_MODEL or "").strip()
+        index = self.model_combo.findData(chosen)
+        if index < 0 and chosen and names:
+            self.model_combo.insertItem(
+                0, f"Local · {chosen} (not loaded)", chosen
+            )
+            index = 0
+        self.model_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.model_combo.blockSignals(False)
+        self._populating_models = False
+        self.model_note.setText(
+            "LM Studio · local only" if names else "Start LM Studio"
+        )
+
+    def _tick_session(self):
+        elapsed = max(0, int(time.monotonic() - self._session_started))
+        minutes, seconds = divmod(elapsed, 60)
+        hours, minutes = divmod(minutes, 60)
+        text = f"{minutes:02d}:{seconds:02d}"
+        if hours:
+            text = f"{hours}:{minutes:02d}:{seconds:02d}"
+        self.session_timer.setText(f"Local session {text}")
+
+    def _mark_onboarding(self, key):
+        if self.prefs.get(f"onboard_{key}"):
+            return
+        self.prefs.set(f"onboard_{key}", True)
+        self._refresh_onboarding()
+
+    def _refresh_onboarding(self):
+        if not hasattr(self, "onboarding_count"):
+            return
+        try:
+            rows = self.service.store.all()
+        except Exception:
+            rows = []
+        done = {
+            "message": bool(rows) or bool(self.prefs.get("onboard_message")),
+            "voice": bool(self.prefs.get("onboard_voice")),
+            "settings": bool(self.prefs.get("onboard_settings")),
+            "pin": any(bool(row.get("pinned")) for row in rows)
+            or bool(self.prefs.get("onboard_pin")),
+        }
+        labels = {
+            "message": "Send a message",
+            "voice": "Try voice input",
+            "settings": "Open Settings",
+            "pin": "Pin a task",
+        }
+        colors = self.colors
+        for key, label in labels.items():
+            mark = "✓" if done[key] else "◻"
+            row = self._onboarding_rows[key]
+            row.setText(f"{mark}  {label}")
+            row.setStyleSheet(
+                f"color:{colors['success'] if done[key] else colors['subtle']};"
+            )
+        self.onboarding_count.setText(f"{sum(done.values())}/4")
+
+    # ------------------------------------------------------------------
     # conversation rendering
     # ------------------------------------------------------------------
 
@@ -1012,6 +1425,7 @@ class QtJarvisWindow(QMainWindow):
 
         self._sync_empty_state()
         self._refresh_details()
+        self._refresh_run_log()
         self.chat_view.scroll_to_top()
 
     def _render_stored(self, message):
@@ -1189,6 +1603,8 @@ class QtJarvisWindow(QMainWindow):
 
         pinned = not bool(row.get("pinned"))
         self.service.set_pinned(conversation_id, pinned)
+        if pinned:
+            self._mark_onboarding("pin")
         self._refresh_history()
         self._set_activity(
             "Conversation pinned to top"
@@ -1311,10 +1727,12 @@ class QtJarvisWindow(QMainWindow):
         if not text:
             return
 
+        self._mark_onboarding("message")
         self.input.clear()
         self._start_message(text, "text")
 
     def _start_message(self, text, source):
+        self._mark_onboarding("message")
         self._show_user(text, source)
         self._begin_busy("Thinking")
         self.tool_mark = self.service.audit_mark()
@@ -1469,6 +1887,77 @@ class QtJarvisWindow(QMainWindow):
             count = 0
 
         self.detail_labels["messages"].setText(str(count))
+
+    def _clear_layout(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+
+    def _refresh_run_log(self):
+        if not hasattr(self, "run_files"):
+            return
+        self._clear_layout(self.run_files)
+        self._clear_layout(self.run_checks)
+        row = self.service.current()
+        messages = row.get("messages", []) if row else []
+        records = []
+        for message in messages:
+            if message.get("role") != "tool":
+                continue
+            try:
+                record = json.loads(message.get("text", ""))
+            except (ValueError, TypeError):
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+        records = records[-12:]
+        files = []
+        checks = []
+        for record in records:
+            tool = str(record.get("tool", ""))
+            status = str(record.get("status", ""))
+            message = str(record.get("message", ""))
+            for path in FILE_PATTERN.findall(message):
+                path = path.strip(" .,:;()[]'\"")
+                if path and path not in files:
+                    files.append(path)
+            if any(word in tool.lower() for word in CHECK_HINTS):
+                checks.append((tool, status, message))
+        self.run_summary.setText(
+            f"{len(records)} actions · {len(files)} files · {len(checks)} checks"
+            if records else "No actions"
+        )
+        for path in files[-4:]:
+            badge = QPushButton(path)
+            badge.setObjectName("fileBadge")
+            badge.setCursor(Qt.PointingHandCursor)
+            badge.setToolTip(f"Open {path}")
+            badge.clicked.connect(
+                lambda _checked=False, value=path: self._open_run_file(value)
+            )
+            self.run_files.addWidget(badge)
+        for tool, status, message in checks[-3:]:
+            icon = "✓" if status == "ok" else "✕"
+            color = self.colors["success"] if status == "ok" else self.colors["error"]
+            label = QLabel(f"{icon}  {tool_label(tool)}")
+            label.setFont(self.fonts["tiny"])
+            label.setStyleSheet(f"color:{color};")
+            label.setToolTip(message)
+            self.run_checks.addWidget(label)
+
+    def _open_run_file(self, path):
+        target = Path(path)
+        if not target.is_absolute():
+            target = PROJECT_ROOT / target
+        if target.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
+            self._set_activity(f"Opened {path}")
+        else:
+            QApplication.clipboard().setText(str(path))
+            self._set_activity("Path copied. The file was not found.")
 
     def _set_activity(self, text):
         self.activity = text
@@ -1909,6 +2398,7 @@ class QtJarvisWindow(QMainWindow):
             self._set_header("Ready" if not self.busy else "Working…")
 
     def _on_voice_command(self, event):
+        self._mark_onboarding("voice")
         path = str(event.get("path", "") or "")
 
         if not path:
@@ -2045,6 +2535,7 @@ class QtJarvisWindow(QMainWindow):
         self._end_busy()
         self._refresh_history()
         self._refresh_details()
+        self._refresh_run_log()
 
         speaking = False
 
@@ -2072,6 +2563,7 @@ class QtJarvisWindow(QMainWindow):
         if self._continuous_active and self._is_goodbye(text):
             self._goodbye_pending = True
 
+        self._mark_onboarding("voice")
         self._start_message(text, "voice")
 
     def _collect_tools(self, mark):
@@ -2194,6 +2686,7 @@ class QtJarvisWindow(QMainWindow):
                 if model else "LM Studio"
             )
 
+        self._sync_model_combo(models)
         self._update_voice_controls()
 
         microphone = data.get("microphone") or ""
@@ -2248,6 +2741,7 @@ class QtJarvisWindow(QMainWindow):
         self._update_voice_toggle()
 
     def open_settings(self, page="general"):
+        self._mark_onboarding("settings")
         from app.ui.qt_settings import QtSettingsDialog
 
         if self.settings_dialog is not None:
@@ -2293,4 +2787,5 @@ class QtJarvisWindow(QMainWindow):
 
         self._poll_timer.stop()
         self._status_timer.stop()
+        self._session_timer.stop()
         super().closeEvent(event)

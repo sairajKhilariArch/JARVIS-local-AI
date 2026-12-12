@@ -543,6 +543,21 @@ Behaviour that matters:
   `memory/ui_preferences.json`. The saved model is applied at the next
   start. If the selected model is not in the loaded model list, the panel
   says "Model missing" and the model detail says "not loaded".
+- **Workspace controls.** The header switches between **Code** and **Chat**.
+  The prompt bar selects **Build**, **Plan**, **Mission** or **Skills**. Both
+  choices are saved in `memory/ui_preferences.json`. The modes change the
+  interface preset; they do not start tools by themselves.
+- **Local model selector.** The bottom selector lists only models reported
+  by LM Studio. A selection changes `Settings.LLM_MODEL` for the next
+  answer and is saved. No cloud model is listed.
+- **Structured run log.** Consecutive tool calls appear in one run card in
+  the chat. The Activity panel shows the action count, clickable file
+  badges and check results. A badge opens an existing file; a missing path
+  is copied instead.
+- **Session and onboarding.** The left footer shows local session time and
+  four getting-started steps. Local models have no rate limit, so it shows
+  Unlimited instead of a fake countdown. The steps cover a message, voice,
+  Settings and pinning a task.
 - **One history.** Stored conversations are replayed into the assistant
   conversation when opened. The sidebar supports search, rename, delete and
   clear. Right-click selects the row and offers Pin to top or Unpin. Pinned

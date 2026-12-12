@@ -120,8 +120,8 @@ JARVIS aims to become a useful programming companion.
 - Support software development workflows.
 - Keep a local history of development tasks: what was asked, which files
   changed, which approvals were given and which checks passed.
-- Control the computer: move the mouse, click, drag, scroll, type text,
-  press keys and shortcuts, and read the text on the screen with OCR.
+- Control the computer: move the mouse, click, scroll, type text, press
+  keys and shortcuts, and read the text on the screen with OCR.
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
 
@@ -157,10 +157,20 @@ The desktop application puts text and voice in one window.
   hear its own voice. One audio worker owns the microphone; the Speak button
   pauses it before it opens a stream.
 - Text and voice use the same assistant, the same history and the same tools.
-- The sidebar shows recent conversations above Settings and Access. Use it
-  to search, rename, delete, clear or start conversations. Right-click a
-  chat to pin it to the top. Pinned chats show a star. A tooltip shows the
-  message count and the last update time.
+- The left column lists local projects and task threads. Use it to search,
+  rename, delete, clear or start tasks. Right-click a task to pin it to the
+  top. Pinned tasks show a star. A tooltip shows the message count and the
+  last update time.
+- The top switch changes between **Code** and **Chat**. The prompt bar has
+  **Build**, **Plan**, **Mission** and **Skills** modes. The chosen modes
+  are saved.
+- The local model selector at the bottom lists the models that LM Studio
+  reports. It never lists a cloud model.
+- Agent actions are grouped in a run card. The Activity panel shows the run
+  summary, clickable file badges and check results.
+- The left footer shows the local session time and a four-step getting
+  started list. Local models have no rate limit, so the session has no
+  countdown.
 - Multi-step control works, for example "open VS Code and type hello
   world". The window is focused and checked before typing.
 - Say "write a Snake game in the open file" to change the file shown in
@@ -173,8 +183,6 @@ The desktop application puts text and voice in one window.
 - Settings are split into General, AI, Voice, Computer, Access and About.
   The Access page shows each folder and its path in plain words, with Read
   and Change switches.
-- While a voice recording is open, **Send voice** stops the recording and
-  sends the spoken message. The Stop button cancels it.
 - Settings > AI lists the models that LM Studio reports. The chosen model,
   creativity and maximum answer length are saved and used for new answers.
   If the chosen model is not loaded, the status panel says so.
@@ -332,7 +340,7 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Improved conversation management
 - [x] Advanced AI model integration
 - [x] Local LLM integration
-- [x] Computer automation
+- [ ] Computer automation
 - [ ] Persistent memory
 - [ ] Intelligent task planning
 - [ ] Advanced security and permissions

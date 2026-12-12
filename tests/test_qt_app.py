@@ -285,6 +285,53 @@ class QtWindowTests(unittest.TestCase):
             delta=2,
         )
 
+    def test_workspace_and_prompt_modes_are_saved(self):
+        self.window._set_workspace_mode("Code")
+        self.window._set_prompt_mode("Plan")
+
+        self.assertEqual(self.prefs.get("workspace_mode"), "Code")
+        self.assertEqual(self.prefs.get("prompt_mode"), "Plan")
+        self.assertTrue(self.window._workspace_buttons["Code"].isChecked())
+        self.assertTrue(self.window._prompt_buttons["Plan"].isChecked())
+        self.assertIn("code", self.window.input.placeholderText().lower())
+
+    def test_local_model_selector_changes_the_model(self):
+        original = Settings.LLM_MODEL
+        self.addCleanup(setattr, Settings, "LLM_MODEL", original)
+
+        self.window._sync_model_combo(["model-a", "model-b"])
+        index = self.window.model_combo.findData("model-b")
+        self.assertGreaterEqual(index, 0)
+
+        self.window.model_combo.setCurrentIndex(index)
+
+        self.assertEqual(Settings.LLM_MODEL, "model-b")
+        self.assertEqual(self.prefs.get("model"), "model-b")
+
+    def test_run_log_groups_files_and_checks(self):
+        conversation = self.service.current_id
+        self.service.store.append_tool(
+            conversation, "write_file", "ok", "Updated config/settings.py"
+        )
+        self.service.store.append_tool(
+            conversation, "run_tests", "ok", "All tests passed"
+        )
+
+        self.window._render_current()
+
+        self.assertGreaterEqual(self.window.run_files.count(), 1)
+        self.assertGreaterEqual(self.window.run_checks.count(), 1)
+        self.assertIn("files", self.window.run_summary.text())
+
+    def test_onboarding_tracks_completed_steps(self):
+        self.window._mark_onboarding("settings")
+
+        self.assertTrue(self.prefs.get("onboard_settings"))
+        self.assertTrue(
+            self.window._onboarding_rows["settings"].text().startswith("✓")
+        )
+        self.assertIn("/4", self.window.onboarding_count.text())
+
     def test_theme_and_panel_toggles(self):
         self.window.set_theme("blue")
         QApplication.processEvents()

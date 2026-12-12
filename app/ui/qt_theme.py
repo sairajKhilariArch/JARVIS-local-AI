@@ -193,6 +193,13 @@ QFrame#activityPanel {
     background: $panel;
     border: none;
 }
+QFrame#activityPanel QScrollArea {
+    background: transparent;
+    border: none;
+}
+QFrame#activityPanel QScrollArea QWidget {
+    background: transparent;
+}
 QFrame#center {
     background: $background;
 }
@@ -243,6 +250,11 @@ QFrame#welcomeCard {
     background: $panel;
     border: 1px solid $border_soft;
     border-radius: 16px;
+}
+QFrame#runCard {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 10px;
 }
 QFrame#bubbleUser {
     background: $selection;
@@ -351,6 +363,71 @@ QPushButton#ghost:hover {
     background: $panel_alt;
     border: 1px solid $border_soft;
     color: $text;
+}
+QFrame#projectRow {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+QFrame#projectRowActive {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+}
+QFrame#modeSwitch {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 9px;
+}
+QPushButton#modeSegment {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: $muted;
+    padding: 4px 12px;
+    font-weight: bold;
+}
+QPushButton#modeSegment:hover {
+    color: $text;
+}
+QPushButton#modeSegment:checked {
+    background: $accent_soft;
+    color: $accent;
+}
+QPushButton#promptChip {
+    background: transparent;
+    border: 1px solid $border_soft;
+    border-radius: 7px;
+    color: $muted;
+    padding: 2px 9px;
+}
+QPushButton#promptChip:hover {
+    color: $text;
+    border: 1px solid $border;
+}
+QPushButton#promptChip:checked {
+    background: $accent_soft;
+    border: 1px solid $accent_dim;
+    color: $accent;
+}
+QComboBox#modelCombo {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 7px;
+    padding: 3px 8px;
+}
+QPushButton#fileBadge {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 7px;
+    color: $accent;
+    padding: 3px 7px;
+    text-align: left;
+    font-size: 9px;
+}
+QPushButton#fileBadge:hover {
+    background: $card_hover;
+    border: 1px solid $accent_dim;
 }
 QPushButton#iconButton {
     background: transparent;

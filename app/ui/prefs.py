@@ -23,6 +23,12 @@ DEFAULTS = {
     "animations": True,
     "sidebar": True,
     "right_panel": True,
+    "workspace_mode": "Chat",
+    "prompt_mode": "Build",
+    "onboard_message": False,
+    "onboard_voice": False,
+    "onboard_settings": False,
+    "onboard_pin": False,
     # None means "use config/settings.py". A saved value applies on start.
     "language": None,
     "microphone": None,
