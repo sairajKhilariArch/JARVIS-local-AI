@@ -1,21 +1,34 @@
-"""The one version source. Read version.txt at the project root."""
+"""The app version comes from Git. No version file to edit.
 
-from pathlib import Path
+Base version is 2.0.0. After that, each commit raises the last number
+by one. Example: 5 commits after 2.0.0 gives 2.0.5.
 
-from config.settings import PROJECT_ROOT
+If Git is not present, the version is 2.0.0.
+"""
 
-_VERSION_FILE = PROJECT_ROOT / "version.txt"
+import subprocess
+
+BASE = (2, 0, 0)
+BASE_TAG = "v2.0.0"
+# First commit that carried this base version (97e6007).
+BASE_COMMIT = "97e6007"
 
 
 def _read_version():
     try:
-        text = _VERSION_FILE.read_text(encoding="utf-8").strip()
-    except OSError:
+        out = subprocess.run(
+            ["git", "rev-list", "--count", f"{BASE_COMMIT}..HEAD"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except Exception:
         return "2.0.0"
-    parts = text.split(".")
-    if len(parts) == 3 and all(part.isdigit() for part in parts):
-        return text
-    return "2.0.0"
+    if out.returncode != 0:
+        return "2.0.0"
+    try:
+        count = int((out.stdout or "").strip())
+    except ValueError:
+        return "2.0.0"
+    return f"{BASE[0]}.{BASE[1]}.{BASE[2] + count}"
 
 
 APP_VERSION = _read_version()
