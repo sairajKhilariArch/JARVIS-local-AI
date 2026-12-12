@@ -666,6 +666,38 @@ class QtWindowTests(unittest.TestCase):
         self.assertTrue(w.activity_panel.isVisible())
         self.assertTrue(self.prefs.get("right_panel"))
 
+    def test_switch_accepts_real_mouse_and_keyboard_input(self):
+        # Regression: a custom-painted QCheckBox only accepts clicks on
+        # its small indicator box. The whole pill must accept clicks.
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from app.ui.design_system import Switch
+
+        switch = Switch()
+        switch.show()
+        QApplication.processEvents()
+        self.assertFalse(switch.isChecked())
+        centre = QPoint(switch.width() // 2, switch.height() // 2)
+        QTest.mouseClick(switch, Qt.LeftButton, Qt.NoModifier, centre)
+        QApplication.processEvents()
+        self.assertTrue(switch.isChecked())
+        QTest.mouseClick(switch, Qt.LeftButton, Qt.NoModifier, centre)
+        QApplication.processEvents()
+        self.assertFalse(switch.isChecked())
+        # Keyboard: Space toggles, arrows set on/off.
+        switch.setFocus()
+        QApplication.processEvents()
+        QTest.keyClick(switch, Qt.Key_Space)
+        QApplication.processEvents()
+        self.assertTrue(switch.isChecked())
+        QTest.keyClick(switch, Qt.Key_Left)
+        QApplication.processEvents()
+        self.assertFalse(switch.isChecked())
+        QTest.keyClick(switch, Qt.Key_Right)
+        QApplication.processEvents()
+        self.assertTrue(switch.isChecked())
+        switch.close()
+
     def test_voice_and_responses_page(self):
         dialog = QtSettingsDialog(self.window)
         dialog.show()
@@ -813,7 +845,10 @@ class QtWindowTests(unittest.TestCase):
         w._code_open_file(readme)
         QApplication.processEvents()
         self.assertGreaterEqual(len(w._code_open), 1)
-        self.assertEqual(w.sidebar_open_files.count(), len(w._code_open))
+        # One editor only: no duplicate open-files list, no editor tabs.
+        self.assertFalse(hasattr(w, "sidebar_open_files"))
+        from PySide6.QtWidgets import QTabWidget as _QTW
+        self.assertNotIn(w.code_editor, [tw.widget(i) for tw in w.findChildren(_QTW) for i in range(tw.count())])
         w._set_workspace_mode("Chat", save=False)
         QApplication.processEvents()
         self.assertEqual(w.service.current_id, conv_id)
@@ -867,7 +902,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(self.window.code_save_btn.text(), "Save")
         self.window._set_workspace_mode("Code", save=False)
         QApplication.processEvents()
-        self.assertGreaterEqual(self.window.code_tabs.height(), 100)
+        self.assertGreaterEqual(self.window.code_editor.height(), 100)
         self.assertEqual(self.window.file_tree.topLevelItemCount(), 1)
 
     def test_studio_metrics_label_updates_from_real_data(self):

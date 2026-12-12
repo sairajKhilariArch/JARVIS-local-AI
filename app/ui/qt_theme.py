@@ -785,8 +785,8 @@ QCheckBox#switch {
     spacing: 0px;
 }
 QCheckBox#switch::indicator {
-    width: 0px;
-    height: 0px;
+    width: 40px;
+    height: 20px;
     border: none;
     background: transparent;
 }

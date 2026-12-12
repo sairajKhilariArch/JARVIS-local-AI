@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QCheckBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 ICON_DIR = Path(__file__).parent / "icons"
@@ -194,6 +194,51 @@ class Switch(QCheckBox):
         super().leaveEvent(event)
         self._hover = False
         self.update()
+
+    # A QCheckBox only accepts a click on its small indicator box.
+    # The pill must accept a click on the whole track, so handle the
+    # mouse here: press arms the switch, release on the pill toggles.
+    def mousePressEvent(self, event):
+        if not self.isEnabled():
+            super().mousePressEvent(event)
+            return
+        if event.button() == Qt.LeftButton:
+            self._pressed_inside = True
+            self.setFocus(Qt.MouseFocusReason)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        pressed = getattr(self, "_pressed_inside", False)
+        self._pressed_inside = False
+        if (
+            self.isEnabled()
+            and pressed
+            and event.button() == Qt.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self.toggle()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Space, Qt.Key_Select):
+            # Holding the key must not flip the switch again and again.
+            if not event.isAutoRepeat():
+                self.toggle()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Right:
+            self.setChecked(True)
+            event.accept()
+            return
+        if event.key() == Qt.Key_Left:
+            self.setChecked(False)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)

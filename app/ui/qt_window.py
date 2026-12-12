@@ -572,6 +572,8 @@ class QtJarvisWindow(QMainWindow):
         self._sidebar_collapsed = False
         self._message_queue = []
         self._code_open = []
+        self._code_buffers = {}
+        self._code_saved = {}
         self._code_dirty = set()
         self._code_last_ai_question = ""
         self._code_active = None
@@ -903,26 +905,6 @@ class QtJarvisWindow(QMainWindow):
         self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
         code_layout.addWidget(self.code_search)
 
-        open_label = QLabel("OPEN FILES")
-        open_label.setFont(fonts["tiny"])
-        open_label.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
-        code_layout.addWidget(open_label)
-        self.sidebar_open_files_label = open_label
-
-        self.sidebar_open_files = QListWidget()
-        self.sidebar_open_files.setObjectName("openFiles")
-        self.sidebar_open_files.setMaximumHeight(92)
-        self.sidebar_open_files.setWordWrap(False)
-        self.sidebar_open_files.setTextElideMode(Qt.ElideRight)
-        self.sidebar_open_files.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.sidebar_open_files.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.sidebar_open_files.setSpacing(1)
-        self.sidebar_open_files.setUniformItemSizes(True)
-        self.sidebar_open_files.currentItemChanged.connect(self._sidebar_open_selected)
-        self.sidebar_open_files.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.sidebar_open_files.customContextMenuRequested.connect(self._sidebar_open_menu)
-        code_layout.addWidget(self.sidebar_open_files)
-
         self.file_tree = QTreeWidget()
         self.file_tree.setObjectName("fileTree")
         self.file_tree.setHeaderHidden(True)
@@ -997,40 +979,9 @@ class QtJarvisWindow(QMainWindow):
             self.sidebar_settings_btn.setVisible(True)
 
     def _refresh_sidebar_open_files(self):
-        if not hasattr(self, "sidebar_open_files"):
-            return
-        self.sidebar_open_files.blockSignals(True)
-        self.sidebar_open_files.clear()
-        for path in getattr(self, "_code_open", []):
-            item = QListWidgetItem(Path(path).name)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(path)
-            self.sidebar_open_files.addItem(item)
-        active = getattr(self, "_code_active", None)
-        if active and active in getattr(self, "_code_open", []):
-            self.sidebar_open_files.setCurrentRow(
-                self._code_open.index(active)
-            )
-        self.sidebar_open_files.blockSignals(False)
-
-    def _sidebar_open_selected(self, current, _previous):
-        if current is None:
-            return
-        path = current.data(Qt.ItemDataRole.UserRole)
-        if path and path in getattr(self, "_code_open", []):
-            if hasattr(self, "code_tabs"):
-                self.code_tabs.setCurrentIndex(self._code_open.index(path))
-
-    def _sidebar_open_menu(self, position):
-        item = self.sidebar_open_files.itemAt(position)
-        if item is None:
-            return
-        path = item.data(Qt.ItemDataRole.UserRole)
-        if not path:
-            return
-        menu = QMenu(self)
-        menu.addAction("Close file", lambda p=path: self._sidebar_close_open(p))
-        menu.exec(self.sidebar_open_files.mapToGlobal(position))
+        # Kept for callers. Open files now live only in the editor area;
+        # the sidebar holds the one file tree. Nothing to sync here.
+        return
 
     def _sidebar_close_open(self, path):
         if path in getattr(self, "_code_open", []):
@@ -3688,24 +3639,8 @@ class QtJarvisWindow(QMainWindow):
         head_layout.addWidget(self.code_refresh_btn)
         root.addWidget(head)
 
-        split = QSplitter(Qt.Horizontal)
-        split.setChildrenCollapsible(False)
-        split.setHandleWidth(6)
-
-        # The file tree lives in the left sidebar (Code mode). This pane
-        # only points there; there is no second tree.
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(6)
-        hint = QLabel("Files are in the sidebar.\nPick a file there to open it here.")
-        hint.setAlignment(Qt.AlignCenter)
-        hint.setWordWrap(True)
-        hint.setFont(self.fonts["small"])
-        hint.setStyleSheet(f"color:{self.colors['muted']};")
-        left_layout.addWidget(hint, 1)
-        split.addWidget(left)
-
+        # Files live in the left sidebar (Code mode). This page holds
+        # only the editor, terminal and tools. No second tree, no tabs.
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
@@ -3745,13 +3680,20 @@ class QtJarvisWindow(QMainWindow):
         find_layout.addWidget(self.code_replace_all_btn)
         right_layout.addWidget(find_row)
 
-        self.code_tabs = QTabWidget()
-        self.code_tabs.setObjectName("codeTabs")
-        self.code_tabs.setMinimumHeight(120)
-        self.code_tabs.setTabsClosable(True)
-        self.code_tabs.tabCloseRequested.connect(self._code_close_tab)
-        self.code_tabs.currentChanged.connect(self._code_tab_changed)
-        right_layout.addWidget(self.code_tabs, 3)
+        # One editor. The open file name is shown above it.
+        self.code_file_label = QLabel("No file open. Pick a file in the sidebar.")
+        self.code_file_label.setFont(self.fonts["small"])
+        self.code_file_label.setStyleSheet(f"color:{self.colors['muted']};")
+        right_layout.addWidget(self.code_file_label)
+
+        self.code_editor = CodeEditor()
+        self.code_editor.setObjectName("codeEditor")
+        self.code_editor.setMinimumHeight(120)
+        self.code_editor.setPlaceholderText("Pick a file in the sidebar to edit it here.")
+        self.code_editor.textChanged.connect(self._code_editor_changed)
+        right_layout.addWidget(self.code_editor, 3)
+        # Backwards-compatible name: some code/tests look for code_tabs.
+        self.code_tabs = self.code_editor
 
         term_head = QWidget()
         term_layout = QHBoxLayout(term_head)
@@ -3803,11 +3745,7 @@ class QtJarvisWindow(QMainWindow):
         self.code_status.setStyleSheet(f"color:{self.colors['subtle']};")
         right_layout.addWidget(self.code_status)
 
-        split.addWidget(right)
-        split.setStretchFactor(0, 1)
-        split.setStretchFactor(1, 3)
-        split.setSizes([260, 640])
-        root.addWidget(split, 1)
+        root.addWidget(right, 1)
 
         self.git_status_label = QPlainTextEdit()
         self.git_status_label.setObjectName("gitStatus")
@@ -4065,6 +4003,17 @@ class QtJarvisWindow(QMainWindow):
 
     # ---------- editor tabs ----------
 
+    def _flush_code_editor(self):
+        """Save the editor text into memory when switching files."""
+        editor = getattr(self, "code_editor", None)
+        current = getattr(self, "_code_active", None)
+        if editor is not None and current:
+            self._code_buffers[current] = editor.toPlainText()
+            if current in self._code_saved and editor.toPlainText() != self._code_saved[current]:
+                self._code_dirty.add(current)
+            elif current in self._code_saved:
+                self._code_dirty.discard(current)
+
     def _code_open_file(self, target):
         target = Path(target)
         if target.suffix.lower() not in self.TEXT_EXTENSIONS and target.suffix:
@@ -4072,8 +4021,10 @@ class QtJarvisWindow(QMainWindow):
             return
         key = str(target)
         if key in self._code_open:
-            self.code_tabs.setCurrentIndex(self._code_open.index(key))
+            self._show_code_file(key)
             return
+        # Switching files: keep unsaved text of the current file.
+        self._flush_code_editor()
         try:
             if target.stat().st_size > self.MAX_EDITOR_BYTES:
                 self._set_activity("File too large for the editor; opened in system editor")
@@ -4084,41 +4035,56 @@ class QtJarvisWindow(QMainWindow):
             self._show_error(f"I could not open that file. {error}")
             return
 
-        editor = CodeEditor()
-        self._code_suppress = True
-        editor.setPlainText(text)
-        self._code_suppress = False
-        editor.setProperty("path", key)
-        editor.textChanged.connect(
-            lambda path=key: self._code_editor_changed(path)
-        )
-        index = self.code_tabs.addTab(editor, target.name)
+        self._code_buffers[key] = text
+        self._code_saved[key] = text
         self._code_open.append(key)
-        self.code_tabs.setCurrentIndex(index)
-        self._code_active = key
-        self._refresh_sidebar_open_files()
+        self._show_code_file(key)
         self._set_activity(f"Opened {target.name}")
 
-    def _code_editor_changed(self, path):
+    def _show_code_file(self, key):
+        """Show one open file in the single editor."""
+        editor = self.code_editor
+        self._flush_code_editor()
+        text = self._code_buffers.get(key, "")
+        self._code_suppress = True
+        editor.setProperty("path", key)
+        editor.setPlainText(text)
+        self._code_suppress = False
+        self._code_active = key
+        name = Path(key).name
+        if key in self._code_dirty:
+            name = "\u25cf " + name
+        self.code_file_label.setText(name + "  \u00b7  " + key)
+        self._highlight_active_tree_item()
+
+    def _code_editor_changed(self, *args):
         if self._code_suppress:
             return
-        self._code_dirty.add(path)
+        path = getattr(self, "_code_active", None)
+        if not path:
+            return
+        self._code_buffers[path] = self.code_editor.toPlainText()
+        if self.code_editor.toPlainText() == self._code_saved.get(path):
+            self._code_dirty.discard(path)
+        else:
+            self._code_dirty.add(path)
         self._code_update_tab_title(path)
 
     def _code_update_tab_title(self, path):
-        if path not in self._code_open:
+        # No tabs any more. The file name line above the editor is the title.
+        if path != getattr(self, "_code_active", None):
             return
-        index = self._code_open.index(path)
         name = Path(path).name
         if path in self._code_dirty:
-            name = "● " + name
-        self.code_tabs.setTabText(index, name)
+            name = "\u25cf " + name
+        self.code_file_label.setText(name + "  \u00b7  " + path)
 
     def _code_tab_changed(self, index):
+        # Legacy name. Tabs are gone; switching files goes through
+        # _show_code_file. Keep this safe for old callers.
         if index < 0 or index >= len(self._code_open):
             return
-        self._code_active = self._code_open[index]
-        self._refresh_sidebar_open_files()
+        self._show_code_file(self._code_open[index])
 
     def _code_close_tab(self, index):
         if index < 0 or index >= len(self._code_open):
@@ -4134,15 +4100,19 @@ class QtJarvisWindow(QMainWindow):
             )
             if answer != QMessageBox.Yes:
                 return
-        widget = self.code_tabs.widget(index)
-        self.code_tabs.removeTab(index)
-        self._code_open.pop(index)
+        del self._code_open[index]
+        self._code_buffers.pop(path, None)
+        self._code_saved.pop(path, None)
         self._code_dirty.discard(path)
-        if widget is not None:
-            widget.deleteLater()
         if self._code_active == path:
-            self._code_active = self._code_open[0] if self._code_open else None
-        self._refresh_sidebar_open_files()
+            self._code_suppress = True
+            self.code_editor.clear()
+            self._code_suppress = False
+            self._code_active = None
+            self.code_file_label.setText("No file open. Pick a file in the sidebar.")
+            if self._code_open:
+                self._show_code_file(self._code_open[0])
+        self._highlight_active_tree_item()
 
     def _code_save_active(self):
         if not self._code_active:
@@ -4156,23 +4126,27 @@ class QtJarvisWindow(QMainWindow):
         except OSError as error:
             self._show_error(f"I could not save that file. {error}")
             return
+        self._code_buffers[self._code_active] = editor.toPlainText()
+        self._code_saved[self._code_active] = editor.toPlainText()
         self._code_dirty.discard(self._code_active)
         self._code_update_tab_title(self._code_active)
         self._set_activity(f"Saved {Path(self._code_active).name}")
 
     def _code_save_all(self):
         saved = 0
+        self._flush_code_editor()
         for path in list(self._code_open):
             if path not in self._code_dirty:
                 continue
-            editor = self._editor_for(path)
-            if editor is None:
+            text = self._code_buffers.get(path)
+            if text is None:
                 continue
             try:
-                Path(path).write_text(editor.toPlainText(), encoding="utf-8")
+                Path(path).write_text(text, encoding="utf-8")
             except OSError as error:
                 self._show_error(f"I could not save that file. {error}")
                 continue
+            self._code_saved[path] = text
             self._code_dirty.discard(path)
             self._code_update_tab_title(path)
             saved += 1
@@ -4278,7 +4252,11 @@ class QtJarvisWindow(QMainWindow):
     def _editor_for(self, path):
         if path not in self._code_open:
             return None
-        return self.code_tabs.widget(self._code_open.index(path))
+        if path == getattr(self, "_code_active", None):
+            return self.code_editor
+        # File is open but not shown. Show it so callers edit real text.
+        self._show_code_file(path)
+        return self.code_editor
 
     # ---------- terminal ----------
 
