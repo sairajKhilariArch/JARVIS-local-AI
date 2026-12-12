@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pathlib import Path
+
 from app.ui import qt_theme
 from app.ui.prefs import VOICE_MODES
 from app.ui.services import probe_lmstudio
@@ -571,6 +573,43 @@ class QtSettingsDialog(QDialog):
         self.mode_box.currentTextChanged.connect(self._mode_changed)
         row.layout().addWidget(self.mode_box, 0, Qt.AlignmentFlag.AlignLeft)
 
+        self.voice_boxes = {}
+
+        for code, name in (("en", "English"), ("hi", "Hindi"), ("mr", "Marathi")):
+            row = self._row(
+                page,
+                f"{name} voice",
+                "Pick a voice. Only downloaded voices can be picked.",
+            )
+            box = QComboBox()
+            box.setMinimumWidth(360)
+
+            catalog = getattr(Settings, "PIPER_VOICES", {})
+            picked = Settings.PIPER_VOICE_CHOICES.get(code)
+
+            for voice_id, info in catalog.items():
+                if info.get("language") != code:
+                    continue
+
+                path = Path(info.get("path", ""))
+
+                if not path.is_file():
+                    continue
+
+                box.addItem(info.get("label", voice_id), voice_id)
+
+                if voice_id == picked:
+                    box.setCurrentIndex(box.count() - 1)
+
+            if box.count() == 0:
+                box.addItem("No voice downloaded", "")
+                box.setEnabled(False)
+
+            box.currentIndexChanged.connect(
+                lambda _i, c=code: self._voice_changed(c)
+            )
+            row.layout().addWidget(box, 0, Qt.AlignmentFlag.AlignLeft)
+            self.voice_boxes[code] = box
         self.wake_var = QCheckBox("Listen for “Hey Jarvis”")
         self.wake_var.setChecked(bool(self.app.prefs.get("wake_word")))
         self.wake_var.toggled.connect(self._wake_changed)
@@ -1250,6 +1289,26 @@ class QtSettingsDialog(QDialog):
         if executor is not None:
             executor.confirm_destructive = value
 
+    def _voice_changed(self, code):
+        box = self.voice_boxes.get(code)
+
+        if box is None or box.currentIndex() < 0:
+            return
+
+        voice_id = box.itemData(box.currentIndex())
+
+        if not voice_id:
+            return
+
+        choices = dict(self.app.prefs.get("voice_choices") or {})
+        choices[code] = voice_id
+        self.app.prefs.set("voice_choices", choices)
+        Settings.PIPER_VOICE_CHOICES[code] = voice_id
+
+        changed = self.app.voice.set_voice(code, voice_id)
+
+        if not changed:
+            self.app._set_activity("Voice saved. It applies on next start.")
     def test_voice(self):
         if self.app.voice_loop.running:
             self.app.voice_loop.pause()

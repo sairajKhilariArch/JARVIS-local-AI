@@ -55,6 +55,7 @@ class Speaker:
 
         self._voices = {}
         self.last_language = None
+        self.last_voice = None
 
         print(
             "JARVIS voice ready! Languages: "
@@ -128,18 +129,26 @@ class Speaker:
     # ------------------------------------------------------------------
 
     def _voice(self, code, path):
-        """One loaded voice per language, loaded on first use."""
+        """One loaded voice per file path, loaded on first use."""
 
-        if code in self._voices:
-            return self._voices[code]
+        key = str(path)
+
+        if key in self._voices:
+            return self._voices[key]
 
         if not Path(path).is_file():
             raise FileNotFoundError(str(path))
 
         voice = self._voice_loader(str(path))
-        self._voices[code] = voice
+        self._voices[key] = voice
+        self.last_voice = key
 
         return voice
+
+    def set_voice(self, language, voice_id):
+        """Pick a different voice for one language. Returns True on success."""
+
+        return self.registry.set_choice(language, voice_id)
 
     def _synthesise(self, voice, text):
 

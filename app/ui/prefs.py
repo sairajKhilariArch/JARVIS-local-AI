@@ -19,6 +19,7 @@ DEFAULTS = {
     "temperature": None,
     "max_tokens": None,
     "voice_mode": "text_voice",
+    "voice_choices": {},
     "wake_word": False,
     "animations": True,
     "sidebar": True,

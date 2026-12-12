@@ -104,6 +104,48 @@ class Settings:
         "mr": ("hi", "en"),
     }
 
+    # Every installed voice the user can pick in Settings. The key is
+    # "language:voice-id". Files that are not downloaded are skipped in
+    # the UI, so this list can name voices before they exist on disk.
+    # Sources: https://huggingface.co/rhasspy/piper-voices
+    #   en: lessac (default), hfc_female
+    #   hi: pratham (default), priyamvada
+    #   mr: google (the only Marathi voice in the Piper catalog)
+    PIPER_VOICES = {
+        "en:lessac": {
+            "label": "English \u2014 Lessac (default)",
+            "language": "en",
+            "path": PIPER_MODEL_PATH,
+        },
+        "en:hfc_female": {
+            "label": "English \u2014 HFC Female",
+            "language": "en",
+            "path": PROJECT_ROOT / "models" / "piper" / "en_US-hfc_female-medium.onnx",
+        },
+        "hi:pratham": {
+            "label": "Hindi \u2014 Pratham (default)",
+            "language": "hi",
+            "path": PROJECT_ROOT / "models" / "piper" / "hi_IN-pratham-medium.onnx",
+        },
+        "hi:priyamvada": {
+            "label": "Hindi \u2014 Priyamvada",
+            "language": "hi",
+            "path": PROJECT_ROOT / "models" / "piper" / "hi_IN-priyamvada-medium.onnx",
+        },
+        "mr:google": {
+            "label": "Marathi \u2014 Google (default)",
+            "language": "mr",
+            "path": PROJECT_ROOT / "models" / "piper" / "mr_IN-google-medium.onnx",
+        },
+    }
+
+    # Voice id for each language. Settings > Voice writes here.
+    PIPER_VOICE_CHOICES = {
+        "en": "en:lessac",
+        "hi": "hi:pratham",
+        "mr": "mr:google",
+    }
+
     # Voice notes are made by JARVIS while it runs. They stay in the
     # ignored voice_notes/ folder, never in git.
     VOICE_NOTES_DIR = PROJECT_ROOT / "voice_notes"

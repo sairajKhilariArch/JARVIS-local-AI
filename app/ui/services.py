@@ -564,6 +564,19 @@ class VoiceService:
 
     # ------------------------------------------------------------------
 
+    def set_voice(self, language, voice_id):
+        """Switch the voice for one language. True when the switch is real."""
+
+        speaker = self._speaker
+
+        if speaker is None or not hasattr(speaker, "set_voice"):
+            return False
+
+        try:
+            return bool(speaker.set_voice(language, voice_id))
+        except Exception:
+            return False
+
     def speak(self, text, language=None):
         """Speak one reply in the background. Returns False when busy."""
 

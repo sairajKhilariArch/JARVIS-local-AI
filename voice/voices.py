@@ -18,10 +18,17 @@ class VoiceSelectionError(Exception):
 class VoiceRegistry:
     """The Piper voice file for each language, with a fallback chain."""
 
-    def __init__(self, voices=None, fallbacks=None, default_language=None):
+    def __init__(
+        self, voices=None, fallbacks=None, default_language=None, choices=None
+    ):
 
         self.voices = dict(
             voices if voices is not None else Settings.PIPER_VOICE_PATHS
+        )
+        self.choices = dict(
+            choices
+            if choices is not None
+            else getattr(Settings, "PIPER_VOICE_CHOICES", {})
         )
         self.fallbacks = dict(
             fallbacks if fallbacks is not None
@@ -43,9 +50,57 @@ class VoiceRegistry:
         if code is None:
             return None
 
-        path = self.voices.get(code)
+        configured = self.voices.get(code)
+        choice = self.choices.get(code)
+        catalog = getattr(Settings, "PIPER_VOICES", {})
 
-        return Path(path) if path else None
+        catalog_paths = {
+            Path(info.get("path"))
+            for info in catalog.values()
+            if info.get("language") == code and info.get("path")
+        }
+
+        # The configured path is a known catalog voice (the normal app
+        # case): the picked voice wins.
+        if configured and Path(configured) in catalog_paths:
+            if choice and choice in catalog:
+                picked = catalog[choice].get("path")
+
+                if picked:
+                    return Path(picked)
+
+            return Path(configured)
+
+        # A custom path (for example a test file) always wins.
+        if configured:
+            return Path(configured)
+
+        # No path for this language: the fallback chain decides.
+        return None
+
+    def set_choice(self, language, voice_id):
+        """Pick one voice for a language. Returns False for a bad id."""
+
+        code = resolve_language(language)
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+
+        if code is None or voice_id not in catalog:
+            return False
+
+        if catalog[voice_id].get("language") != code:
+            return False
+
+        self.choices[code] = voice_id
+        Settings.PIPER_VOICE_CHOICES[code] = voice_id
+
+        return True
+
+    def choice_for(self, language):
+        """The picked voice id for a language, or None."""
+
+        code = resolve_language(language)
+
+        return self.choices.get(code) if code else None
 
     def exists(self, language):
         path = self.path_for(language)

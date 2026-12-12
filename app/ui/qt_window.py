@@ -533,6 +533,17 @@ class QtJarvisWindow(QMainWindow):
         if isinstance(microphone, int) and microphone >= 0:
             Settings.VOICE_INPUT_DEVICE = microphone
 
+        choices = self.prefs.get("voice_choices")
+
+        if isinstance(choices, dict):
+            catalog = getattr(Settings, "PIPER_VOICES", {})
+
+            for code, voice_id in choices.items():
+                if voice_id in catalog and catalog[voice_id].get(
+                    "language"
+                ) == code:
+                    Settings.PIPER_VOICE_CHOICES[code] = voice_id
+
         model = self.prefs.get("model")
 
         if isinstance(model, str) and model.strip():
