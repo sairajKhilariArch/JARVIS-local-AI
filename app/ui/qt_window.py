@@ -467,7 +467,11 @@ class ChatView(QScrollArea):
         self.layout.addWidget(label)
 
     def scroll_to_bottom(self):
+        # Open at the last message. Repeat while the layout settles,
+        # so a long conversation lands at the bottom every time.
         QTimer.singleShot(0, self._scroll_now)
+        QTimer.singleShot(50, self._scroll_now)
+        QTimer.singleShot(150, self._scroll_now)
 
     def scroll_to_top(self):
         def reset():
@@ -1697,7 +1701,8 @@ class QtJarvisWindow(QMainWindow):
         self._sync_empty_state()
         self._refresh_details()
         self._refresh_run_log()
-        self.chat_view.scroll_to_top()
+        # Open each conversation at its last message, not the first.
+        self.chat_view.scroll_to_bottom()
 
     def _render_stored(self, message):
         role = message.get("role")
