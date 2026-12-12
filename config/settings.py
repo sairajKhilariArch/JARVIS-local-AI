@@ -26,6 +26,19 @@ class Settings:
     # Seconds allowed when JARVIS asks LM Studio which models it serves.
     LM_STUDIO_STATUS_TIMEOUT = 2
 
+    # Vision (Phase 3). Empty means: use any loaded vision model in
+    # LM Studio for that one picture call. JARVIS never switches the
+    # active text model by itself and never downloads a model.
+    VISION_MODEL = ""
+
+    # Longest side of a screenshot sent to the vision model, in pixels.
+    # Larger pictures are shrunk (JPEG) first. 0 means no shrink limit
+    # from this setting (the shrink helper uses 1568 then).
+    VISION_MAX_SIDE = 1568
+
+    # Most tokens in one vision answer. 0 means LM Studio chooses.
+    VISION_MAX_TOKENS = 0
+
 
     # ==========================================
     # SPEECH RECOGNITION - WHISPER

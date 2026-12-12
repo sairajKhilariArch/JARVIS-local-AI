@@ -1211,8 +1211,10 @@ class QtSettingsDialog(QDialog):
         self._check(
             page,
             "Allow screen reading in HUD",
-            "Only when you press the HUD eye button. JARVIS reads visible "
-            "text only; no vision model is used.",
+                        "Only when you press the screen button. You pick entire "
+            "screen, one window, or an area, see a preview, then JARVIS "
+            "analyses it with a loaded vision model, or reads text with "
+            "OCR if none is loaded. Nothing runs in the background.",
             self.hud_screen_var,
         )
 

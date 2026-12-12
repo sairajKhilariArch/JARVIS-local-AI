@@ -1,4 +1,4 @@
-﻿import re
+import re
 from pathlib import Path
 
 from app.llm_client import LLMClient
@@ -283,10 +283,21 @@ class JARVIS:
             if Settings.SCREEN_CAPTURE_ENABLED:
                 self.screen_capture = ScreenCapture()
                 self.ocr_engine = OcrEngine()
+                self.vision = None
+                try:
+                    from app.vision import ScreenVisionService
+
+                    self.vision = ScreenVisionService(
+                        screen=self.screen_capture,
+                        ocr=self.ocr_engine,
+                    )
+                except Exception:
+                    self.vision = None
                 build_screen_registry(
                     registry,
                     screen=self.screen_capture,
                     ocr=self.ocr_engine,
+                    vision=self.vision,
                 )
 
             self.weather_service = None
@@ -761,6 +772,13 @@ class JARVIS:
 
         self._last_path = None
         self.language = default_language()
+        # Privacy: forget any held screenshot and delete its temp file.
+        vision = getattr(self, "vision", None)
+        if vision is not None:
+            try:
+                vision.discard_current(keep_file=False)
+            except Exception:
+                pass
 
         self.conversation = [
             {

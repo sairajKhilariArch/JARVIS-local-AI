@@ -12,6 +12,9 @@ Tools:
 - get_screen_information()
 - extract_screen_text()
 - extract_text_from_image(image)
+- describe_screen(question="")  (vision model if loaded, else OCR)
+- list_screen_windows()
+- capture_screen_region(left, top, width, height)
 
 The first capture in a session asks for permission. The master switch
 `SCREEN_CAPTURE_ENABLED` decides whether these tools exist at all. OCR text
@@ -42,6 +45,9 @@ TOOL_NAMES = (
     "get_screen_information",
     "extract_screen_text",
     "extract_text_from_image",
+    "describe_screen",
+    "list_screen_windows",
+    "capture_screen_region",
 )
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff")
@@ -116,12 +122,20 @@ def build_screen_registry(
     screen=None,
     ocr=None,
     permission=PERMISSION,
+    vision=None,
 ):
     """Register the screen and OCR tools. Returns the registry."""
 
     registry = registry if registry is not None else ToolRegistry()
     screen = screen if screen is not None else ScreenCapture()
     ocr = ocr if ocr is not None else OcrEngine()
+    if vision is None:
+        try:
+            from app.vision import ScreenVisionService
+
+            vision = ScreenVisionService(screen=screen, ocr=ocr)
+        except Exception:
+            vision = None
 
     # One "yes" per session is enough. The switch can require it again.
     consent = {"given": False}
@@ -217,6 +231,104 @@ def build_screen_registry(
             },
         }
 
+    def describe_screen(question=""):
+        """Capture once, look with vision if loaded, else OCR. Deletes file."""
+        from app.vision import VisionFailed, VisionUnavailable
+
+        capture = screen.capture()
+        mark_consent()
+        try:
+            if vision is None:
+                result = read_and_discard(capture)
+                return {
+                    "message": (
+                        f"I read {result['characters']} characters from "
+                        "the screen with OCR. No vision model is loaded, "
+                        "so I cannot understand the picture itself. "
+                        "The picture was deleted."
+                    ),
+                    "data": {**result, "vision": False},
+                }
+            vision.set_current(capture, "entire screen")
+            try:
+                out = vision.describe_or_ocr(capture, "entire screen")
+            except VisionUnavailable as error:
+                raise InvalidArguments(str(error)) from error
+            except VisionFailed as error:
+                raise InvalidArguments(str(error)) from error
+            text = str(out.get("text") or "")
+            return {
+                "message": text[:1200],
+                "data": {
+                    "vision": bool(out.get("vision")),
+                    "model": str(out.get("model") or ""),
+                    "text": text,
+                    "label": str(out.get("label") or ""),
+                },
+            }
+        finally:
+            if vision is not None:
+                vision.discard_current(keep_file=False)
+            else:
+                screen.discard(capture)
+
+    def list_screen_windows():
+        windows = screen.list_windows()
+        titles = [str(w.get("title") or "") for w in windows if w.get("title")]
+        return {
+            "message": (
+                "Open windows: " + ", ".join(titles[:12])
+                if titles else "I do not see any titled open windows."
+            ),
+            "data": {"windows": windows, "count": len(windows)},
+        }
+
+    def capture_screen_region(left=0, top=0, width=0, height=0, question=""):
+        """Capture one chosen area once, describe it, delete the file."""
+        from app.vision import VisionFailed, VisionUnavailable
+
+        capture = screen.capture_region(left, top, width, height)
+        mark_consent()
+        try:
+            if vision is None:
+                result = read_and_discard(capture)
+                return {
+                    "message": (
+                        f"I read {result['characters']} characters from "
+                        "that screen area with OCR. The picture was deleted."
+                    ),
+                    "data": {**result, "vision": False},
+                }
+            vision.set_current(capture, "screen area")
+            try:
+                if str(question or "").strip():
+                    answer, _used, model_id = vision.analyse_current(
+                        question=str(question)
+                    )
+                    out = {"text": answer, "vision": True,
+                           "model": model_id, "label": "screen area"}
+                else:
+                    out = vision.describe_or_ocr(capture, "screen area")
+            except VisionUnavailable as error:
+                raise InvalidArguments(str(error)) from error
+            except VisionFailed as error:
+                raise InvalidArguments(str(error)) from error
+            text = str(out.get("text") or "")
+            return {
+                "message": text[:1200],
+                "data": {
+                    "vision": bool(out.get("vision")),
+                    "model": str(out.get("model") or ""),
+                    "text": text,
+                    "label": str(out.get("label") or ""),
+                },
+            }
+        finally:
+            if vision is not None:
+                vision.discard_current(keep_file=False)
+            else:
+                screen.discard(capture)
+
     # ------------------------------------------------------------------
 
     registry.register(Tool(
@@ -275,6 +387,57 @@ def build_screen_registry(
             Parameter(
                 "image", "string", "The path of an image file",
                 min_length=1, max_length=260,
+            ),
+        ),
+    ))
+
+    registry.register(Tool(
+        name="describe_screen",
+        description="Look at the whole screen once. Uses a loaded local "
+                    "vision model if one is running in LM Studio; else "
+                    "reads visible text with OCR and says so. The picture "
+                    "is deleted after. Optional question about the screen.",
+        handler=_checked(describe_screen),
+        permissions=(permission,),
+        category="screen",
+        destructive=True,
+        confirm_message=CONSENT_MESSAGE,
+        confirm_if=ask_first,
+        parameters=(
+            Parameter(
+                "question", "string", "Optional question about the screen",
+                required=False, max_length=500,
+            ),
+        ),
+    ))
+
+    registry.register(Tool(
+        name="list_screen_windows",
+        description="List open titled windows. Takes no picture.",
+        handler=_checked(list_screen_windows),
+        permissions=(permission,),
+        category="screen",
+    ))
+
+    registry.register(Tool(
+        name="capture_screen_region",
+        description="Capture one screen area once (left, top, width, "
+                    "height) and describe it with a vision model if "
+                    "loaded, else OCR. Picture is deleted after.",
+        handler=_checked(capture_screen_region),
+        permissions=(permission,),
+        category="screen",
+        destructive=True,
+        confirm_message=CONSENT_MESSAGE,
+        confirm_if=ask_first,
+        parameters=(
+            Parameter("left", "integer", "Left in pixels", required=True),
+            Parameter("top", "integer", "Top in pixels", required=True),
+            Parameter("width", "integer", "Width in pixels", required=True),
+            Parameter("height", "integer", "Height in pixels", required=True),
+            Parameter(
+                "question", "string", "Optional question about that area",
+                required=False, max_length=500,
             ),
         ),
     ))

@@ -103,6 +103,40 @@ class PyAutoGuiBackend:
             height,
         )
 
+    def grab_all_screens(self):
+        return self._gui.screenshot(allScreens=True)
+
+    def windows(self):
+        """Visible titled windows as dicts. Best effort, empty on failure."""
+        try:
+            import pygetwindow as windows
+        except Exception:
+            return []
+        try:
+            rows = windows.getAllWindows()
+        except Exception:
+            return []
+        out = []
+        for win in rows:
+            try:
+                title = str(getattr(win, "title", "") or "").strip()
+                if not title:
+                    continue
+                width = int(getattr(win, "width", 0) or 0)
+                height = int(getattr(win, "height", 0) or 0)
+                if width <= 0 or height <= 0:
+                    continue
+                out.append({
+                    "title": title,
+                    "left": int(getattr(win, "left", 0) or 0),
+                    "top": int(getattr(win, "top", 0) or 0),
+                    "width": width,
+                    "height": height,
+                })
+            except Exception:
+                continue
+        return out
+
     def screens(self):
         """Every display as (left, top, width, height). Best effort."""
 
@@ -152,6 +186,52 @@ class ScreenCapture:
             raise ControlError(CAPTURE_FAILED) from error
 
         return self._save(image)
+
+    def capture_region(self, left, top, width, height):
+        """A new PNG file for one screen area, or ControlError."""
+        try:
+            left = int(left); top = int(top)
+            width = int(width); height = int(height)
+        except (TypeError, ValueError) as error:
+            raise ControlError("That screen area is not valid.") from error
+        if width <= 0 or height <= 0:
+            raise ControlError("That screen area is empty. Drag a box first.")
+        grab_region = getattr(self.backend, "grab_region", None)
+        if grab_region is None:
+            raise ControlError("This screen backend cannot capture one area.")
+        try:
+            image = grab_region((left, top, width, height))
+        except ControlError:
+            raise
+        except Exception as error:
+            raise ControlError(CAPTURE_FAILED) from error
+        return self._save(image)
+
+    def capture_window_rect(self, left, top, width, height):
+        """A new PNG file for one chosen window area. Same as a region."""
+        return self.capture_region(left, top, width, height)
+
+    def capture_all(self):
+        """A new PNG file with every display, or ControlError."""
+        grab_all = getattr(self.backend, "grab_all_screens", None)
+        if grab_all is None:
+            image = self.backend.grab(True)
+        else:
+            try:
+                image = grab_all()
+            except Exception as error:
+                raise ControlError(CAPTURE_FAILED) from error
+        return self._save(image)
+
+    def list_windows(self):
+        """Visible titled windows (title + rect). Empty when unsure."""
+        getter = getattr(self.backend, "windows", None)
+        if getter is None:
+            return []
+        try:
+            return list(getter())
+        except Exception:
+            return []
 
     def capture_window(self):
         """A new PNG file for the window in front, or ControlError.

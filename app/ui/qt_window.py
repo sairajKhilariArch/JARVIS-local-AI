@@ -1308,6 +1308,14 @@ class QtJarvisWindow(QMainWindow):
         self.attach_button.clicked.connect(self._attach_file)
         row_layout.addWidget(self.attach_button)
 
+        self.screen_button = QPushButton("Screen")
+        self.screen_button.setToolTip(
+            "Look at the screen (menu, preview, then analyse). "
+            "Needs 'Allow screen reading' permission first."
+        )
+        self.screen_button.clicked.connect(self._screen_action)
+        row_layout.addWidget(self.screen_button)
+
         self.mic_button.clicked.connect(self.toggle_recording)
         row_layout.addWidget(self.mic_button)
 
@@ -1366,6 +1374,7 @@ class QtJarvisWindow(QMainWindow):
         self.continuous_quick.toggled.connect(self._continuous_switch_toggled)
         row_layout.addWidget(self.continuous_quick)
 
+        self.screen_button.setIcon(ds_icon("eye", self.colors, 16))
         self.attach_button.setIcon(ds_icon("paperclip", self.colors, 16))
         self.mic_button.setIcon(ds_icon("mic", self.colors, 16))
 
@@ -3764,6 +3773,48 @@ class QtJarvisWindow(QMainWindow):
         ".gitignore",
     }
     MAX_EDITOR_BYTES = 2_000_000
+
+
+    def _screen_action(self):
+        """Screen menu + preview + analyse. Explicit action only."""
+        from app.ui.screen_menu import run_capture_flow
+
+        out = run_capture_flow(self, hud=getattr(self, "hud", None))
+        if not out or out.get("cancelled"):
+            return
+        text = str(out.get("text") or "")
+        if not text:
+            return
+        label = str(out.get("label") or "screenshot")
+        head = f"[{label}] "
+        if out.get("vision"):
+            head += f"(vision: {out.get('model') or 'model'})\n"
+        elif out.get("status") == "Vision model unavailable":
+            head += "(vision model unavailable, OCR text)\n"
+        if out.get("kept_path"):
+            head += f"Saved copy: {out['kept_path']}\n"
+        # Show as a normal assistant turn in the shared chat. The
+        # screenshot file itself is never stored in history.
+        try:
+            self.service.store.append(
+                self.service.current_id, "assistant", head + text,
+                source="screen",
+            )
+        except Exception:
+            pass
+        try:
+            self._render_current()
+        except Exception:
+            pass
+        label = self.status_labels.get("assistant") if hasattr(self, "status_labels") else None
+        if label is not None:
+            if out.get("failed"):
+                label.setText("Capture failed")
+            elif str(out.get("status") or "") in (
+                "Analysis complete", "Vision model unavailable"
+            ):
+                label.setText(str(out["status"]))
+
 
     def _build_code_studio(self, layout):
         panel = QFrame()

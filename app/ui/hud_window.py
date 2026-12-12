@@ -165,7 +165,7 @@ class JarvisHud(QWidget):
         self.screen_btn.setObjectName("hudIconButton")
         self.screen_btn.setFixedSize(28, 28)
         self.screen_btn.setIcon(ds_icon("eye", self.colors, 16))
-        self.screen_btn.setToolTip("Read screen text (asks first)")
+        self.screen_btn.setToolTip("Look at screen (menu, preview, then analyse)")
         self.screen_btn.setCursor(Qt.PointingHandCursor)
         self.screen_btn.clicked.connect(self.screen_action)
         header_layout.addWidget(self.screen_btn)
@@ -716,6 +716,25 @@ class JarvisHud(QWidget):
         text = self.input_edit.text().strip()
         if not text:
             return
+        # Follow-up about the held screenshot: same picture, no new
+        # capture. Only when a screenshot is held and the words are
+        # about the picture/screen. Normal chat falls through.
+        low = text.lower()
+        vision = getattr(
+            getattr(self.service, "assistant", None), "vision", None
+        )
+        if (
+            vision is not None
+            and vision.has_current
+            and any(w in low for w in (
+                "screenshot", "screen", "picture", "image",
+                "what is wrong", "what's wrong", "visible",
+            ))
+        ):
+            if self.screen_followup(text):
+                self.input_edit.clear()
+                self._append_local("YOU", text)
+                return
         if bool(getattr(self.main, "busy", False)) or self._busy:
             self.set_status("Please wait for the current answer")
             return
@@ -773,7 +792,7 @@ class JarvisHud(QWidget):
     # ------------------------------------------------------------------
 
     def screen_action(self):
-        """Capture once, OCR once, answer about visible text. On request only."""
+        """Open the screen menu (explicit action only). Preview first."""
         if not bool(self.prefs.get("hud_screen_permission", False)):
             self.error_label.setText(
                 "Screen reading is off. Turn on "
@@ -783,51 +802,91 @@ class JarvisHud(QWidget):
             self.error_label.setVisible(True)
             return
         self.error_label.setVisible(False)
-        self.set_status("Reading screen…")
-        threading.Thread(target=self._screen_worker, daemon=True).start()
-
-    def _screen_worker(self):
+        self.set_status("Ready")
         try:
-            from computer_control.screen import ScreenCapture
-            from computer_control.ocr import OcrEngine
+            from app.ui.screen_menu import run_capture_flow
 
-            if self._screen_capture is None:
-                self._screen_capture = ScreenCapture(
-                    getattr(self.service.assistant, "screen_capture", None)
-                )
-            capture = self._screen_capture.capture()
-            if self._ocr is None:
-                self._ocr = OcrEngine(
-                    getattr(self.service.assistant, "ocr_engine", None)
-                )
-            text = self._ocr.read(capture)
-            try:
-                capture.path.unlink(missing_ok=True)
-            except Exception:
-                pass
-            visible = " ".join(str(text or "").split())[:2000]
-            if not visible:
-                self._screen_done(
-                    "I captured the screen but found no readable text. "
-                    "JARVIS has no vision model here, so it can only "
-                    "answer about visible text."
-                )
-                return
-            self._screen_done(
-                "Visible screen text:\n" + visible
-            )
+            def work():
+                out = run_capture_flow(self.main, hud=self)
+                text = ""
+                if out:
+                    text = str(out.get("text") or "")
+                if out and not out.get("cancelled") and not out.get("failed"):
+                    label = str(out.get("label") or "screenshot")
+                    head = f"[{label}] "
+                    if out.get("vision"):
+                        head += f"(vision: {out.get('model') or 'model'})\n"
+                    elif out.get("status") == "Vision model unavailable":
+                        head += "(vision model unavailable, OCR text)\n"
+                    if out.get("kept_path"):
+                        head += f"Saved copy: {out['kept_path']}\n"
+                    text = head + text
+                if text:
+                    self._append_local("SCREEN", text)
+                status = str((out or {}).get("status") or "Ready")
+                self.set_status(status if status in (
+                    "Ready", "Analysis complete",
+                    "Vision model unavailable", "Capture failed",
+                ) else "Ready")
+                if out and out.get("failed"):
+                    self.error_label.setText(text)
+                    self.error_label.setVisible(bool(text))
+
+            # The menu/preview must run on the GUI thread. Run it now;
+            # capture itself is one quick grab, analysis may take time.
+            work()
         except Exception as error:
-            self._screen_done(
-                f"I could not read the screen. {error} "
-                "No vision model is available, so JARVIS cannot "
-                "understand pictures, only readable text."
+            self.error_label.setText(
+                f"I could not read the screen. {error}"
             )
+            self.error_label.setVisible(True)
+            self.set_status("Capture failed")
 
-    def _screen_done(self, text):
-        # Runs in worker thread: post back through a timer on GUI thread.
+    def screen_followup(self, question):
+        """
+        Ask about the held screenshot (same picture, no new capture).
+        Returns True when a follow-up was sent. Runs the vision model
+        if loaded; else answers honestly that vision is unavailable
+        and re-reads OCR text. Never captures a new picture.
+        """
+        vision = getattr(self.service.assistant, "vision", None)
+        if vision is None or not vision.has_current:
+            return False
+        text_q = str(question or "").strip()
+        if not text_q:
+            return False
+        self.set_status("Analysing image…")
+
+        def work():
+            try:
+                model_id, _status = vision.resolve_model()
+                if model_id:
+                    answer = vision.client.analyse(
+                        vision._current["path"],
+                        question=text_q, model=model_id,
+                    )
+                    self._screen_done(answer, "Analysis complete")
+                    return
+                # No vision: honest text, keep OCR as the fallback.
+                note = vision.unavailable_text()
+                self._screen_done(
+                    note + "\n\nAsk again after loading a vision "
+                    "model in LM Studio. No new picture was taken.",
+                    "Vision model unavailable",
+                )
+            except Exception as error:
+                self._screen_done(
+                    f"I could not analyse that picture again. {error}",
+                    "Capture failed",
+                )
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def _screen_done(self, text, status="Ready"):
         def show():
             self._append_local("SCREEN", text)
-            self.set_status("Ready")
+            self.set_status(str(status or "Ready"))
 
         QTimer.singleShot(0, show)
 

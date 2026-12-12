@@ -202,7 +202,7 @@ class ScreenToolTests(unittest.TestCase):
 
     def test_all_tools_registered(self):
         self.assertEqual(set(self.tools["registry"].names()), set(TOOL_NAMES))
-        self.assertEqual(len(self.tools["registry"]), 5)
+        self.assertEqual(len(self.tools["registry"]), 8)
 
     def test_categories_and_permissions(self):
         registry = self.tools["registry"]
@@ -235,7 +235,7 @@ class ScreenToolTests(unittest.TestCase):
 
     def test_openai_tool_list(self):
         self.assertEqual(
-            len(self.tools["registry"].openai_tools()), 5
+            len(self.tools["registry"].openai_tools()), 8
         )
 
     # ------------------------------------------------------------------
