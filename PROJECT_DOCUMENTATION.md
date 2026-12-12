@@ -812,6 +812,14 @@ The roadmap below describes a sensible direction for development. It is not a cl
 - Keep memory storage separate from the LLM client.
 - Test persistence across application restarts.
 
+### Integrations (added)
+
+- Weather (Open-Meteo, no API key): current weather and forecast tools.
+- News (public RSS feeds, no API key): headlines by category.
+- Local calendar (localcalendar/, memory/calendar.json): list, add and
+  delete events by chat or voice. No account and no cloud. Google
+  Calendar sync is not done; it needs an account key from the user.
+
 ### Stage 5 — Make JARVIS extensible
 
 - Establish a clear tool/plugin interface.

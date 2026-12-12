@@ -343,6 +343,8 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Local LLM integration
 - [x] Computer automation
 - [x] Persistent memory
+- [x] Weather and news integration (no API key)
+- [x] Local calendar integration (local file, no account)
 - [ ] Intelligent task planning
 - [x] Advanced security and permissions
 - [x] Desktop interface

@@ -48,19 +48,23 @@ from weather.toolset import build_weather_registry, looks_like_weather_request
 from tools.pipeline import ToolPipeline
 from tools.registry import ToolRegistry
 from weather.commands import WeatherController
+from localcalendar.commands import CalendarController
+from localcalendar.service import CalendarService
+from localcalendar.toolset import build_calendar_registry, looks_like_calendar_request
 from websearch.commands import WebController
 from websearch.service import WebSearchService
 from websearch.toolset import build_web_registry, looks_like_web_request
 
 
 def tools_gate(text):
-    """True when a sentence may need a computer, screen, file, weather or web tool."""
+    """True when a sentence may need a computer, screen, file, weather, web or calendar tool."""
 
     return (
         looks_like_control_request(text)
         or looks_like_weather_request(text)
         or looks_like_web_request(text)
         or looks_like_file_request(text)
+        or looks_like_calendar_request(text)
     )
 
 
@@ -128,6 +132,7 @@ class JARVIS:
         system=None,
         web=None,
         weather=None,
+        calendar=None,
         news=None,
         monitoring=None,
         tasks=None,
@@ -292,6 +297,14 @@ class JARVIS:
                     registry, service=self.weather_service
                 )
 
+            self.calendar_service = None
+
+            if Settings.CALENDAR_ENABLED:
+                self.calendar_service = CalendarService()
+                build_calendar_registry(
+                    registry, service=self.calendar_service
+                )
+
             if Settings.FILE_MANAGEMENT_ENABLED:
                 file_manager = getattr(
                     getattr(self, "files", None), "files", None
@@ -319,6 +332,7 @@ class JARVIS:
                 if Settings.COMPUTER_CONTROL_ENABLED
                 or Settings.SCREEN_CAPTURE_ENABLED
                 or Settings.WEATHER_ENABLED
+                or Settings.CALENDAR_ENABLED
                 or Settings.WEB_SEARCH_ENABLED
                 else None,
             )
@@ -340,6 +354,17 @@ class JARVIS:
             )
         else:
             self.control = None
+
+        if calendar is not None:
+            self.calendar = calendar
+        elif Settings.CALENDAR_ENABLED:
+            self.calendar = CalendarController(
+                service=getattr(self, "calendar_service", None)
+                or CalendarService(),
+                executor=getattr(self.tool_system, "executor", None),
+            )
+        else:
+            self.calendar = None
 
         if weather is not None:
             self.weather = weather
@@ -551,6 +576,13 @@ class JARVIS:
 
             if model_reply is not None:
                 return model_reply
+
+        # Calendar answers are built from the local calendar file only.
+        if getattr(self, "calendar", None) is not None:
+            calendar_reply = self.calendar.handle(message)
+
+            if calendar_reply is not None:
+                return calendar_reply
 
         # Weather and news answers are built from retrieved data only.
         if self.weather is not None:

@@ -45,6 +45,9 @@ TOOL_LABELS = {
     "fetch_webpage": "Reading a web page",
     "summarize_webpage": "Summarising a web page",
     "get_current_weather": "Reading current weather",
+    "list_calendar_events": "Reading your calendar",
+    "add_calendar_event": "Adding to your calendar",
+    "delete_calendar_event": "Deleting from your calendar",
     "get_weather_forecast": "Reading the forecast",
 }
 

@@ -682,3 +682,17 @@ class Settings:
 
     NEWS_SNIPPET_CHARS = 300
     NEWS_CONTEXT_MAX_CHARS = 6000
+
+
+    # ==========================================
+    # CALENDAR (LOCAL FILE, NO ACCOUNT)
+    # ==========================================
+
+    # Allow "what's on tomorrow", "add dentist tomorrow at 10 am" commands.
+    CALENDAR_ENABLED = True
+
+    # Local JSON file. Relative paths are from the project root.
+    CALENDAR_FILE = "memory/calendar.json"
+
+    # Most events shown in one list answer.
+    CALENDAR_MAX_LIST = 20
