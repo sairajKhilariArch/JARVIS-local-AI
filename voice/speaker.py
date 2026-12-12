@@ -150,6 +150,48 @@ class Speaker:
 
         return self.registry.set_choice(language, voice_id)
 
+    def preview_voice(self, language, voice_id, text=None):
+        """
+        Speak one sample with the given voice. The saved choice for the
+        language does not change. Returns True when audio was played.
+        """
+
+        code_language = _code(language)
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+        info = catalog.get(voice_id)
+
+        if code_language is None or info is None:
+            return False
+
+        if info.get("language") != code_language:
+            return False
+
+        path = info.get("path")
+
+        if not path or not Path(path).is_file():
+            return False
+
+        sample = str(text or "").strip() or {
+            "en": "Hello! I am JARVIS. This is my voice.",
+            "hi": "नमस्ते! मैं जार्विस हूँ। यह मेरी आवाज़ है।",
+            "mr": "नमस्कार! मी जार्विस आहे. हा माझा आवाज आहे.",
+        }.get(code_language, "Hello! I am JARVIS. This is my voice.")
+
+        try:
+            voice = self._voice(code_language, Path(path))
+            self._synthesise(voice, sample)
+        except Exception as error:
+            print(f"\nI could not preview that voice: {error}")
+            return False
+
+        try:
+            self._player(self.output_path)
+        except Exception as error:
+            print(f"\nI could not play the preview: {error}")
+            return False
+
+        return True
+
     def _synthesise(self, voice, text):
 
         self.output_path.parent.mkdir(parents=True, exist_ok=True)

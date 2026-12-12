@@ -102,6 +102,32 @@ class VoiceRegistry:
 
         return self.choices.get(code) if code else None
 
+    def voice_for_file(self, filename):
+        """The catalog id whose model file has this exact name, or None."""
+
+        stem = Path(str(filename))
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+
+        for voice_id, info in catalog.items():
+            path = info.get("path")
+            if path and Path(path).name == stem.name:
+                return voice_id
+
+        return None
+
+    def installed_voices(self):
+        """Every catalog voice with a real file, in catalog order."""
+
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+        installed = {}
+
+        for voice_id, info in catalog.items():
+            path = info.get("path")
+            if path and Path(path).is_file():
+                installed[voice_id] = info
+
+        return installed
+
     def exists(self, language):
         path = self.path_for(language)
 

@@ -111,33 +111,52 @@ class Settings:
     #   en: lessac (default), hfc_female
     #   hi: pratham (default), priyamvada
     #   mr: google (the only Marathi voice in the Piper catalog)
+    # "default": True marks the voice JARVIS uses before the user picks
+    # another one. "gender" is shown in Settings when the catalog knows it.
     PIPER_VOICES = {
         "en:lessac": {
-            "label": "English \u2014 Lessac (default)",
+            "label": "English \u2014 Lessac",
+            "name": "Lessac",
+            "gender": "Male",
+            "default": True,
             "language": "en",
             "path": PIPER_MODEL_PATH,
         },
         "en:hfc_female": {
             "label": "English \u2014 HFC Female",
+            "name": "HFC Female",
+            "gender": "Female",
             "language": "en",
             "path": PROJECT_ROOT / "models" / "piper" / "en_US-hfc_female-medium.onnx",
         },
         "hi:pratham": {
-            "label": "Hindi \u2014 Pratham (default)",
+            "label": "Hindi \u2014 Pratham",
+            "name": "Pratham",
+            "gender": "Male",
+            "default": True,
             "language": "hi",
             "path": PROJECT_ROOT / "models" / "piper" / "hi_IN-pratham-medium.onnx",
         },
         "hi:priyamvada": {
             "label": "Hindi \u2014 Priyamvada",
+            "name": "Priyamvada",
+            "gender": "Female",
             "language": "hi",
             "path": PROJECT_ROOT / "models" / "piper" / "hi_IN-priyamvada-medium.onnx",
         },
         "mr:google": {
-            "label": "Marathi \u2014 Google (default)",
+            "label": "Marathi \u2014 Google",
+            "name": "Google",
+            "gender": "",
+            "default": True,
             "language": "mr",
             "path": PROJECT_ROOT / "models" / "piper" / "mr_IN-google-medium.onnx",
         },
     }
+
+    # Where a new Piper voice can be downloaded. Settings > Voice shows
+    # this link and copies an exact command. Nothing downloads by itself.
+    PIPER_VOICE_SOURCE = "https://huggingface.co/rhasspy/piper-voices"
 
     # Voice id for each language. Settings > Voice writes here.
     PIPER_VOICE_CHOICES = {

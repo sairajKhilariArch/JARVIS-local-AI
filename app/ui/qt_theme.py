@@ -13,134 +13,139 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 
+# One design system. Same colour meaning in every theme.
+# Dark = new default. Light keeps the same meanings on a light base.
+# Functional colours stay the same in both.
+
+_DARK = {
+    "name": "Studio dark",
+    "background": "#111827",
+    "sidebar": "#182235",
+    "panel": "#202E45",
+    "panel_alt": "#293B55",
+    "card": "#202E45",
+    "card_hover": "#293B55",
+    "elevated": "#293B55",
+    "border": "#42536C",
+    "border_soft": "#33445E",
+    "text": "#F1F5F9",
+    "muted": "#A8B5C7",
+    "subtle": "#7E90A8",
+    "accent": "#F5C842",
+    "accent_dark": "#B78A12",
+    "accent_soft": "#3D3212",
+    "accent_dim": "#8A6D1F",
+    "success": "#22C55E",
+    "info": "#38BDF8",
+    "warning": "#F59E0B",
+    "error": "#EF4444",
+    "danger": "#EF4444",
+    "ai": "#A78BFA",
+    "ai_soft": "#342E52",
+    "user": "#F5C842",
+    "assistant": "#A78BFA",
+    "selection": "#26365A",
+    "on_accent": "#111827",
+    "on_success": "#052E16",
+    "on_danger": "#FFFFFF",
+    "on_ai": "#1E1840",
+    "primary_text": "#111827",
+    "secondary": "#42536C",
+    "error_bg": "#3A1D22",
+    "error_border": "#7F2D33",
+    "error_text": "#FECACA",
+    "code_keyword": "#7EE787",
+    "code_string": "#F5C842",
+    "code_number": "#FF9F68",
+    "code_comment": "#8AA0B8",
+    "focus": "#38BDF8",
+}
+
+_LIGHT = {
+    "name": "Light",
+    "background": "#F1F5F9",
+    "sidebar": "#E2E8F0",
+    "panel": "#FFFFFF",
+    "panel_alt": "#E8EEF5",
+    "card": "#FFFFFF",
+    "card_hover": "#E8EEF5",
+    "elevated": "#FFFFFF",
+    "border": "#94A3B8",
+    "border_soft": "#CBD5E1",
+    "text": "#172231",
+    "muted": "#475569",
+    "subtle": "#64748B",
+    "accent": "#B78A12",
+    "accent_dark": "#8A6D1F",
+    "accent_soft": "#FEF3C7",
+    "accent_dim": "#F5C842",
+    "success": "#16A34A",
+    "info": "#0284C7",
+    "warning": "#D97706",
+    "error": "#DC2626",
+    "danger": "#DC2626",
+    "ai": "#7C3AED",
+    "ai_soft": "#EDE9FE",
+    "user": "#B45309",
+    "assistant": "#7C3AED",
+    "selection": "#DBEAFE",
+    "on_accent": "#FFFFFF",
+    "on_success": "#FFFFFF",
+    "on_danger": "#FFFFFF",
+    "on_ai": "#FFFFFF",
+    "primary_text": "#FFFFFF",
+    "secondary": "#64748B",
+    "error_bg": "#FEF2F2",
+    "error_border": "#FECACA",
+    "error_text": "#7F1D1D",
+    "code_keyword": "#15803D",
+    "code_string": "#B45309",
+    "code_number": "#C2410C",
+    "code_comment": "#64748B",
+    "focus": "#0284C7",
+}
+
 PALETTES = {
-    "studio": {
-        "name": "Studio dark",
-        "background": "#24232b",
-        "sidebar": "#302e38",
-        "panel": "#2c2a34",
-        "panel_alt": "#302e38",
-        "card": "#393642",
-        "card_hover": "#43404e",
-        "border": "#514d5a",
-        "border_soft": "#3d3947",
-        "text": "#f5f3f7",
-        "muted": "#a8a4b0",
-        "subtle": "#8b8796",
-        "accent": "#f2c94c",
-        "accent_soft": "#4a3f1e",
-        "accent_dim": "#c9a227",
-        "user": "#f2c94c",
-        "assistant": "#f2c94c",
-        "success": "#43b581",
-        "warning": "#f2c94c",
-        "error": "#e05d5d",
-        "selection": "#4a4636",
-        "on_accent": "#24232b",
-        "primary_text": "#24232b",
-        "error_bg": "#3d2426",
-        "error_border": "#6b3a3d",
-        "error_text": "#f5d7d7",
-        "code_keyword": "#7ee787",
-        "code_string": "#f2c94c",
-        "code_number": "#ff9f68",
-        "code_comment": "#8b8796",
-    },
-    "light": {
-        "name": "Light",
-        "background": "#f6f7f9",
-        "sidebar": "#edf0f4",
-        "panel": "#ffffff",
-        "panel_alt": "#edf0f4",
-        "card": "#ffffff",
-        "card_hover": "#e6edf3",
-        "border": "#c3cedb",
-        "border_soft": "#dbe2ea",
-        "text": "#172231",
-        "muted": "#4f6076",
-        "subtle": "#66788d",
-        "accent": "#086a8c",
-        "accent_soft": "#d9e9f2",
-        "accent_dim": "#0b7fa5",
-        "user": "#1d4ed8",
-        "assistant": "#086a8c",
-        "success": "#15803d",
-        "warning": "#b45309",
-        "error": "#b91c1c",
-        "selection": "#d3e4f4",
-        "on_accent": "#ffffff",
-        "primary_text": "#ffffff",
-        "error_bg": "#fdecec",
-        "error_border": "#f0b4b4",
-        "error_text": "#7f1d1d",
-        "code_keyword": "#15803d",
-        "code_string": "#b45309",
-        "code_number": "#c2410c",
-        "code_comment": "#66788d",
-    },
+    "studio": _DARK,
+    "dark": _DARK,
+    "light": _LIGHT,
     "cyan": {
+        **_DARK,
         "name": "Midnight cyan",
-        "background": "#04070e",
-        "sidebar": "#070c16",
-        "panel": "#0a1220",
-        "panel_alt": "#0d1728",
-        "card": "#111c30",
-        "card_hover": "#16243c",
-        "border": "#1d2d46",
-        "border_soft": "#142136",
-        "text": "#eaf2ff",
-        "muted": "#8a9bb4",
-        "subtle": "#5f7189",
-        "accent": "#2fd8ff",
-        "accent_soft": "#0f3a4d",
-        "accent_dim": "#0f6f8c",
-        "user": "#8ab8ff",
-        "assistant": "#2fd8ff",
-        "success": "#3cdb95",
-        "warning": "#f4bc55",
-        "error": "#ff7186",
-        "selection": "#173a52",
-        "on_accent": "#04070e",
-        "primary_text": "#eaf2ff",
-        "error_bg": "#2a1118",
-        "error_border": "#5a2230",
-        "error_text": "#ffdde4",
-        "code_keyword": "#7ee787",
-        "code_string": "#f4bc55",
-        "code_number": "#ff9f68",
-        "code_comment": "#6f8ba8",
+        "background": "#0B1220",
+        "sidebar": "#111C30",
+        "panel": "#16243C",
+        "panel_alt": "#1E2F4D",
+        "card": "#16243C",
+        "card_hover": "#1E2F4D",
+        "elevated": "#1E2F4D",
+        "border": "#2E4A6B",
+        "border_soft": "#23405E",
+        "accent": "#38BDF8",
+        "accent_soft": "#0F2F3D",
+        "accent_dim": "#0369A1",
+        "assistant": "#38BDF8",
+        "user": "#38BDF8",
+        "selection": "#173A52",
     },
     "blue": {
+        **_DARK,
         "name": "Electric blue",
-        "background": "#04060d",
-        "sidebar": "#070b16",
-        "panel": "#0a1022",
-        "panel_alt": "#0d1530",
-        "card": "#111b39",
-        "card_hover": "#17244a",
-        "border": "#1e2d54",
-        "border_soft": "#151f3a",
-        "text": "#eaf0ff",
-        "muted": "#8796bb",
-        "subtle": "#5d6c92",
-        "accent": "#5b8cff",
-        "accent_soft": "#16234d",
-        "accent_dim": "#2f4f9e",
-        "user": "#a9c2ff",
-        "assistant": "#5b8cff",
-        "success": "#3cdb95",
-        "warning": "#f4bc55",
-        "error": "#ff7186",
-        "selection": "#1b2b58",
-        "on_accent": "#04060d",
-        "primary_text": "#eaf0ff",
-        "error_bg": "#2a1118",
-        "error_border": "#5a2230",
-        "error_text": "#ffdde4",
-        "code_keyword": "#9ee7a8",
-        "code_string": "#f4bc55",
-        "code_number": "#ffb86b",
-        "code_comment": "#7f92b8",
+        "background": "#0D1526",
+        "sidebar": "#141F38",
+        "panel": "#1B2947",
+        "panel_alt": "#24365C",
+        "card": "#1B2947",
+        "card_hover": "#24365C",
+        "elevated": "#24365C",
+        "border": "#35507C",
+        "border_soft": "#2A4066",
+        "accent": "#60A5FA",
+        "accent_soft": "#1E2A4A",
+        "accent_dim": "#2563EB",
+        "assistant": "#60A5FA",
+        "user": "#60A5FA",
+        "selection": "#1B2B58",
     },
 }
 
@@ -284,27 +289,48 @@ QFrame#activityPanel {
     background: $panel;
     border: none;
 }
-QFrame#activityRail {
-    background: $sidebar;
-    border: none;
+QFrame#sidebar {
     border-right: 1px solid $border_soft;
 }
-QPushButton#railButton {
+QPushButton#navButton, QPushButton#navLabel {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 8px;
     color: $muted;
+    text-align: left;
+}
+QPushButton#navButton {
     font-size: 15px;
     padding: 4px;
+    text-align: center;
 }
-QPushButton#railButton:hover {
+QPushButton#navLabel {
+    font-size: 12px;
+    padding: 4px 8px;
+}
+QPushButton#navButton:hover, QPushButton#navLabel:hover {
     background: $panel_alt;
     color: $text;
 }
-QPushButton#railButton:checked {
-    background: $accent_soft;
-    border: 1px solid $accent_dim;
-    color: $accent;
+QPushButton#navButton:checked, QPushButton#navLabel:checked {
+    background: $selection;
+    border: 1px solid $info;
+    color: $text;
+    font-weight: bold;
+}
+QPushButton#navButton:focus, QPushButton#navLabel:focus {
+    border: 2px solid $focus;
+}
+QPushButton#sidebarCollapse {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: $muted;
+    font-size: 14px;
+}
+QPushButton#sidebarCollapse:hover {
+    background: $panel_alt;
+    color: $text;
 }
 QFrame#statusBar {
     background: $sidebar;
@@ -344,6 +370,21 @@ QPlainTextEdit#codeEditor {
     padding: 8px 10px;
     selection-background-color: $selection;
     selection-color: $text;
+}
+QPlainTextEdit#gitStatus, QPlainTextEdit#codeAiReply {
+    background: $panel;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    padding: 6px 8px;
+    selection-background-color: $selection;
+    selection-color: $text;
+}
+QStackedWidget#workspacePages {
+    background: $background;
+}
+QWidget#lineNumberArea {
+    background: $panel_alt;
+    color: $subtle;
 }
 QPlainTextEdit#terminalView {
     background: $background;
@@ -480,7 +521,7 @@ QLabel#activityNow {
     font-weight: bold;
 }
 QPushButton {
-    background: $panel_alt;
+    background: $elevated;
     color: $text;
     border: 1px solid $border;
     border-radius: 8px;
@@ -488,10 +529,13 @@ QPushButton {
 }
 QPushButton:hover {
     background: $card_hover;
-    border: 1px solid $accent_dim;
+    border: 1px solid $info;
 }
 QPushButton:pressed {
-    background: $accent_dim;
+    background: $selection;
+}
+QPushButton:focus {
+    border: 2px solid $focus;
 }
 QPushButton:disabled {
     color: $subtle;
@@ -499,20 +543,61 @@ QPushButton:disabled {
     border: 1px solid $border_soft;
 }
 QPushButton#primary {
-    background: $accent_dim;
+    background: $accent;
     color: $primary_text;
-    border: 1px solid $accent_dim;
+    border: 1px solid $accent_dark;
     font-weight: bold;
 }
 QPushButton#primary:hover {
-    background: $accent;
-    border: 1px solid $accent;
+    background: $accent_dim;
+    border: 1px solid $accent_dark;
+}
+QPushButton#primary:pressed {
+    background: $accent_dark;
+    color: $on_accent;
+}
+QPushButton#secondary {
+    background: $secondary;
+    color: $text;
+    border: 1px solid $border;
+    font-weight: bold;
+}
+QPushButton#secondary:hover {
+    background: $elevated;
+    border: 1px solid $info;
+}
+QPushButton#success {
+    background: $success;
+    color: $on_success;
+    border: 1px solid $success;
+    font-weight: bold;
+}
+QPushButton#success:hover {
+    background: $success;
+    border: 1px solid $text;
+}
+QPushButton#aiAction {
+    background: $ai;
+    color: $on_ai;
+    border: 1px solid $ai;
+    font-weight: bold;
+}
+QPushButton#aiAction:hover {
+    background: $ai;
+    border: 1px solid $text;
 }
 QPushButton#danger {
-    background: $error;
-    color: $on_accent;
-    border: 1px solid $error;
+    background: $danger;
+    color: $on_danger;
+    border: 1px solid $danger;
     font-weight: bold;
+}
+QPushButton#danger:hover {
+    background: $danger;
+    border: 2px solid $text;
+}
+QPushButton#danger:pressed {
+    background: $error;
 }
 QPushButton#ghost {
     background: transparent;
@@ -613,7 +698,10 @@ QLineEdit, QPlainTextEdit {
     selection-color: $text;
 }
 QLineEdit:focus, QPlainTextEdit:focus {
-    border: 1px solid $accent;
+    border: 2px solid $focus;
+}
+QComboBox:focus {
+    border: 2px solid $focus;
 }
 QLineEdit:disabled, QPlainTextEdit:disabled {
     color: $subtle;
@@ -688,6 +776,46 @@ QCheckBox::indicator:checked {
     background: $accent;
     border: 1px solid $accent;
 }
+QCheckBox#switch {
+    spacing: 0px;
+}
+QCheckBox#switch::indicator {
+    width: 38px;
+    height: 20px;
+    border-radius: 10px;
+    border: 1px solid $border;
+    background: $secondary;
+}
+QCheckBox#switch::indicator:unchecked {
+    background: $secondary;
+    border: 1px solid $border;
+}
+QCheckBox#switch::indicator:checked {
+    background: $success;
+    border: 1px solid $success;
+}
+QCheckBox#switch::indicator:hover {
+    border: 2px solid $info;
+}
+QCheckBox#switch::indicator:focus {
+    border: 2px solid $focus;
+}
+QCheckBox#switch::indicator:disabled {
+    background: $panel;
+    border: 1px solid $border_soft;
+}
+QLabel#switchState {
+    color: $muted;
+    font-weight: bold;
+    min-width: 28px;
+}
+QLabel#settingTitle {
+    color: $text;
+    font-weight: bold;
+}
+QLabel#settingNote {
+    color: $subtle;
+}
 QComboBox {
     background: $panel;
     color: $text;
@@ -697,8 +825,16 @@ QComboBox {
     min-width: 140px;
 }
 QComboBox::drop-down {
-    width: 22px;
+    width: 24px;
     border: none;
+}
+QComboBox::down-arrow {
+    width: 10px;
+    height: 10px;
+}
+QComboBox QAbstractItemView::item:selected {
+    background: $selection;
+    color: $text;
 }
 QComboBox QAbstractItemView {
     background: $panel;

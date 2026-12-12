@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 from pathlib import Path
 
 from app.ui import qt_theme
+from app.ui.design_system import PAGE_ICONS, Switch, SwitchRow, icon
 from app.ui.prefs import VOICE_MODES
 from app.ui.services import probe_lmstudio
 from computer_control.folder_access import FolderAccessError
@@ -55,12 +56,12 @@ LANGUAGES = {
 }
 
 PAGES = (
-    ("general", "General", "⚙"),
-    ("ai", "AI Models", "✦"),
-    ("voice", "Voice", "●"),
-    ("computer", "Computer", "⌘"),
-    ("access", "Access", "🔒"),
-    ("about", "About", "ℹ"),
+    ("general", "General", "settings"),
+    ("ai", "AI Models", "bot"),
+    ("voice", "Voice", "mic"),
+    ("computer", "Computer", "monitor"),
+    ("access", "Access", "shield-check"),
+    ("about", "About", "info"),
 )
 
 
@@ -233,8 +234,9 @@ class QtSettingsDialog(QDialog):
         nav.setObjectName("history")
         nav.setFixedWidth(190)
         nav.setWordWrap(True)
-        for key, label, icon in PAGES:
-            item = QListWidgetItem(f"{icon}   {label}")
+        for key, label, icon_name in PAGES:
+            item = QListWidgetItem(label)
+            item.setIcon(icon(icon_name, self.colors, 18))
             item.setData(Qt.ItemDataRole.UserRole, key)
             nav.addItem(item)
         nav.currentItemChanged.connect(self._show_page)
@@ -317,7 +319,11 @@ class QtSettingsDialog(QDialog):
         return row
 
     def _check(self, parent, label, description, checkbox):
-        self._row(parent, label, description, checkbox)
+        # checkbox is a Switch (subclass of QCheckBox). Row shows On/Off text.
+        if isinstance(checkbox, Switch):
+            parent.addWidget(SwitchRow(label, description, checkbox))
+        else:
+            self._row(parent, label, description, checkbox)
 
     def _combo(self, parent, values, current, command, width=260):
         box = QComboBox()
@@ -354,7 +360,7 @@ class QtSettingsDialog(QDialog):
         )
         self.theme_box.setCurrentIndex(index)
 
-        self.animation_var = QCheckBox("Smooth animations")
+        self.animation_var = Switch("Smooth animations")
         self.animation_var.setChecked(bool(self.app.prefs.get("animations", True)))
         self.animation_var.toggled.connect(self._animation_changed)
         self._check(
@@ -396,19 +402,19 @@ class QtSettingsDialog(QDialog):
             "Choose how the window opens. Saved for the next start.",
         )
 
-        self.sidebar_var = QCheckBox(
-            "Show the conversation sidebar"
+        self.sidebar_var = Switch(
+            "Expand the sidebar (labels and conversations)"
         )
         self.sidebar_var.setChecked(bool(self.app.prefs.get("sidebar", True)))
         self.sidebar_var.toggled.connect(self._sidebar_changed)
         self._check(
             layout_page,
             "Conversation sidebar",
-            "Hide it for a wider chat area.",
+            "Collapse it to icons for a wider chat area.",
             self.sidebar_var,
         )
 
-        self.panel_var = QCheckBox("Show the activity panel")
+        self.panel_var = Switch("Show the activity panel")
         self.panel_var.setChecked(bool(self.app.prefs.get("right_panel", True)))
         self.panel_var.toggled.connect(self._panel_changed)
         self._check(
@@ -610,7 +616,7 @@ class QtSettingsDialog(QDialog):
             )
             row.layout().addWidget(box, 0, Qt.AlignmentFlag.AlignLeft)
             self.voice_boxes[code] = box
-        self.wake_var = QCheckBox("Listen for “Hey Jarvis”")
+        self.wake_var = Switch("Listen for “Hey Jarvis”")
         self.wake_var.setChecked(bool(self.app.prefs.get("wake_word")))
         self.wake_var.toggled.connect(self._wake_changed)
         self._check(
@@ -634,7 +640,7 @@ class QtSettingsDialog(QDialog):
             "Changes to the two permission switches apply after a restart.",
         )
 
-        self.control_var = QCheckBox("Allow computer control")
+        self.control_var = Switch("Allow computer control")
         self.control_var.setChecked(bool(Settings.COMPUTER_CONTROL_ENABLED))
         self.control_var.toggled.connect(self._control_changed)
         self._check(
@@ -644,7 +650,7 @@ class QtSettingsDialog(QDialog):
             self.control_var,
         )
 
-        self.screen_var = QCheckBox("Allow screen reading")
+        self.screen_var = Switch("Allow screen reading")
         self.screen_var.setChecked(bool(Settings.SCREEN_CAPTURE_ENABLED))
         self.screen_var.toggled.connect(self._screen_changed)
         self._check(
@@ -655,7 +661,7 @@ class QtSettingsDialog(QDialog):
             self.screen_var,
         )
 
-        self.confirm_var = QCheckBox("Ask before a risky action")
+        self.confirm_var = Switch("Ask before a risky action")
         self.confirm_var.setChecked(bool(Settings.TOOL_CONFIRM_DESTRUCTIVE))
         self.confirm_var.toggled.connect(self._confirm_changed)
         self._check(
@@ -767,9 +773,9 @@ class QtSettingsDialog(QDialog):
         options_layout.setContentsMargins(0, 0, 0, 0)
         options_layout.setSpacing(16)
 
-        self.access_read_var = QCheckBox("Read files (list, open, search)")
+        self.access_read_var = Switch("Read files (list, open, search)")
         self.access_read_var.setChecked(True)
-        self.access_modify_var = QCheckBox("Change files (create, write, rename, move, copy)")
+        self.access_modify_var = Switch("Change files (create, write, rename, move, copy)")
         self.access_modify_var.setChecked(True)
         options_layout.addWidget(self.access_read_var)
         options_layout.addWidget(self.access_modify_var)
@@ -820,7 +826,7 @@ class QtSettingsDialog(QDialog):
             folder_item.setToolTip(f"{entry.name}\n{entry.path}")
             self.access_table.setItem(row, 0, folder_item)
 
-            read_check = QCheckBox()
+            read_check = Switch()
             read_check.setToolTip(
                 "Allow JARVIS to list, open and read files in this folder"
             )
@@ -832,7 +838,7 @@ class QtSettingsDialog(QDialog):
             )
             self.access_table.setCellWidget(row, 1, read_check)
 
-            modify_check = QCheckBox()
+            modify_check = Switch()
             modify_check.setToolTip(
                 "Allow JARVIS to create, write, rename, move or copy files "
                 "in this folder"

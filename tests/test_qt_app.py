@@ -294,9 +294,8 @@ class QtWindowTests(unittest.TestCase):
 
         self.assertEqual(self.prefs.get("workspace_mode"), "Code")
         self.assertEqual(self.prefs.get("prompt_mode"), "Plan")
-        self.assertTrue(self.window._workspace_buttons["Code"].isChecked())
+        self.assertEqual(self.window.pages.currentIndex(), 1)
         self.assertTrue(self.window._prompt_buttons["Plan"].isChecked())
-        self.assertIn("code", self.window.input.placeholderText().lower())
 
     def test_local_model_selector_changes_the_model(self):
         original = Settings.LLM_MODEL
@@ -337,8 +336,8 @@ class QtWindowTests(unittest.TestCase):
 
     def test_studio_dark_is_the_default_theme(self):
         self.assertEqual(self.window.colors["name"], "Studio dark")
-        self.assertEqual(self.window.colors["background"], "#24232b")
-        self.assertEqual(self.window.colors["accent"], "#f2c94c")
+        self.assertEqual(self.window.colors["background"], "#111827")
+        self.assertEqual(self.window.colors["accent"], "#F5C842")
         self.assertFalse(hasattr(self.window, "_project_buttons"))
 
         from PySide6.QtWidgets import QLabel
@@ -358,11 +357,14 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(self.window.colors["name"], "Electric blue")
 
         self.window.toggle_sidebar()
-        self.assertFalse(self.window.sidebar.isVisible())
+        self.assertTrue(self.window.sidebar.isVisible())
+        self.assertTrue(self.window._sidebar_collapsed)
         self.assertFalse(self.prefs.get("sidebar"))
+        self.assertLessEqual(self.window.sidebar.width(), 80)
 
         self.window.toggle_sidebar()
         self.assertTrue(self.window.sidebar.isVisible())
+        self.assertFalse(self.window._sidebar_collapsed)
 
         self.window.toggle_right_panel()
         self.assertFalse(self.window.activity_panel.isVisible())
@@ -510,13 +512,153 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(self.window._voice_listening)
         self.assertIn("Hey Jarvis", self.window.activity_var.text())
 
-    def test_studio_rail_and_status_bar_exist(self):
-        self.assertTrue(hasattr(self.window, "rail"))
+    def test_studio_nav_and_status_bar_exist(self):
+        self.assertFalse(hasattr(self.window, "rail"))
         self.assertTrue(hasattr(self.window, "status_model"))
-        self.assertTrue(hasattr(self.window, "_rail_buttons"))
-        self.assertIn("files", self.window._rail_buttons)
-        self.assertIn("terminal", self.window._rail_buttons)
-        self.assertIn("settings", self.window._rail_buttons)
+        self.assertTrue(hasattr(self.window, "_nav_buttons"))
+        labels = {"home": "Home", "chat": "Chat", "code": "Code Studio",
+                  "tasks": "Tasks", "memory": "Memory",
+                  "tools": "Tools & Skills", "terminal": "Terminal",
+                  "settings": "Settings", "help": "Help & Guide"}
+        for key, text in labels.items():
+            self.assertIn(key, self.window._nav_buttons)
+            self.assertIn(key, self.window._nav_labels)
+            self.assertEqual(self.window._nav_labels[key].text(), text)
+
+    def test_nav_files_and_code_open_code_view(self):
+        self.assertEqual(self.window.pages.count(), 2)
+        self.assertIs(self.window.pages.widget(0), self.window.chat_page)
+        self.assertIs(self.window.pages.widget(1), self.window.code_studio)
+        self.window._activate_nav("code")
+        self.assertEqual(self.window.pages.currentIndex(), 1)
+        self.assertEqual(self.window._nav_section, "code")
+        self.window._activate_nav("chat")
+        self.assertEqual(self.window.pages.currentIndex(), 0)
+        self.assertFalse(self.window.code_studio.isVisible())
+        self.assertTrue(self.window.chat_page.isVisible())
+        self.window._activate_nav("terminal")
+        self.assertEqual(self.window.pages.currentIndex(), 1)
+
+    def test_chat_page_has_no_code_controls_and_code_page_has_all(self):
+        from PySide6.QtWidgets import QPushButton
+
+        chat_texts = " ".join(
+            w.text() for w in self.window.chat_page.findChildren(QPushButton)
+        )
+        for bad in ("Save", "New file", "New folder", "Stage", "Commit",
+                    "Push", "Pull", "Find next"):
+            self.assertNotIn(bad, chat_texts)
+        self.window._activate_nav("code")
+        code_texts = " ".join(
+            w.text() for w in self.window.code_studio.findChildren(QPushButton)
+        )
+        for good in ("Save", "Save all", "New file", "New folder",
+                     "Refresh", "Stage all", "Commit", "Push", "Pull",
+                     "Ask", "Apply reply to file", "Find next",
+                     "Replace all"):
+            self.assertIn(good, code_texts)
+        readme = Path("README.md")
+        self.window._code_open_file(readme)
+        editor = self.window._editor_for(str(readme.resolve()) if readme.is_absolute() else str(readme))
+        if editor is None:
+            editor = self.window._editor_for(self.window._code_active)
+        from app.ui.qt_window import CodeEditor
+        self.assertIsInstance(editor, CodeEditor)
+        self.window._activate_nav("chat")
+
+    def _remove_temp_file(self, name):
+        import gc
+
+        try:
+            self.window._code_close_tab(
+                self.window._code_open.index(name)
+            )
+        except Exception:
+            pass
+        gc.collect()
+        try:
+            Path(name).unlink(missing_ok=True)
+        except PermissionError:
+            pass
+
+    def test_code_save_all_and_find_replace(self):
+        import tempfile
+
+        self.window._activate_nav("code")
+        handle, name = tempfile.mkstemp(suffix=".txt", dir=".")
+        os.close(handle)
+        Path(name).write_text("alpha beta alpha", encoding="utf-8")
+        self.addCleanup(self._remove_temp_file, name)
+        self.window._code_open_file(Path(name))
+        path = self.window._code_active
+        editor = self.window._editor_for(path)
+        self.window.code_find.setText("alpha")
+        self.window.code_find_replace.setText("gamma")
+        self.window._code_replace_all()
+        self.assertEqual(editor.toPlainText(), "gamma beta gamma")
+        self.assertIn(path, self.window._code_dirty)
+        self.window._code_save_all()
+        self.assertEqual(Path(path).read_text(encoding="utf-8"), "gamma beta gamma")
+        self.assertNotIn(path, self.window._code_dirty)
+        self.window._activate_nav("chat")
+
+    def test_design_system_palette_and_icons(self):
+        from app.ui.design_system import NAV_ICONS, icon
+
+        self.assertEqual(self.window.colors["sidebar"], "#182235")
+        self.assertEqual(self.window.colors["panel"], "#202E45")
+        self.assertEqual(self.window.colors["text"], "#F1F5F9")
+        self.assertEqual(self.window.colors["muted"], "#A8B5C7")
+        self.assertEqual(self.window.colors["success"], "#22C55E")
+        self.assertEqual(self.window.colors["info"], "#38BDF8")
+        self.assertEqual(self.window.colors["ai"], "#A78BFA")
+        for key in ("home", "chat", "code", "tasks", "memory",
+                    "tools", "terminal", "settings", "help"):
+            self.assertIn(key, NAV_ICONS)
+            self.assertFalse(icon(NAV_ICONS[key], self.window.colors).isNull())
+        # light theme keeps the same meanings
+        from app.ui import qt_theme
+
+        light = qt_theme.palette("light")
+        self.assertEqual(light["success"], "#16A34A")
+        self.assertEqual(light["error"], "#DC2626")
+        sheet = qt_theme.stylesheet(light)
+        self.assertIn("QCheckBox#switch", sheet)
+        self.assertIn("QPushButton#aiAction", sheet)
+
+    def test_settings_switches_show_on_off(self):
+        dialog = QtSettingsDialog(self.window)
+        dialog.show()
+        QApplication.processEvents()
+        from app.ui.design_system import Switch
+
+        switches = dialog.findChildren(Switch)
+        self.assertGreaterEqual(len(switches), 7)
+        for sw in switches:
+            self.assertIn(sw.state_label(), ("On", "Off"))
+            self.assertEqual(
+                sw.toolTip(), "On" if sw.isChecked() else "Off"
+            )
+        before = dialog.animation_var.isChecked()
+        dialog.animation_var.setChecked(not before)
+        QApplication.processEvents()
+        self.assertEqual(
+            dialog.animation_var.state_label(),
+            "On" if dialog.animation_var.isChecked() else "Off",
+        )
+        dialog.close()
+
+    def test_sidebar_collapse_hides_labels_keeps_icons(self):
+        self.window.toggle_sidebar()
+        QApplication.processEvents()
+        for label in self.window._nav_labels.values():
+            self.assertFalse(label.isVisible())
+        for button in self.window._nav_buttons.values():
+            self.assertTrue(button.toolTip())
+        self.window.toggle_sidebar()
+        QApplication.processEvents()
+        for label in self.window._nav_labels.values():
+            self.assertTrue(label.isVisible())
 
     def test_studio_context_tabs_exist(self):
         keys = set(self.window._context_tabs)

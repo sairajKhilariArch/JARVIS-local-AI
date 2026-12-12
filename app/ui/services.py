@@ -577,6 +577,35 @@ class VoiceService:
         except Exception:
             return False
 
+    def preview_voice(self, language, voice_id):
+        """Play one sample with a voice. The saved choice is not changed."""
+
+        speaker = self._speaker
+
+        if speaker is None or not hasattr(speaker, "preview_voice"):
+            speaker = self._get_speaker()
+
+        if speaker is None or not hasattr(speaker, "preview_voice"):
+            return False
+
+        done = threading.Event()
+        result = {"ok": False}
+
+        def work():
+            try:
+                result["ok"] = bool(
+                    speaker.preview_voice(language, voice_id)
+                )
+            except Exception:
+                result["ok"] = False
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+
+        return result, done
+
     def speak(self, text, language=None):
         """Speak one reply in the background. Returns False when busy."""
 

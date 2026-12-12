@@ -25,7 +25,7 @@ DEFAULTS = {
     "sidebar": True,
     "right_panel": True,
     "workspace_mode": "Chat",
-    "rail_section": "chat",
+    "nav_section": "chat",
     "context_tab": "task",
     "prompt_mode": "Build",
     "onboard_message": False,
