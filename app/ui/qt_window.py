@@ -1451,91 +1451,8 @@ class QtJarvisWindow(QMainWindow):
             now_layout.addWidget(_row)
         layout.addWidget(now)
 
-        # Hidden: the section moved to the top-bar Details page.
-        self._more_button = QPushButton("More details  \u2304")
-        self._more_button.setObjectName("ghost")
-        self._more_button.setToolTip("Show model, run log and facts")
-        self._more_button.clicked.connect(self._toggle_more_details)
-        self._more_button.setVisible(False)
-        layout.addWidget(self._more_button)
-
-        details = QFrame()
-        details.setObjectName("section")
-        self._details_card = details
-        details_layout = QVBoxLayout(details)
-        details_layout.setContentsMargins(12, 10, 12, 12)
-        details_layout.setSpacing(7)
-
-        details_title = QLabel("LIVE DATA")
-        details_title.setFont(fonts["tiny"])
-        details_title.setStyleSheet(f"color:{colors['subtle']};")
-        details_layout.addWidget(details_title)
-
-        self.detail_labels = {}
-
-        for key, label, initial in (
-            ("model", "Model", "Checking…"),
-            ("microphone", "Microphone", "Checking…"),
-            ("voice_mode", "Replies", "Text + voice"),
-            ("messages", "Messages", "0"),
-        ):
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(8)
-            name = QLabel(label)
-            name.setFont(fonts["tiny"])
-            name.setStyleSheet(f"color:{colors['subtle']};")
-            value = QLabel(initial)
-            value.setFont(fonts["tiny"])
-            value.setStyleSheet(f"color:{colors['text']};")
-            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            value.setWordWrap(False)
-            row_layout.addWidget(name)
-            row_layout.addWidget(value, 1)
-            details_layout.addWidget(row)
-            self.detail_labels[key] = value
-
-        self.last_action = QLabel("Last action: none yet.")
-        self.last_action.setFont(fonts["tiny"])
-        self.last_action.setWordWrap(True)
-        self.last_action.setStyleSheet(f"color:{colors['muted']};")
-        details_layout.addWidget(self.last_action)
-
-        layout.addWidget(details)
-
-        run = QFrame()
-        self._run_card = run
-        run.setObjectName("section")
-        run_layout = QVBoxLayout(run)
-        run_layout.setContentsMargins(12, 10, 12, 11)
-        run_layout.setSpacing(5)
-
-        run_header = QWidget()
-        run_header_layout = QHBoxLayout(run_header)
-        run_header_layout.setContentsMargins(0, 0, 0, 0)
-        run_title = QLabel("RUN LOG")
-        run_title.setFont(fonts["tiny"])
-        run_title.setStyleSheet(f"color:{colors['subtle']};")
-        self.run_summary = QLabel("No actions")
-        self.run_summary.setFont(fonts["tiny"])
-        self.run_summary.setStyleSheet(f"color:{colors['muted']};")
-        run_header_layout.addWidget(run_title)
-        run_header_layout.addStretch(1)
-        run_header_layout.addWidget(self.run_summary)
-        run_layout.addWidget(run_header)
-
-        self.run_files = QVBoxLayout()
-        self.run_files.setContentsMargins(0, 0, 0, 0)
-        self.run_files.setSpacing(3)
-        run_layout.addLayout(self.run_files)
-
-        self.run_checks = QVBoxLayout()
-        self.run_checks.setContentsMargins(0, 0, 0, 0)
-        self.run_checks.setSpacing(3)
-        run_layout.addLayout(self.run_checks)
-
-        layout.addWidget(run)
+        # Details-page widgets are built on the Details page itself.
+        self._build_details_cards()
 
         voice_controls = QFrame()
         voice_controls.setObjectName("section")
@@ -1583,16 +1500,6 @@ class QtJarvisWindow(QMainWindow):
         self.speaking_button.clicked.connect(self.stop_speaking)
         self.speaking_button.setVisible(False)
         layout.addWidget(self.speaking_button)
-
-        footer = QLabel(
-            "JARVIS can read your screen only when you ask. "
-            "Pictures are deleted after the text is read."
-        )
-        footer.setVisible(False)
-        footer.setFont(fonts["tiny"])
-        footer.setWordWrap(True)
-        footer.setStyleSheet(f"color:{colors['subtle']};")
-        layout.addWidget(footer, 1)
 
         self._build_context_panel()
         self._refresh_context_tabs()
@@ -3215,27 +3122,109 @@ class QtJarvisWindow(QMainWindow):
         else:
             self._open_details_page()
 
-    def _place_details_widgets(self):
-        """Move tabs + LIVE DATA + RUN LOG from the right bar to Details page.
+    def _build_details_cards(self):
+        """Build LIVE DATA and RUN LOG cards on the Details page.
 
-        The widgets keep every object name and signal, so all refreshers
-        (status labels, run log, context tabs) keep working unchanged.
+        Same widget names as before, so all status refreshers keep working.
+        """
+        colors = self.colors
+        fonts = self.fonts
+        layout = getattr(self, "_details_layout", None)
+        if layout is None:
+            return
+
+        details = QFrame()
+        details.setObjectName("section")
+        self._details_card = details
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(12, 10, 12, 12)
+        details_layout.setSpacing(7)
+
+        details_title = QLabel("LIVE DATA")
+        details_title.setFont(fonts["tiny"])
+        details_title.setStyleSheet(f"color:{colors['subtle']};")
+        details_layout.addWidget(details_title)
+
+        self.detail_labels = {}
+
+        for key, label, initial in (
+            ("model", "Model", "Checking\u2026"),
+            ("microphone", "Microphone", "Checking\u2026"),
+            ("voice_mode", "Replies", "Text + voice"),
+            ("messages", "Messages", "0"),
+        ):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+            name = QLabel(label)
+            name.setFont(fonts["tiny"])
+            name.setStyleSheet(f"color:{colors['subtle']};")
+            value = QLabel(initial)
+            value.setFont(fonts["tiny"])
+            value.setStyleSheet(f"color:{colors['text']};")
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setWordWrap(False)
+            row_layout.addWidget(name)
+            row_layout.addWidget(value, 1)
+            details_layout.addWidget(row)
+            self.detail_labels[key] = value
+
+        self.last_action = QLabel("Last action: none yet.")
+        self.last_action.setFont(fonts["tiny"])
+        self.last_action.setWordWrap(True)
+        self.last_action.setStyleSheet(f"color:{colors['muted']};")
+        details_layout.addWidget(self.last_action)
+
+        layout.addWidget(details)
+
+        run = QFrame()
+        self._run_card = run
+        run.setObjectName("section")
+        run_layout = QVBoxLayout(run)
+        run_layout.setContentsMargins(12, 10, 12, 11)
+        run_layout.setSpacing(5)
+
+        run_header = QWidget()
+        run_header_layout = QHBoxLayout(run_header)
+        run_header_layout.setContentsMargins(0, 0, 0, 0)
+        run_title = QLabel("RUN LOG")
+        run_title.setFont(fonts["tiny"])
+        run_title.setStyleSheet(f"color:{colors['subtle']};")
+        self.run_summary = QLabel("No actions")
+        self.run_summary.setFont(fonts["tiny"])
+        self.run_summary.setStyleSheet(f"color:{colors['muted']};")
+        run_header_layout.addWidget(run_title)
+        run_header_layout.addStretch(1)
+        run_header_layout.addWidget(self.run_summary)
+        run_layout.addWidget(run_header)
+
+        self.run_files = QVBoxLayout()
+        self.run_files.setContentsMargins(0, 0, 0, 0)
+        self.run_files.setSpacing(3)
+        run_layout.addLayout(self.run_files)
+
+        self.run_checks = QVBoxLayout()
+        self.run_checks.setContentsMargins(0, 0, 0, 0)
+        self.run_checks.setSpacing(3)
+        run_layout.addLayout(self.run_checks)
+
+        layout.addWidget(run)
+
+    def _place_details_widgets(self):
+        """Move the context tabs to the Details page.
+
+        LIVE DATA and RUN LOG are built there directly by
+        _build_details_cards(), so they need no move.
         """
         layout = getattr(self, "_details_layout", None)
         if layout is None:
             return
-        for attr in ("_context_tabs_card", "_details_card", "_run_card"):
-            widget = getattr(self, attr, None)
-            if widget is not None:
-                lay = widget.layout()
-                _ = lay  # cards keep their own inner layout
-                widget.setParent(self.details_page)
-                layout.addWidget(widget, 1 if attr == "_context_tabs_card" else 0)
-                widget.setVisible(True)
-        # Right bar keeps only NOW + VOICE. Hide old More button there.
-        more = getattr(self, "_more_button", None)
-        if more is not None:
-            more.setVisible(False)
+        tabs = getattr(self, "_context_tabs_card", None)
+        if tabs is not None:
+            tabs.setParent(self.details_page)
+            layout.insertWidget(1, tabs, 1)
+            tabs.setVisible(True)
 
     def _toggle_more_details(self):
         # Legacy name. The section now lives on the Details page.
