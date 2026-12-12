@@ -216,6 +216,20 @@ CORNER_WORDS = {
     "middle": "center",
 }
 
+DRAG = (
+    re.compile(
+        r"^drag\s+(?:the\s+|my\s+)?(?:mouse|pointer|cursor|"
+        r"mouse\s+pointer)\s+(?:to|into|at)\s+(?:the\s+)?"
+        r"(?:position|coordinates?|point)?\s*" + POINT + r"\s*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^drag\s+(?:to|towards?)\s+(?:the\s+)?"
+        r"(?:position|coordinates?|point)?\s*" + POINT + r"\s*$",
+        re.IGNORECASE,
+    ),
+)
+
 CLICK = (
     re.compile(
         r"^(?:(?P<button>left|right|middle)\s+)?"
@@ -488,6 +502,18 @@ def parse_control_command(text):
                 },
             }
 
+    for pattern in DRAG:
+        match = pattern.match(message)
+
+        if match is not None:
+            return {
+                "tool": "drag_mouse",
+                "arguments": {
+                    "x": int(match.group("x")),
+                    "y": int(match.group("y")),
+                },
+            }
+
     for pattern in CLICK:
         match = pattern.match(message)
 
@@ -685,6 +711,7 @@ UNIFIED_TOOLS = frozenset((
     "move_mouse",
     "move_mouse_to_corner",
     "click_mouse",
+    "drag_mouse",
     "scroll",
     "mouse_position",
     "screen_size",
@@ -1010,6 +1037,16 @@ class ControlController:
             x, y = self.mouse.point_for_corner(arguments.get("corner"))
 
             return "move_mouse", {"x": x, "y": y}
+
+        if name == "drag_mouse":
+            return (
+                "drag_mouse",
+                {
+                    "x": arguments.get("x"),
+                    "y": arguments.get("y"),
+                    "button": arguments.get("button") or "left",
+                },
+            )
 
         if name == "click_mouse":
             button = arguments.get("button") or "left"

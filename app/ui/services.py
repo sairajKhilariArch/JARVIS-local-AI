@@ -23,6 +23,7 @@ HISTORY_LIMIT = 40
 
 TOOL_LABELS = {
     "move_mouse": "Moving mouse",
+    "drag_mouse": "Dragging mouse",
     "click_mouse": "Clicking",
     "double_click": "Double-clicking",
     "right_click": "Right-clicking",
@@ -392,6 +393,7 @@ class VoiceService:
         self._recording = False
         self._speaking = False
         self._stop_event = threading.Event()
+        self._finish_event = threading.Event()
 
     # ------------------------------------------------------------------
 
@@ -447,6 +449,7 @@ class VoiceService:
 
             self._recording = True
             self._stop_event = threading.Event()
+            self._finish_event = threading.Event()
 
         self.events.put({"type": "recording", "on": True})
         thread = threading.Thread(
@@ -465,12 +468,31 @@ class VoiceService:
 
         return True
 
+    def send_recording(self):
+        """Finish the current recording and transcribe it.
+
+        The Stop button calls `stop_recording` and cancels. This method is
+        for the Send button: it keeps the speech collected so far.
+        """
+
+        with self._lock:
+            if not self._recording:
+                return False
+
+            self._finish_event.set()
+
+        self.events.put({"type": "activity", "text": "Transcribing"})
+
+        return True
+
     def _record_worker(self):
 
         try:
             recorder = self._get_recorder()
             saved = recorder.record(
-                self.recording_path, stop_event=self._stop_event
+                self.recording_path,
+                stop_event=self._stop_event,
+                finish_event=self._finish_event,
             )
         except Exception as error:
             self._finish_recording()
@@ -480,7 +502,7 @@ class VoiceService:
             })
             return
 
-        if self._stop_event.is_set():
+        if self._stop_event.is_set() and not self._finish_event.is_set():
             self._finish_recording()
             self.events.put({"type": "recording_cancelled"})
             return
@@ -526,6 +548,7 @@ class VoiceService:
     def _finish_recording(self):
         with self._lock:
             self._recording = False
+            self._finish_event.clear()
 
         self.events.put({"type": "recording", "on": False})
 

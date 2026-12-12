@@ -317,13 +317,19 @@ class FakeRecorder:
         self.calls = []
         self.block = block
 
-    def record(self, path=None, stop_event=None):
+    def record(self, path=None, stop_event=None, finish_event=None):
         self.calls.append(True)
 
         if self.block is not None:
             self.block.wait(2)
 
-        return not (stop_event is not None and stop_event.is_set())
+        cancelled = (
+            stop_event is not None
+            and stop_event.is_set()
+            and not (finish_event is not None and finish_event.is_set())
+        )
+
+        return not cancelled
 
 
 class FakeRecognizer:
@@ -399,6 +405,32 @@ class VoiceServiceTests(unittest.TestCase):
         voice.stop_recording()
         block.set()
 
+    def test_send_recording_transcribes_the_speech(self):
+        events = queue.Queue()
+
+        class FinishRecorder:
+            def record(
+                self, path=None, stop_event=None, finish_event=None
+            ):
+                finish_event.wait(2)
+                return True
+
+        voice = VoiceService(
+            events=events,
+            recorder=FinishRecorder(),
+            recognizer=FakeRecognizer("send this now"),
+            speaker=FakeSpeaker(),
+        )
+
+        self.assertTrue(voice.start_recording())
+        self.assertTrue(voice.send_recording())
+
+        speech = wait_for(events, "speech")
+
+        self.assertIsNotNone(speech)
+        self.assertEqual(speech["text"], "send this now")
+        self.assertFalse(voice.recording)
+
     def test_cancel_recording(self):
         events = queue.Queue()
         block = threading.Event()
@@ -422,7 +454,9 @@ class VoiceServiceTests(unittest.TestCase):
         events = queue.Queue()
 
         class BrokenRecorder:
-            def record(self, path=None, stop_event=None):
+            def record(
+                self, path=None, stop_event=None, finish_event=None
+            ):
                 raise OSError("no microphone")
 
         voice = VoiceService(

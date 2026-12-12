@@ -91,6 +91,7 @@ class ContinuousVoiceListener:
         self._paused = False
         self._resume_event = threading.Event()
         self._record_stop = threading.Event()
+        self._finish_event = threading.Event()
         self._stream_stopped = threading.Event()
         self._mode = "wake"
         self._state = "stopped"
@@ -226,6 +227,15 @@ class ContinuousVoiceListener:
         if wait:
             self._stream_stopped.wait(timeout=2.0)
 
+        return True
+
+    def finish_recording(self):
+        """Stop the current command and send the speech collected so far."""
+
+        if not self.running:
+            return False
+
+        self._finish_event.set()
         return True
 
     def resume(self):
@@ -402,6 +412,7 @@ class ContinuousVoiceListener:
     def _record_command(self, microphone):
 
         self._record_stop.clear()
+        self._finish_event.clear()
         self._emit_state(
             "listening",
             force=True,
@@ -413,6 +424,7 @@ class ContinuousVoiceListener:
                 microphone,
                 self.recording_path,
                 stop_event=self._record_stop,
+                finish_event=self._finish_event,
                 read_size=Settings.WAKE_CHUNK_SIZE,
             )
         except Exception as error:

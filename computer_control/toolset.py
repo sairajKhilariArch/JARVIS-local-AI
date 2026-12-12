@@ -12,6 +12,7 @@ Tools:
 - click_mouse(button)
 - double_click(button)
 - right_click()
+- drag_mouse(x, y, button)
 - scroll_mouse(direction, amount)
 - get_mouse_position()
 - get_screen_size()
@@ -36,6 +37,7 @@ MOUSE_TOOLS = (
     "click_mouse",
     "double_click",
     "right_click",
+    "drag_mouse",
     "scroll_mouse",
     "get_mouse_position",
     "get_screen_size",
@@ -141,6 +143,21 @@ def build_mouse_keyboard_registry(
         return {
             "message": f"Right-clicked at {point_x}, {point_y}.",
             "data": {"x": point_x, "y": point_y, "button": name},
+        }
+
+    def drag_mouse(x, y, button="left"):
+        start, end, name = mouse.drag(x, y, button=button)
+
+        return {
+            "message": (
+                f"Dragged the {name} mouse button from "
+                f"{start[0]}, {start[1]} to {end[0]}, {end[1]}."
+            ),
+            "data": {
+                "from": {"x": start[0], "y": start[1]},
+                "to": {"x": end[0], "y": end[1]},
+                "button": name,
+            },
         }
 
     def scroll_mouse(direction="down", amount=None):
@@ -260,6 +277,29 @@ def build_mouse_keyboard_registry(
         name="right_click",
         description="Right-click at the current pointer position.",
         handler=_checked(right_click),
+        permissions=(permission,),
+        category="mouse",
+    ))
+
+    registry.register(Tool(
+        name="drag_mouse",
+        description="Drag from the current pointer position to screen "
+                    "coordinates.",
+        handler=_checked(drag_mouse),
+        parameters=(
+            Parameter(
+                "x", "integer", "Horizontal screen position, in pixels",
+                minimum=0, maximum=MAX_COORDINATE,
+            ),
+            Parameter(
+                "y", "integer", "Vertical screen position, in pixels",
+                minimum=0, maximum=MAX_COORDINATE,
+            ),
+            Parameter(
+                "button", "enum", "The mouse button", required=False,
+                default="left", choices=BUTTONS,
+            ),
+        ),
         permissions=(permission,),
         category="mouse",
     ))

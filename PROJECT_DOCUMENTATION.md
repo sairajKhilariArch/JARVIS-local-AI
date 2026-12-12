@@ -529,6 +529,10 @@ files. `python -m app.main` does not use them.
 
 Behaviour that matters:
 
+- **Send voice.** While a manual or automatic recording is open, the
+  **Send voice** button stops the recording and keeps the speech for
+  transcription. The Stop button cancels without sending. The normal
+  silence timeout still sends automatically.
 - **One brain.** Every user message, typed or spoken, calls
   `DesktopService.send`. There is no second assistant and no second LLM
   client. The one `LLMClient` reads the current model, temperature and
@@ -725,6 +729,7 @@ This table reflects the project information and source inspection available when
 | Desktop application (text + voice) | Implemented; runtime verification required        | `app/ui/`; one assistant, one history; automated tests fake audio      |
 | Conversation management            | Implemented; automated tests                      | search, pin, rename, clear, delete, message count and time              |
 | Model selection and answer style   | Implemented; automated tests                      | saved model, temperature, token limit, loaded-model check               |
+| Computer automation                | Implemented; automated tests                      | mouse move/click/drag, keyboard, scroll, OCR, apps and windows          |
 | LM Studio client                   | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
 | Speech recognition                 | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
 | Piper speech output                | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
@@ -1271,7 +1276,7 @@ JARVIS now performs real Windows actions instead of saying it cannot. A spoken c
 
 | File                                     | Role                                                                |
 | ---------------------------------------- | ------------------------------------------------------------------- |
-| `computer_control/mouse.py`            | Move, click, double-click, scroll, read the pointer and screen size |
+| `computer_control/mouse.py`            | Move, click, drag, double-click, scroll, read pointer and screen size |
 | `computer_control/keyboard.py`         | Type text, press one key, press a shortcut; key allowlist           |
 | `computer_control/screen.py`           | One screen capture on request, into the temp folder                 |
 | `computer_control/ocr.py`              | Tesseract OCR: picture to text                                      |
@@ -1283,7 +1288,7 @@ JARVIS now performs real Windows actions instead of saying it cannot. A spoken c
 ### How a request becomes an action
 
 1. Whisper turns speech into text. The wake word name ("Jarvis,") is removed.
-2. A fixed rule parser reads direct commands: "move the mouse to 500, 300", "click here", "scroll down 3", "type Hello", "press Enter", "read my screen".
+2. A fixed rule parser reads direct commands: "move the mouse to 500, 300", "drag the mouse to 500, 300", "click here", "scroll down 3", "type Hello", "press Enter", "read my screen".
 3. A looser request may go to the local model. The model must answer with JSON: one tool name and its arguments.
 4. JARVIS checks the tool name and every argument. An unknown tool, an unknown argument, a missing argument or a wrong type is refused.
 5. The tool runs the real Windows action.
@@ -1298,6 +1303,7 @@ A screen question captures one picture, reads its text with OCR, deletes the pic
 | `move_mouse`           | x, y                     | Move the pointer                                                 |
 | `move_mouse_to_corner` | corner                   | Move to top right, top left, bottom right, bottom left or center |
 | `click_mouse`          | x?, y?, button?, clicks? | Click, right-click or double-click                               |
+| `drag_mouse`           | x, y, button?            | Drag from the current pointer position to the coordinates         |
 | `scroll`               | direction, amount?       | Scroll up or down                                                |
 | `mouse_position`       | none                     | Read the pointer position                                        |
 | `screen_size`          | none                     | Read the screen size                                             |
@@ -1530,7 +1536,7 @@ Real mouse and keyboard control is now registered in the unified tool system. Ty
 
 | File                                     | Role                                                            |
 | ---------------------------------------- | --------------------------------------------------------------- |
-| `computer_control/toolset.py`          | The 10 tools, built on `MouseControl` and `KeyboardControl` |
+| `computer_control/toolset.py`          | The 11 tools, built on `MouseControl` and `KeyboardControl` |
 | `computer_control/control_commands.py` | Direct phrases now run through the shared executor              |
 | `app/assistant.py`                     | Builds the registry when the master switch is on                |
 | `tools/registry.py`                    | New optional `confirm_if` check for a risky argument          |
@@ -1545,6 +1551,7 @@ Real mouse and keyboard control is now registered in the unified tool system. Ty
 | `click_mouse`        | button? (left, right, middle; default left)        | One click at the pointer                    |
 | `double_click`       | button? (left, right, middle; default left)        | Two clicks at the pointer                   |
 | `right_click`        | none                                               | One right click at the pointer              |
+| `drag_mouse`         | x, y, button? (default left)                        | Drag from the pointer to the target         |
 | `scroll_mouse`       | direction (up, down), amount? (1 to 20; default 3) | Scroll the page                             |
 | `get_mouse_position` | none                                               | Read the pointer position                   |
 | `get_screen_size`    | none                                               | Read the screen width and height            |

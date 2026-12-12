@@ -784,6 +784,14 @@ class QtJarvisWindow(QMainWindow):
         self.mic_button.clicked.connect(self.toggle_recording)
         row_layout.addWidget(self.mic_button)
 
+        self.send_voice_button = QPushButton("➤  Send voice")
+        self.send_voice_button.setToolTip(
+            "Stop recording and send the spoken message"
+        )
+        self.send_voice_button.clicked.connect(self.send_voice)
+        self.send_voice_button.setVisible(False)
+        row_layout.addWidget(self.send_voice_button)
+
         self.stop_voice_button = QPushButton("■  Stop voice")
         self.stop_voice_button.setObjectName("ghost")
         self.stop_voice_button.clicked.connect(self.stop_speaking)
@@ -1374,6 +1382,8 @@ class QtJarvisWindow(QMainWindow):
             self.voice.stop_recording()
             return
 
+        self.send_voice_button.setVisible(False)
+
         if self.voice.speaking:
             self.voice.stop_speaking()
 
@@ -1387,15 +1397,35 @@ class QtJarvisWindow(QMainWindow):
         else:
             self.voice_loop.after_reply()
 
+    def send_voice(self):
+        """Send the spoken message now, without waiting for silence."""
+
+        sent = False
+
+        if self.voice.recording:
+            sent = self.voice.send_recording()
+        elif self._voice_listening:
+            sent = self.voice_loop.finish_recording()
+
+        if sent:
+            self.send_voice_button.setEnabled(False)
+            self._set_activity("Finishing voice message…")
+            self._set_header("Processing…")
+        else:
+            self._set_activity("No voice message to send")
+
     def _set_voice_listening_ui(self, on):
         self._voice_listening = bool(on)
 
         if on:
             self.recording_bar.setVisible(True)
             self.mic_button.setText("■  Stop")
+            self.send_voice_button.setVisible(True)
+            self.send_voice_button.setEnabled(True)
         else:
             self.recording_bar.setVisible(False)
             self.mic_button.setText("🎙  Speak")
+            self.send_voice_button.setVisible(False)
 
     def _set_recording_ui(self, on):
         colors = self.colors
@@ -1404,12 +1434,15 @@ class QtJarvisWindow(QMainWindow):
             self._voice_listening = False
             self.recording_bar.setVisible(True)
             self.mic_button.setText("■  Stop")
+            self.send_voice_button.setVisible(True)
+            self.send_voice_button.setEnabled(True)
             self._set_activity("Listening")
             self._set_header("Listening…")
             self._set_dots("microphone", colors["accent"])
         else:
             self.recording_bar.setVisible(False)
             self.mic_button.setText("🎙  Speak")
+            self.send_voice_button.setVisible(False)
             self._set_activity("Ready" if not self.busy else "Working")
             self._set_header("Ready" if not self.busy else "Working…")
             self._set_dots(

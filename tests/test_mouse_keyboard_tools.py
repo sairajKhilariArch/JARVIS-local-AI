@@ -56,6 +56,10 @@ class FakeMouseBackend:
         self.calls.append(("click", x, y, button, clicks))
         self._position = (x, y)
 
+    def drag_to(self, x, y, button="left"):
+        self.calls.append(("drag", x, y, button))
+        self._position = (x, y)
+
     def scroll(self, amount):
         self.calls.append(("scroll", amount))
 
@@ -204,7 +208,7 @@ class RegistrationTests(unittest.TestCase):
             set(self.registry.names()),
             set(MOUSE_TOOLS) | set(KEYBOARD_TOOLS),
         )
-        self.assertEqual(len(self.registry), 10)
+        self.assertEqual(len(self.registry), 11)
 
     def test_move_schema(self):
         schema = self.registry.get("move_mouse").schema()
@@ -256,7 +260,7 @@ class RegistrationTests(unittest.TestCase):
     def test_openai_tool_list(self):
         tools = self.registry.openai_tools()
 
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(len(tools), 11)
         self.assertTrue(all(item["type"] == "function" for item in tools))
 
 
@@ -331,6 +335,17 @@ class MouseToolTests(unittest.TestCase):
         self.assertEqual(result.code, "invalid_arguments")
         self.assertIn("one of", result.message)
         self.assertEqual(self.mouse_backend.calls, [])
+
+    def test_drag(self):
+        result = self.executor.execute(
+            "drag_mouse", {"x": 500, "y": 300, "button": "left"}
+        )
+
+        self.assertTrue(result.ok)
+        self.assertIn(
+            ("drag", 500, 300, "left"), self.mouse_backend.calls
+        )
+        self.assertIn("Dragged", result.message)
 
     def test_double_click(self):
         result = self.executor.execute("double_click", {"button": "left"})
@@ -593,6 +608,15 @@ class AssistantToolTests(unittest.TestCase):
         self.assertEqual(reply, "Moved the mouse to 500, 300.")
         self.assertIn(("move", 500, 300), mouse.calls)
         self.assertEqual(audit.last().tool, "move_mouse")
+
+    def test_spoken_drag_command_runs_the_tool(self):
+        jarvis, audit, mouse, keyboard = make_jarvis()
+
+        reply = jarvis.ask("Jarvis, drag the mouse to 500, 300")
+
+        self.assertIn("Dragged", reply)
+        self.assertIn(("drag", 500, 300, "left"), mouse.calls)
+        self.assertEqual(audit.last().tool, "drag_mouse")
 
     def test_spoken_click(self):
         jarvis, audit, mouse, keyboard = make_jarvis()

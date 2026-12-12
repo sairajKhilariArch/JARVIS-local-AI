@@ -7,6 +7,7 @@ need no wake word, and that a time limit and microphone errors are handled.
 
 import queue
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -72,7 +73,12 @@ class FakeRecorder:
         self.paths = []
 
     def record_from_stream(
-        self, stream, output_path, stop_event=None, read_size=None
+        self,
+        stream,
+        output_path,
+        stop_event=None,
+        finish_event=None,
+        read_size=None,
     ):
         self.calls += 1
         self.paths.append(str(output_path))
@@ -185,6 +191,39 @@ class ListenerTests(unittest.TestCase):
 
         listener.stop()
 
+    def test_send_finishes_the_current_command(self):
+        events = queue.Queue()
+
+        class FinishRecorder:
+            def record_from_stream(
+                self,
+                stream,
+                output_path,
+                stop_event=None,
+                finish_event=None,
+                read_size=None,
+            ):
+                finish_event.wait(2)
+                return True
+
+        listener = ContinuousVoiceListener(
+            events=events,
+            recorder=FinishRecorder(),
+            model_factory=lambda: FakeModel(),
+            stream_factory=lambda: FakeStream(),
+        )
+
+        self.assertTrue(listener.start("continuous"))
+        time.sleep(0.05)
+        self.assertTrue(listener.finish_recording())
+
+        command = wait_for(events, "voice_command")
+
+        self.assertIsNotNone(command)
+        self.assertEqual(command["mode"], "continuous")
+
+        listener.stop()
+
     def test_continuous_mode_returns_to_wake_after_timeout(self):
         listener, events, stream, model, recorder = self.make_listener(
             recorder=FakeRecorder([False]),
@@ -240,6 +279,33 @@ class ListenerTests(unittest.TestCase):
 
 
 class RecorderTests(unittest.TestCase):
+    def test_finish_event_keeps_the_recorded_speech(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "command.wav"
+            finish = threading.Event()
+            reads = 0
+
+            def reader(size):
+                nonlocal reads
+                reads += 1
+
+                if reads >= 8:
+                    finish.set()
+
+                return np.full((size, 1), 1200, dtype=np.int16), False
+
+            recorder = VoiceRecorder()
+            recorded = recorder.record_from_stream(
+                FakeStream(reader),
+                output,
+                finish_event=finish,
+                read_size=512,
+            )
+
+            self.assertTrue(recorded)
+            self.assertTrue(output.exists())
+            self.assertGreater(output.stat().st_size, 44)
+
     def test_record_from_stream_keeps_preroll_and_stops_after_silence(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "command.wav"

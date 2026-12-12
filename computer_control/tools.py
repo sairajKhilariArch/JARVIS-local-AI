@@ -281,6 +281,21 @@ def default_registry(
             "data": {"x": point_x, "y": point_y, "button": name},
         }
 
+    def drag_mouse(x, y, button="left"):
+        start, end, name = mouse.drag(x, y, button=button)
+
+        return {
+            "message": (
+                f"Dragged the {name} mouse button from "
+                f"{start[0]}, {start[1]} to {end[0]}, {end[1]}."
+            ),
+            "data": {
+                "from": {"x": start[0], "y": start[1]},
+                "to": {"x": end[0], "y": end[1]},
+                "button": name,
+            },
+        }
+
     def scroll(direction="down", amount=None):
         name = str(direction or "down").strip().lower()
 
@@ -390,6 +405,15 @@ def default_registry(
             "clicks": "int",
         },
         handler=click_mouse,
+    ))
+
+    registry.register(ToolSpec(
+        name="drag_mouse",
+        description="Drag the mouse from its current position to screen "
+                    "coordinates, holding a mouse button.",
+        parameters={"x": "int", "y": "int", "button": "button"},
+        required=("x", "y"),
+        handler=drag_mouse,
     ))
 
     registry.register(ToolSpec(

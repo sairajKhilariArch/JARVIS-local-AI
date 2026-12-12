@@ -120,8 +120,8 @@ JARVIS aims to become a useful programming companion.
 - Support software development workflows.
 - Keep a local history of development tasks: what was asked, which files
   changed, which approvals were given and which checks passed.
-- Control the computer: move the mouse, click, scroll, type text, press
-  keys and shortcuts, and read the text on the screen with OCR.
+- Control the computer: move the mouse, click, drag, scroll, type text,
+  press keys and shortcuts, and read the text on the screen with OCR.
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
 
@@ -173,6 +173,8 @@ The desktop application puts text and voice in one window.
 - Settings are split into General, AI, Voice, Computer, Access and About.
   The Access page shows each folder and its path in plain words, with Read
   and Change switches.
+- While a voice recording is open, **Send voice** stops the recording and
+  sends the spoken message. The Stop button cancels it.
 - Settings > AI lists the models that LM Studio reports. The chosen model,
   creativity and maximum answer length are saved and used for new answers.
   If the chosen model is not loaded, the status panel says so.
@@ -330,7 +332,7 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Improved conversation management
 - [x] Advanced AI model integration
 - [x] Local LLM integration
-- [ ] Computer automation
+- [x] Computer automation
 - [ ] Persistent memory
 - [ ] Intelligent task planning
 - [ ] Advanced security and permissions

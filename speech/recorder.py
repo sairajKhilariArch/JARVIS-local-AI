@@ -28,7 +28,7 @@ class VoiceRecorder:
 
         self.chunk_size = Settings.RECORDING_CHUNK_SIZE
 
-    def record(self, output_path=None, stop_event=None):
+    def record(self, output_path=None, stop_event=None, finish_event=None):
         """Record one sentence from a new microphone stream.
 
         `stop_event` is an optional threading.Event. When it is set, the
@@ -51,6 +51,7 @@ class VoiceRecorder:
                 microphone,
                 output_path,
                 stop_event=stop_event,
+                finish_event=finish_event,
             )
 
     def record_from_stream(
@@ -58,6 +59,7 @@ class VoiceRecorder:
         microphone,
         output_path=None,
         stop_event=None,
+        finish_event=None,
         read_size=None,
     ):
         """Record one sentence from an already open input stream.
@@ -93,6 +95,18 @@ class VoiceRecorder:
         while True:
 
             if stop_event is not None and stop_event.is_set():
+                # Cancel: keep no file unless frames were already collected
+                # for a Send request.
+                if frames:
+                    break
+
+                return False
+
+            if finish_event is not None and finish_event.is_set():
+                # Send: keep the speech that was already recorded.
+                if frames:
+                    break
+
                 return False
 
             try:

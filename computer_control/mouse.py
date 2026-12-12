@@ -109,6 +109,9 @@ class PyAutoGuiBackend:
     def click(self, x, y, button="left", clicks=1):
         self._gui.click(x=x, y=y, button=button, clicks=clicks)
 
+    def drag_to(self, x, y, button="left"):
+        self._gui.dragTo(x, y, duration=0.4, button=button)
+
     def scroll(self, amount):
         self._gui.scroll(int(amount))
 
@@ -224,6 +227,22 @@ class MouseControl:
 
     def double_click(self, x=None, y=None, button="left"):
         return self.click(x, y, button=button, clicks=2)
+
+    def drag(self, x, y, button="left"):
+        """Drag from the current position to (x, y) with one button."""
+
+        name = parse_button(button)
+        point_x, point_y = self.check_point(x, y)
+        start_x, start_y = self.position()
+
+        if (point_x, point_y) == (start_x, start_y):
+            raise ControlError(
+                "The mouse is already at that position. Move it first."
+            )
+
+        self.backend.drag_to(point_x, point_y, button=name)
+
+        return (start_x, start_y), (point_x, point_y), name
 
     def scroll(self, amount=None):
         """Positive scrolls up, negative scrolls down."""

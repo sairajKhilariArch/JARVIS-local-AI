@@ -82,6 +82,9 @@ class FakeVoice:
     def stop_recording(self):
         pass
 
+    def send_recording(self):
+        return True
+
     def transcribe(self, path):
         return {
             "text": "open notepad",
@@ -104,6 +107,7 @@ class FakeListener:
         self.mode = "wake"
         self.paused = False
         self.replies = 0
+        self.finished = 0
 
     def start(self, mode="wake"):
         if self.running:
@@ -123,6 +127,10 @@ class FakeListener:
 
     def pause(self, wait=False):
         self.paused = True
+
+    def finish_recording(self):
+        self.finished += 1
+        return True
 
     def resume(self):
         self.paused = False
@@ -398,6 +406,21 @@ class QtWindowTests(unittest.TestCase):
 
         self.assertIn("open notepad", text)
         self.assertIn("VOICE", text)
+
+    def test_send_voice_button_finishes_listening(self):
+        self.window._handle_event({
+            "type": "voice_state",
+            "state": "listening",
+            "mode": "wake",
+            "text": "Listening",
+        })
+
+        self.assertTrue(self.window.send_voice_button.isVisible())
+
+        self.window.send_voice_button.click()
+
+        self.assertEqual(self.window.voice_loop.finished, 1)
+        self.assertFalse(self.window.send_voice_button.isEnabled())
 
     def test_voice_state_changes_listening_status(self):
         self.window._handle_event({

@@ -74,6 +74,10 @@ class FakeMouseBackend:
         self.calls.append(("click", x, y, button, clicks))
         self._position = (x, y)
 
+    def drag_to(self, x, y, button="left"):
+        self.calls.append(("drag", x, y, button))
+        self._position = (x, y)
+
     def scroll(self, amount):
         self.calls.append(("scroll", amount))
 
@@ -282,6 +286,22 @@ class MouseTests(unittest.TestCase):
             self.mouse.click(clicks=4)
 
         self.assertEqual(self.backend.calls, [])
+
+    def test_drag(self):
+        start, end, name = self.mouse.drag(500, 300, button="left")
+
+        self.assertEqual(start, (10, 20))
+        self.assertEqual(end, (500, 300))
+        self.assertEqual(name, "left")
+        self.assertIn(("drag", 500, 300, "left"), self.backend.calls)
+
+    def test_drag_same_position_is_refused(self):
+        with self.assertRaises(ControlError):
+            self.mouse.drag(10, 20)
+
+    def test_drag_off_screen_is_refused(self):
+        with self.assertRaises(ControlError):
+            self.mouse.drag(9000, 20)
 
     def test_scroll_up_and_down(self):
         self.mouse.scroll_up()
@@ -534,6 +554,7 @@ class RegistryTests(unittest.TestCase):
                 "move_mouse",
                 "move_mouse_to_corner",
                 "click_mouse",
+                "drag_mouse",
                 "scroll",
                 "mouse_position",
                 "screen_size",
@@ -648,6 +669,12 @@ class DispatchTests(unittest.TestCase):
     def test_click_at_position(self):
         self.controller.handle("click at 700, 800")
         self.assertIn(("click", 700, 800, "left", 1), self.mouse.calls)
+
+    def test_drag(self):
+        reply = self.controller.handle("drag the mouse to 500, 300")
+
+        self.assertIn(("drag", 500, 300, "left"), self.mouse.calls)
+        self.assertIn("Dragged", reply)
 
     def test_scroll(self):
         self.controller.handle("scroll down")
