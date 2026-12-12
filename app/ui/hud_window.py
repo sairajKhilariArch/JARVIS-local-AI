@@ -12,15 +12,18 @@ the audit log, speaking) and then the full reply.
 
 import threading
 import time
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -70,6 +73,22 @@ class HudCanvas(QWidget):
             painter.end()
 
 
+class HudInput(QPlainTextEdit):
+    """Multi-line HUD input: Enter sends, Shift+Enter breaks the line."""
+
+    textSubmitted = Signal()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if event.modifiers() & Qt.ShiftModifier:
+                super().keyPressEvent(event)
+                return
+            self.textSubmitted.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class JarvisHud(QWidget):
     """Floating JARVIS HUD. One instance lives on the main window."""
 
@@ -107,6 +126,8 @@ class JarvisHud(QWidget):
         self._approval_key = ""
         self._terminal_until = 0.0
         self.approval_snapshot = None
+        self._hud_attachments = []
+        self._hud_sending = False
 
         self._build()
         self.apply_prefs()
@@ -319,16 +340,44 @@ class JarvisHud(QWidget):
 
         outer.addWidget(self.body, 1)
 
-        # Composer.
+        # Composer (Phase 5): chips, then Attach + input + mic + Send.
+        self.attach_chips_box = QWidget(self.canvas)
+        self.attach_chips_box.setObjectName("hudAttachChips")
+        self.attach_chips_layout = QVBoxLayout(self.attach_chips_box)
+        self.attach_chips_layout.setContentsMargins(0, 0, 0, 0)
+        self.attach_chips_layout.setSpacing(2)
+        self.attach_chips_box.setVisible(False)
+        outer.addWidget(self.attach_chips_box)
+
         self.composer = QWidget(self.canvas)
         composer_layout = QHBoxLayout(self.composer)
         composer_layout.setContentsMargins(0, 0, 0, 0)
         composer_layout.setSpacing(6)
+        composer_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.input_edit = QLineEdit(self.composer)
+        self.attach_btn = QPushButton("Attach", self.composer)
+        self.attach_btn.setObjectName("hudAttachButton")
+        self.attach_btn.setFixedHeight(32)
+        self.attach_btn.setToolTip(
+            "Attach text, code or picture files. Pictures need a local "
+            "vision model in LM Studio."
+        )
+        self.attach_btn.setCursor(Qt.PointingHandCursor)
+        self.attach_btn.clicked.connect(self.attach_files_dialog)
+        composer_layout.addWidget(self.attach_btn)
+
+        self.input_edit = HudInput(self.composer)
         self.input_edit.setObjectName("hudInput")
         self.input_edit.setPlaceholderText("Ask JARVIS…")
-        self.input_edit.returnPressed.connect(self.send_text)
+        self.input_edit.setMinimumHeight(32)
+        self.input_edit.setMaximumHeight(72)
+        self.input_edit.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Maximum
+        )
+        self.input_edit.textSubmitted.connect(self.send_text)
+        self.input_edit.textChanged.connect(
+            lambda: self._sync_send_buttons()
+        )
         composer_layout.addWidget(self.input_edit, 1)
 
         self.mic_btn = QPushButton(self.composer)
@@ -680,6 +729,10 @@ class JarvisHud(QWidget):
         """Called by main _poll each tick: keep status truthful."""
         self._busy = bool(getattr(self.main, "busy", False))
         self._refresh_activity()
+        try:
+            self._sync_send_buttons()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Phase 4: live activity, steps, approval, history
@@ -1121,9 +1174,184 @@ class JarvisHud(QWidget):
         # Kept unreachable: Phase 4 _refresh_activity replaces this.
         pass
 
+    # ------------------------------------------------------------------
+    # attachments (Phase 5). Shared helper; sends via the main window.
+    # ------------------------------------------------------------------
+
+    def attach_files_dialog(self):
+        from app.ui.attachments import FILE_FILTER
+
+        picked, _selected = QFileDialog.getOpenFileNames(
+            self,
+            "Attach files",
+            "",
+            FILE_FILTER,
+        )
+        self.add_attachments(picked or [])
+
+    def add_attachments(self, paths):
+        """Validate and add picked files. Returns (added, error_text).
+
+        Text/code files are read at once. Images are analysed on a
+        worker thread through the main window path, so both windows
+        share one state. PDF/Office files are refused with a reason.
+        """
+        from app.ui.attachments import (
+            MAX_ATTACHMENTS,
+            AttachmentError,
+            check_path,
+            file_type_label,
+            is_image,
+            read_text_file,
+        )
+
+        error_text = ""
+        added = 0
+        for path in paths or []:
+            main_items = getattr(self.main, "_pending_attachments", None)
+            if main_items is None:
+                main_items = []
+                self.main._pending_attachments = main_items
+            if len(main_items) >= MAX_ATTACHMENTS:
+                error_text = (
+                    f"I can attach at most {MAX_ATTACHMENTS} files at once. "
+                    f"I did not attach {Path(str(path)).name}."
+                )
+                break
+            try:
+                resolved, ext, size = check_path(path)
+            except AttachmentError as error:
+                error_text = str(error)
+                continue
+            item = {
+                "path": str(resolved),
+                "name": resolved.name,
+                "ext": ext,
+                "size": size,
+                "type": file_type_label(ext),
+                "kind": "image" if is_image(ext) else "text",
+                "block": "",
+                "pending": is_image(ext),
+                "error": "",
+            }
+            if item["kind"] == "text":
+                try:
+                    item["block"] = read_text_file(resolved, ext, size)
+                except AttachmentError as error:
+                    error_text = str(error)
+                    continue
+                item["pending"] = False
+            main_items.append(item)
+            self._hud_attachments = list(main_items)
+            added += 1
+            if item["kind"] == "image":
+                # Reuse the main window worker + event queue.
+                if hasattr(self.main, "_prepare_attachment_image"):
+                    self.main._prepare_attachment_image(item)
+                else:
+                    from app.ui.attachments import AttachmentPreparer
+
+                    def done(it, block, error, _item=item):
+                        item["pending"] = False
+                        item["block"] = block
+                        item["error"] = error
+                        QTimer.singleShot(
+                            0, self._refresh_attach_chips
+                        )
+
+                    AttachmentPreparer().prepare_image(item, done)
+        self._hud_attachments = list(
+            getattr(self.main, "_pending_attachments", [])
+        )
+        self._refresh_attach_chips()
+        if error_text:
+            self.error_label.setText(error_text)
+            self.error_label.setVisible(True)
+        self.input_edit.setFocus()
+        self._sync_send_buttons()
+        return added, error_text
+
+    def _on_main_attachment_ready(self, name, block, error):
+        """Main window finished one image. Refresh chips + send state."""
+        self._hud_attachments = list(
+            getattr(self.main, "_pending_attachments", [])
+        )
+        self._refresh_attach_chips()
+        if error:
+            self.error_label.setText(error)
+            self.error_label.setVisible(True)
+        self._sync_send_buttons()
+
+    def _refresh_attach_chips(self):
+        box = getattr(self, "attach_chips_box", None)
+        if box is None:
+            return
+        layout = self.attach_chips_layout
+        while layout.count():
+            taken = layout.takeAt(0)
+            widget = taken.widget()
+            if widget is not None:
+                widget.deleteLater()
+        items = getattr(self.main, "_pending_attachments", [])
+        self._hud_attachments = list(items)
+        for idx, item in enumerate(items):
+            from app.ui.attachments import attachment_label
+
+            row = QWidget(box)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+            label = QLabel(attachment_label(item), row)
+            label.setObjectName("hudChip")
+            if item.get("pending"):
+                label.setText(attachment_label(item) + " · reading…")
+            elif item.get("error"):
+                label.setText(attachment_label(item) + " · failed")
+            row_layout.addWidget(label, 1)
+            remove = QPushButton("Remove", row)
+            remove.setObjectName("hudOpenButton")
+            remove.setCursor(Qt.PointingHandCursor)
+            remove.clicked.connect(
+                lambda _checked=False, i=idx: self._remove_attachment(i)
+            )
+            row_layout.addWidget(remove)
+            layout.addWidget(row)
+        box.setVisible(bool(items))
+
+    def _remove_attachment(self, index):
+        items = getattr(self.main, "_pending_attachments", [])
+        if 0 <= index < len(items):
+            items.pop(index)
+        self._hud_attachments = list(items)
+        self._refresh_attach_chips()
+        self._sync_send_buttons()
+        self.input_edit.setFocus()
+
+    def _sync_send_buttons(self):
+        busy = bool(getattr(self.main, "busy", False)) or self._hud_sending
+        has_text = bool(self.input_edit.toPlainText().strip())
+        ready = any(
+            a.get("block")
+            for a in getattr(self.main, "_pending_attachments", [])
+        )
+        enabled = (has_text or ready) and not busy
+        self.send_btn.setEnabled(enabled)
+        self.attach_btn.setEnabled(not busy)
+
     def send_text(self):
-        text = self.input_edit.text().strip()
-        if not text:
+        text = self.input_edit.toPlainText().strip()
+        block, error = "", ""
+        getter = getattr(self.main, "_attachment_block", None)
+        if getter is not None:
+            try:
+                block, error = getter()
+            except Exception:
+                block, error = "", ""
+        if error:
+            self.error_label.setText(error)
+            self.error_label.setVisible(True)
+            return
+        if not text and not block:
             return
         # Follow-up about the held screenshot: same picture, no new
         # capture. Only when a screenshot is held and the words are
@@ -1133,7 +1361,8 @@ class JarvisHud(QWidget):
             getattr(self.service, "assistant", None), "vision", None
         )
         if (
-            vision is not None
+            not block
+            and vision is not None
             and vision.has_current
             and any(w in low for w in (
                 "screenshot", "screen", "picture", "image",
@@ -1149,23 +1378,35 @@ class JarvisHud(QWidget):
             return
         self.error_label.setVisible(False)
         self.input_edit.clear()
-        # Use the main window path so busy state, queue, voice pause and
-        # reply speech stay exactly the same as main-window sending.
-        # _start_message shows the user bubble and begins busy; the
-        # reply event then syncs the HUD from the shared store.
+        outgoing = (block + "\n\n" + text).strip() if block else text
+        # Main window send path owns busy state, queue, voice pause and
+        # reply speech. It also consumes the shared attachment list.
         if hasattr(self.main, "_start_message"):
-            self.main._start_message(text, "text")
+            self._hud_sending = True
+            try:
+                if block:
+                    # _start_message sends the full text; clear shared
+                    # list here because main send_text clearing is the
+                    # path for typed input, not this direct call.
+                    self.main._pending_attachments = []
+                self.main._start_message(outgoing, "text")
+            finally:
+                self._hud_sending = False
+            self._hud_attachments = []
+            self._refresh_attach_chips()
             self._busy = True
             self.set_status("Thinking…")
             self._refresh_activity()
+            self._sync_send_buttons()
             return
+        # Fallback service path (no main _start_message in tests).
         self._append_local("YOU", text)
         self._busy = True
         self.set_status("Thinking…")
         self._refresh_activity()
         threading.Thread(
             target=self._send_worker,
-            args=(text, "text"),
+            args=(outgoing, "text"),
             daemon=True,
         ).start()
 

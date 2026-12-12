@@ -616,6 +616,34 @@ QLineEdit#hudInput {
 QLineEdit#hudInput:focus {
     background: $elevated;
 }
+QPlainTextEdit#hudInput {
+    background: $card;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+    color: $text;
+}
+QPlainTextEdit#hudInput:focus {
+    background: $elevated;
+}
+QPushButton#hudAttachButton {
+    background: $card;
+    color: $text;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+QPushButton#hudAttachButton:hover {
+    background: $elevated;
+    color: $text;
+}
+QPushButton#hudAttachButton:disabled {
+    color: $muted;
+}
+QLabel#hudChip {
+    color: $muted;
+    background: transparent;
+}
 QFrame#row {
     background: transparent;
     border: none;

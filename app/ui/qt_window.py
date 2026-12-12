@@ -1286,6 +1286,16 @@ class QtJarvisWindow(QMainWindow):
         self._prompt_group.setExclusive(True)
         self._prompt_buttons = {}
 
+        # Attachment chips (Phase 5): name, type, size, Remove.
+        self._pending_attachments = []
+        self.attachment_chips_box = QWidget()
+        self.attachment_chips_box.setObjectName("attachmentChips")
+        self.attachment_chips_layout = QVBoxLayout(self.attachment_chips_box)
+        self.attachment_chips_layout.setContentsMargins(0, 0, 0, 0)
+        self.attachment_chips_layout.setSpacing(2)
+        self.attachment_chips_box.setVisible(False)
+        shell_layout.addWidget(self.attachment_chips_box)
+
         self.input = ChatInput()
         self.input.setObjectName("input")
         self.input.setPlaceholderText(PLACEHOLDER)
@@ -1293,6 +1303,9 @@ class QtJarvisWindow(QMainWindow):
         self.input.setMaximumHeight(76)
         self.input.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.input.textSubmitted.connect(self.send_text)
+        self.input.textChanged.connect(
+            lambda _text=None: self._sync_send_state()
+        )
         shell_layout.addWidget(self.input)
 
         # ---- One bottom bar for everything under the text box ----
@@ -1304,7 +1317,10 @@ class QtJarvisWindow(QMainWindow):
 
         self.mic_button = QPushButton("Speak")
         self.attach_button = QPushButton("Attach")
-        self.attach_button.setToolTip("Add a text file as context in your next message")
+        self.attach_button.setToolTip(
+            "Attach text, code or picture files as context in your next "
+            "message. Pictures need a local vision model in LM Studio."
+        )
         self.attach_button.clicked.connect(self._attach_file)
         row_layout.addWidget(self.attach_button)
 
@@ -2061,8 +2077,11 @@ class QtJarvisWindow(QMainWindow):
         return self.input.toPlainText().strip()
 
     def _sync_send_state(self):
+        ready = any(
+            a.get("block") for a in getattr(self, "_pending_attachments", [])
+        )
         self.send_button.setEnabled(
-            bool(self._input_text()) and not self.busy
+            (bool(self._input_text()) or ready) and not self.busy
         )
 
     def _use_suggestion(self, prompt):
@@ -2074,20 +2093,31 @@ class QtJarvisWindow(QMainWindow):
 
     def send_text(self):
         text = self._input_text()
+        block, error = self._attachment_block()
 
-        if not text:
+        if error:
+            self._set_activity(error)
             return
 
+        if not text and not block:
+            return
+
+        outgoing = (block + "\n\n" + text).strip() if block else text
+
         if self.busy:
-            self._message_queue.append(text)
+            self._message_queue.append(outgoing)
             self.input.clear()
+            self._pending_attachments = []
+            self._refresh_attachment_chips()
             self._refresh_queue_ui()
             self._set_activity("Message queued")
             return
 
         self._mark_onboarding("message")
         self.input.clear()
-        self._start_message(text, "text")
+        self._pending_attachments = []
+        self._refresh_attachment_chips()
+        self._start_message(outgoing, "text")
 
     def _start_message(self, text, source):
         self._mark_onboarding("message")
@@ -2726,6 +2756,30 @@ class QtJarvisWindow(QMainWindow):
                 pass
 
         kind = event.get("type")
+
+        if kind == "attachment_ready":
+            name = str(event.get("item_name", "") or "")
+            block = str(event.get("block", "") or "")
+            error = str(event.get("error", "") or "")
+            for item in getattr(self, "_pending_attachments", []):
+                if item.get("name") == name:
+                    item["pending"] = False
+                    if error:
+                        item["error"] = error
+                        item["block"] = ""
+                    else:
+                        item["block"] = block
+                    break
+            self._refresh_attachment_chips()
+            self._set_activity(error or self._attachment_activity_text())
+            self._sync_send_state()
+            hud = getattr(self, "hud", None)
+            if hud is not None:
+                try:
+                    hud._on_main_attachment_ready(name, block, error)
+                except Exception:
+                    pass
+            return
 
         if kind == "reply":
             self._on_reply(event)
@@ -3835,30 +3889,160 @@ class QtJarvisWindow(QMainWindow):
     # Studio: attachments (context text prepended to next send)
     # ==================================================================
 
-    def _attach_file(self):
-        path, _selected = QFileDialog.getOpenFileName(
-            self,
-            "Attach file as context",
-            str(PROJECT_ROOT),
-            "Text and code files (*.txt *.md *.py *.pyw *.js *.ts *.tsx *.jsx "
-            "*.json *.csv *.html *.css *.xml *.yaml *.yml *.toml *.ini *.log);"
-            "All files (*)",
+    def _attach_files(self, paths=None):
+        """Attach picked files as context for the next message (shared).
+
+        Text/code files are read at once. Images go to the local vision
+        model on a worker thread; the block is added when done. PDF and
+        Office files are refused with a clear reason (no local reader).
+        Nothing is uploaded and no copy is made.
+        """
+        from app.ui.attachments import (
+            MAX_ATTACHMENTS,
+            AttachmentError,
+            check_path,
+            file_type_label,
+            is_image,
+            read_text_file,
         )
-        if not path:
+
+        if paths is None:
+            from app.ui.attachments import FILE_FILTER
+
+            picked, _selected = QFileDialog.getOpenFileNames(
+                self,
+                "Attach files as context",
+                str(PROJECT_ROOT),
+                FILE_FILTER,
+            )
+            paths = picked or []
+
+        added = 0
+        for path in paths:
+            if len(getattr(self, "_pending_attachments", [])) >= MAX_ATTACHMENTS:
+                self._show_error(
+                    f"I can attach at most {MAX_ATTACHMENTS} files at once. "
+                    f"I did not attach {Path(str(path)).name}."
+                )
+                break
+            try:
+                resolved, ext, size = check_path(path)
+            except AttachmentError as error:
+                self._show_error(str(error))
+                continue
+            item = {
+                "path": str(resolved),
+                "name": resolved.name,
+                "ext": ext,
+                "size": size,
+                "type": file_type_label(ext),
+                "kind": "image" if is_image(ext) else "text",
+                "block": "",
+                "pending": is_image(ext),
+                "error": "",
+            }
+            if item["kind"] == "text":
+                try:
+                    item["block"] = read_text_file(resolved, ext, size)
+                except AttachmentError as error:
+                    self._show_error(str(error))
+                    continue
+                item["pending"] = False
+            self._pending_attachments.append(item)
+            added += 1
+            if item["kind"] == "image":
+                self._prepare_attachment_image(item)
+        if added:
+            self._refresh_attachment_chips()
+            self.input.setFocus()
+            self._set_activity(self._attachment_activity_text())
+        self._sync_send_state()
+
+    def _attach_file(self):
+        self._attach_files()
+
+    def _prepare_attachment_image(self, item):
+        """Analyse one picked image on a worker thread (vision only)."""
+        from app.ui.attachments import AttachmentPreparer
+
+        def done(it, block, error):
+            self.events.put({
+                "type": "attachment_ready",
+                "item_name": it.get("name", ""),
+                "block": block,
+                "error": error,
+            })
+
+        AttachmentPreparer().prepare_image(item, done)
+        self._set_activity(f"Reading picture {item['name']}…")
+
+    def _attachment_activity_text(self):
+        pending = [
+            a["name"] for a in getattr(self, "_pending_attachments", [])
+            if a.get("pending")
+        ]
+        if pending:
+            return "Reading picture " + ", ".join(pending) + "…"
+        names = [a["name"] for a in getattr(self, "_pending_attachments", [])]
+        return "Attached " + ", ".join(names) if names else "Ready"
+
+    def _refresh_attachment_chips(self):
+        """Rebuild the chip row above the main input."""
+        box = getattr(self, "attachment_chips_box", None)
+        if box is None:
             return
-        target = Path(path)
-        try:
-            text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError as error:
-            self._show_error(f"I could not read that file. {error}")
-            return
-        if len(text) > 12000:
-            text = text[:12000] + "\n[truncated]"
-        block = f"[Attached file: {target.name}]\n{text}\n[/Attached file]\n\n"
-        current = self.input.toPlainText().strip()
-        self.input.setPlainText(block + current if current else block.rstrip())
-        self.input.setFocus()
-        self._set_activity(f"Attached {target.name}")
+        layout = self.attachment_chips_layout
+        while layout.count():
+            taken = layout.takeAt(0)
+            widget = taken.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for idx, item in enumerate(getattr(self, "_pending_attachments", [])):
+            from app.ui.attachments import attachment_label
+
+            row = QWidget(box)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+            label = QLabel(attachment_label(item), row)
+            label.setStyleSheet(f"color:{self.colors.get('muted', '')};")
+            if item.get("pending"):
+                label.setText(attachment_label(item) + " · reading…")
+            elif item.get("error"):
+                label.setText(attachment_label(item) + " · failed")
+            row_layout.addWidget(label, 1)
+            remove = QPushButton("Remove", row)
+            remove.setCursor(Qt.PointingHandCursor)
+            remove.clicked.connect(
+                lambda _checked=False, i=idx: self._remove_main_attachment(i)
+            )
+            row_layout.addWidget(remove)
+            layout.addWidget(row)
+        box.setVisible(bool(getattr(self, "_pending_attachments", [])))
+
+    def _remove_main_attachment(self, index):
+        items = getattr(self, "_pending_attachments", [])
+        if 0 <= index < len(items):
+            items.pop(index)
+        self._refresh_attachment_chips()
+        self._set_activity(self._attachment_activity_text())
+        self._sync_send_state()
+
+    def _attachment_block(self):
+        """Text block for pending attachments. Returns (block, error)."""
+        items = getattr(self, "_pending_attachments", [])
+        if not items:
+            return "", ""
+        for item in items:
+            if item.get("error"):
+                return "", item["error"]
+            if item.get("pending"):
+                return "", (
+                    f"I am still reading {item['name']}. "
+                    f"Please wait, then send again."
+                )
+        blocks = [i["block"] for i in items if i.get("block")]
+        return "\n\n".join(blocks), ""
 
     # ==================================================================
     # Studio: Code Studio (real files, real terminal, real git)
