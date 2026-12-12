@@ -535,7 +535,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(set(self.window._workspace_buttons), {"Chat", "Code"})
 
     def test_nav_files_and_code_open_code_view(self):
-        self.assertEqual(self.window.pages.count(), 2)
+        self.assertEqual(self.window.pages.count(), 3)
         self.assertIs(self.window.pages.widget(0), self.window.chat_page)
         self.assertIs(self.window.pages.widget(1), self.window.code_studio)
         self.window._activate_nav("code")
@@ -849,7 +849,7 @@ class QtWindowTests(unittest.TestCase):
         trees = w.findChildren(QTreeWidget)
         self.assertEqual(len(trees), 1)
         self.assertIs(trees[0], w.file_tree)
-        self.assertIs(w.file_tree.parent(), w.code_sidebar_panel)
+        self.assertIs(w.file_tree.parent(), w.code_explorer)
         self.assertGreaterEqual(w.file_tree.topLevelItemCount(), 1)
         self.assertTrue(w.sidebar_project_label.text())
 

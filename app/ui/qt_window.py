@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabWidget,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QPlainTextEdit,
@@ -899,6 +900,10 @@ class QtJarvisWindow(QMainWindow):
         self.sidebar_code_actions = (new_file_btn, new_folder_btn, refresh_btn)
         code_layout.addLayout(actions)
 
+        # File tree lives inside Code Studio now (VS Code style).
+        # This left panel keeps project header, actions and search.
+        # The tree widget is created in _build_code_studio and reparented
+        # nowhere; code_search here drives that tree.
         self._sidebar_code_search = QLineEdit()
         self.code_search = self._sidebar_code_search
         self.code_search.setObjectName("contextSearch")
@@ -909,15 +914,12 @@ class QtJarvisWindow(QMainWindow):
         self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
         code_layout.addWidget(self.code_search)
 
-        self.file_tree = QTreeWidget()
-        self.file_tree.setObjectName("fileTree")
-        self.file_tree.setHeaderHidden(True)
-        self.file_tree.setAlternatingRowColors(True)
-        self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
-        self.file_tree.itemClicked.connect(self._code_tree_clicked)
-        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
-        code_layout.addWidget(self.file_tree, 1)
+        self._code_files_note = QLabel("Files are in the Code Studio explorer.")
+        self._code_files_note.setFont(fonts["small"])
+        self._code_files_note.setStyleSheet(f"color:{colors['subtle']};")
+        self._code_files_note.setWordWrap(True)
+        code_layout.addWidget(self._code_files_note)
+        code_layout.addStretch(1)
         self.sidebar_stack.addWidget(self.code_sidebar_panel)
 
         # Hidden onboarding/session widgets that other code updates.
@@ -3760,8 +3762,72 @@ class QtJarvisWindow(QMainWindow):
         head_layout.addStretch(1)
         root.addWidget(head)
 
-        # Files live in the left sidebar (Code mode). This page holds
-        # only the editor, terminal and tools. No second tree, no tabs.
+        # VS Code layout: explorer (left) | editor (middle) | sidebar (right).
+        # One file tree only, created here. Save buttons stay reachable:
+        # code_save_btn lives in the header, code_save_all_btn stays hidden
+        # for old code but is wired to Ctrl+S / file row.
+        self.code_splitter = QSplitter(Qt.Horizontal)
+        self.code_splitter.setObjectName("codeSplitter")
+        self.code_splitter.setChildrenCollapsible(False)
+        root.addWidget(self.code_splitter, 1)
+        self.code_explorer = QWidget()
+        self.code_explorer.setObjectName("codeExplorer")
+        self.code_explorer.setMinimumWidth(170)
+        self.code_explorer.setMaximumWidth(320)
+        _exp_layout = QVBoxLayout(self.code_explorer)
+        _exp_layout.setContentsMargins(8, 8, 8, 8)
+        _exp_layout.setSpacing(6)
+        _exp_head = QWidget()
+        _exp_head_layout = QHBoxLayout(_exp_head)
+        _exp_head_layout.setContentsMargins(0, 0, 0, 0)
+        _exp_head_layout.setSpacing(4)
+        self.code_explorer_title = QLabel("EXPLORER")
+        self.code_explorer_title.setFont(self.fonts["tiny"])
+        self.code_explorer_title.setStyleSheet(f"color:{self.colors['subtle']};")
+        _exp_head_layout.addWidget(self.code_explorer_title, 1)
+        _exp_new = QPushButton()
+        _exp_new.setObjectName("iconButton")
+        _exp_new.setFixedSize(26, 26)
+        _exp_new.setIcon(ds_icon("plus", self.colors, 15))
+        _exp_new.setToolTip("New file")
+        _exp_new.clicked.connect(self._code_new_file)
+        _exp_head_layout.addWidget(_exp_new)
+        _exp_folder = QPushButton()
+        _exp_folder.setObjectName("iconButton")
+        _exp_folder.setFixedSize(26, 26)
+        _exp_folder.setIcon(ds_icon("folder", self.colors, 15))
+        _exp_folder.setToolTip("New folder")
+        _exp_folder.clicked.connect(self._code_new_folder)
+        _exp_head_layout.addWidget(_exp_folder)
+        _exp_refresh = QPushButton()
+        _exp_refresh.setObjectName("iconButton")
+        _exp_refresh.setFixedSize(26, 26)
+        _exp_refresh.setIcon(ds_icon("refresh", self.colors, 15))
+        _exp_refresh.setToolTip("Refresh files")
+        _exp_refresh.clicked.connect(self._refresh_file_tree)
+        _exp_head_layout.addWidget(_exp_refresh)
+        _exp_layout.addWidget(_exp_head)
+        self.code_search_explorer = QLineEdit()
+        self.code_search_explorer.setObjectName("contextSearch")
+        self.code_search_explorer.setPlaceholderText("Search files…")
+        self.code_search_explorer.setToolTip("Search files in this project")
+        self.code_search_explorer.setClearButtonEnabled(True)
+        self.code_search_explorer.setFixedHeight(30)
+        self.code_search_explorer.textChanged.connect(
+            lambda _t="": self._sync_code_search(self.code_search_explorer.text())
+        )
+        _exp_layout.addWidget(self.code_search_explorer)
+        self.file_tree = QTreeWidget()
+        self.file_tree.setObjectName("fileTree")
+        self.file_tree.setHeaderHidden(True)
+        self.file_tree.setAlternatingRowColors(True)
+        self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
+        self.file_tree.itemClicked.connect(self._code_tree_clicked)
+        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
+        _exp_layout.addWidget(self.file_tree, 1)
+        self.code_splitter.addWidget(self.code_explorer)
+
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
@@ -3818,13 +3884,22 @@ class QtJarvisWindow(QMainWindow):
         file_layout.addWidget(self.code_save_btn)
         right_layout.addWidget(file_row)
 
+        # Editor tabs (VS Code style). Buttons are created per open file.
+        self.code_tabs_bar = QWidget()
+        self.code_tabs_bar.setObjectName("codeTabsBar")
+        self._code_tabs_layout = QHBoxLayout(self.code_tabs_bar)
+        self._code_tabs_layout.setContentsMargins(0, 0, 0, 0)
+        self._code_tabs_layout.setSpacing(2)
+        self._code_tabs_layout.addStretch(1)
+        self._code_tab_buttons = {}
+        right_layout.addWidget(self.code_tabs_bar)
+
         self.code_editor = CodeEditor()
         self.code_editor.setObjectName("codeEditor")
         self.code_editor.setMinimumHeight(120)
-        self.code_editor.setPlaceholderText("Pick a file in the sidebar to edit it here.")
+        self.code_editor.setPlaceholderText("Pick a file in the explorer to edit it here.")
         self.code_editor.textChanged.connect(self._code_editor_changed)
         right_layout.addWidget(self.code_editor, 3)
-        # Backwards-compatible name: some code/tests look for code_tabs.
         self.code_tabs = self.code_editor
 
         self._code_terminal_box = QWidget()
@@ -3886,7 +3961,48 @@ class QtJarvisWindow(QMainWindow):
 
         self._code_terminal_box.setVisible(False)
 
-        root.addWidget(right, 1)
+        self.code_splitter.addWidget(right)
+
+        # ---- Right sidebar (VS Code style) ----
+        self.code_rightbar = QWidget()
+        self.code_rightbar.setObjectName("codeRightbar")
+        self.code_rightbar.setMinimumWidth(190)
+        self.code_rightbar.setMaximumWidth(340)
+        _rb_layout = QVBoxLayout(self.code_rightbar)
+        _rb_layout.setContentsMargins(8, 8, 8, 8)
+        _rb_layout.setSpacing(6)
+        _rb_head = QWidget()
+        _rb_head_layout = QHBoxLayout(_rb_head)
+        _rb_head_layout.setContentsMargins(0, 0, 0, 0)
+        _rb_title = QLabel("SIDEBAR")
+        _rb_title.setFont(self.fonts["tiny"])
+        _rb_title.setStyleSheet(f"color:{self.colors['subtle']};")
+        _rb_head_layout.addWidget(_rb_title, 1)
+        self.code_rightbar_tabs = QTabWidget()
+        self.code_rightbar_tabs.setObjectName("codeRightbarTabs")
+        _rb_layout.addWidget(self.code_rightbar_tabs, 1)
+        # Outline tab: real symbols from the open file.
+        self.code_outline = QTreeWidget()
+        self.code_outline.setObjectName("codeOutline")
+        self.code_outline.setHeaderHidden(True)
+        self.code_outline.itemClicked.connect(self._code_outline_clicked)
+        self.code_rightbar_tabs.addTab(self.code_outline, "Outline")
+        # Tools tab: git + Ask JARVIS (moved below, placeholder tab page).
+        self._code_tools_tab_page = QWidget()
+        self._code_tools_tab_layout = QVBoxLayout(self._code_tools_tab_page)
+        self._code_tools_tab_layout.setContentsMargins(0, 0, 0, 0)
+        self._code_tools_tab_layout.setSpacing(6)
+        self.code_rightbar_tabs.addTab(self._code_tools_tab_page, "Tools")
+        # Problems tab: syntax errors from open file (real check).
+        self.code_problems = QPlainTextEdit()
+        self.code_problems.setObjectName("codeProblems")
+        self.code_problems.setReadOnly(True)
+        self.code_problems.setPlainText("Open a file to check for problems.")
+        self.code_rightbar_tabs.addTab(self.code_problems, "Problems")
+        _rb_layout.addWidget(_rb_head) if False else None
+        self.code_splitter.addWidget(self.code_rightbar)
+        self.code_splitter.setSizes([220, 700, 240])
+        root.addWidget(self.code_splitter, 1)
 
         tools_row = QWidget()
         tools_row_layout = QHBoxLayout(tools_row)
@@ -3987,8 +4103,9 @@ class QtJarvisWindow(QMainWindow):
             "JARVIS code replies appear here."
         )
         tools_layout.addWidget(self.code_ai_reply)
-        tools_box.setVisible(False)
-        root.addWidget(tools_box)
+        tools_box.setVisible(True)
+        self._code_tools_tab_layout.addWidget(tools_box, 1)
+        self._code_tools_box = tools_box
 
         QShortcut(QKeySequence("Ctrl+S"), self).activated.connect(self._code_save_active)
 
@@ -4186,9 +4303,21 @@ class QtJarvisWindow(QMainWindow):
                 self.terminal_input.setFocus()
 
     def _toggle_code_tools(self):
-        box = getattr(self, "_code_tools_box", None)
-        if box is not None:
-            box.setVisible(not box.isVisible())
+        # Show the right sidebar Tools tab (VS Code style).
+        tabs = getattr(self, "code_rightbar_tabs", None)
+        page = getattr(self, "_code_tools_tab_page", None)
+        bar = getattr(self, "code_rightbar", None)
+        if tabs is not None and page is not None:
+            idx = tabs.indexOf(page)
+            if idx >= 0:
+                tabs.setCurrentIndex(idx)
+        if bar is not None:
+            bar.setVisible(True)
+        splitter = getattr(self, "code_splitter", None)
+        if splitter is not None and bar is not None:
+            sizes = splitter.sizes()
+            if len(sizes) == 3 and sizes[2] <= 0:
+                splitter.setSizes([220, 700, 240])
 
     def _flush_code_editor(self):
         """Save the editor text into memory when switching files."""
@@ -4229,7 +4358,7 @@ class QtJarvisWindow(QMainWindow):
         self._set_activity(f"Opened {target.name}")
 
     def _show_code_file(self, key):
-        """Show one open file in the single editor."""
+        """Show one open file in the single editor (VS Code tabs)."""
         editor = self.code_editor
         self._flush_code_editor()
         text = self._code_buffers.get(key, "")
@@ -4243,6 +4372,123 @@ class QtJarvisWindow(QMainWindow):
             name = "\u25cf " + name
         self.code_file_label.setText(name + "  \u00b7  " + key)
         self._highlight_active_tree_item()
+        self._refresh_code_tabs()
+        self._refresh_code_outline()
+        self._refresh_code_problems()
+
+    # ---------- VS Code right sidebar helpers ----------
+
+    def _sync_code_search(self, text):
+        """Explorer search box drives the shared code_search + tree."""
+        search = getattr(self, "code_search", None)
+        if search is not None and search.text() != text:
+            search.blockSignals(True)
+            search.setText(text)
+            search.blockSignals(False)
+        self._refresh_file_tree()
+
+    def _refresh_code_tabs(self):
+        """Rebuild editor tab buttons from _code_open (real open files)."""
+        bar = getattr(self, "_code_tabs_layout", None)
+        if bar is None:
+            return
+        buttons = getattr(self, "_code_tab_buttons", {})
+        for path, btn in list(buttons.items()):
+            if path not in self._code_open:
+                btn.deleteLater()
+                buttons.pop(path, None)
+        active = getattr(self, "_code_active", None)
+        for path in self._code_open:
+            name = Path(path).name
+            if path in self._code_dirty:
+                name = "\u25cf " + name
+            btn = buttons.get(path)
+            if btn is None:
+                btn = QToolButton()
+                btn.setObjectName("codeTabButton")
+                btn.setCheckable(True)
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setToolTip(path)
+                layout = bar
+                # insert before the stretch (last item)
+                idx = layout.count() - 1
+                layout.insertWidget(idx, btn)
+                btn.clicked.connect(
+                    lambda _c=False, pp=path: self._show_code_file(pp)
+                )
+                buttons[path] = btn
+            btn.setText(name)
+            btn.blockSignals(True)
+            btn.setChecked(path == active)
+            btn.blockSignals(False)
+            btn.setProperty("active", "true" if path == active else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.update()
+
+    def _refresh_code_outline(self):
+        """Outline = real def/class/func lines in the open Python-ish file."""
+        tree = getattr(self, "code_outline", None)
+        if tree is None:
+            return
+        active = getattr(self, "_code_active", None)
+        tree.clear()
+        if not active:
+            QTreeWidgetItem(tree, ["No file open"])
+            return
+        text = self._code_buffers.get(active, "")
+        lines = text.splitlines()
+        import re as _re
+        pat = _re.compile(r"^(\s*)(class|def|async def)\s+([A-Za-z_]\w*)")
+        found = 0
+        for i, line in enumerate(lines, 1):
+            m = pat.match(line)
+            if not m:
+                continue
+            kind = m.group(2)
+            name = m.group(3)
+            item = QTreeWidgetItem(tree, [f"{name}  ({kind})"])
+            item.setData(0, Qt.UserRole, i)
+            item.setToolTip(0, f"Line {i}")
+            found += 1
+        if not found:
+            QTreeWidgetItem(tree, ["No outline in this file"])
+
+    def _code_outline_clicked(self, item, _col):
+        line_no = item.data(0, Qt.UserRole)
+        if not line_no:
+            return
+        editor = getattr(self, "code_editor", None)
+        if editor is None:
+            return
+        block = editor.document().findBlockByNumber(int(line_no) - 1)
+        cursor = editor.textCursor()
+        cursor.setPosition(block.position())
+        editor.setTextCursor(cursor)
+        editor.centerCursor()
+        editor.setFocus()
+
+    def _refresh_code_problems(self):
+        """Problems = real Python syntax errors (compile) in the open file."""
+        box = getattr(self, "code_problems", None)
+        if box is None:
+            return
+        active = getattr(self, "_code_active", None)
+        if not active:
+            box.setPlainText("Open a file to check for problems.")
+            return
+        if Path(active).suffix.lower() != ".py":
+            box.setPlainText("No problems check for this file type.")
+            return
+        text = self._code_buffers.get(active, "")
+        try:
+            compile(text, active, "exec")
+        except SyntaxError as e:
+            box.setPlainText(f"Line {e.lineno}: {e.msg}")
+            tabs = getattr(self, "code_rightbar_tabs", None)
+            # keep current tab; user switches to Problems to see it
+            return
+        box.setPlainText("No problems found.")
 
     def _code_editor_changed(self, *args):
         if self._code_suppress:
@@ -4251,6 +4497,9 @@ class QtJarvisWindow(QMainWindow):
         if not path:
             return
         self._code_buffers[path] = self.code_editor.toPlainText()
+        self._refresh_code_tabs()
+        self._refresh_code_problems()
+        self._refresh_code_outline()
         if self.code_editor.toPlainText() == self._code_saved.get(path):
             self._code_dirty.discard(path)
         else:
@@ -4300,6 +4549,9 @@ class QtJarvisWindow(QMainWindow):
             if self._code_open:
                 self._show_code_file(self._code_open[0])
         self._highlight_active_tree_item()
+        self._refresh_code_tabs()
+        self._refresh_code_outline()
+        self._refresh_code_problems()
 
     def _code_save_active(self):
         if not self._code_active:
@@ -4317,6 +4569,8 @@ class QtJarvisWindow(QMainWindow):
         self._code_saved[self._code_active] = editor.toPlainText()
         self._code_dirty.discard(self._code_active)
         self._code_update_tab_title(self._code_active)
+        self._refresh_code_tabs()
+        self._refresh_code_problems()
         self._set_activity(f"Saved {Path(self._code_active).name}")
 
     def _code_save_all(self):

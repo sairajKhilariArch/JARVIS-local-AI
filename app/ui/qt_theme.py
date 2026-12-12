@@ -394,6 +394,79 @@ QTreeWidget#fileTree::item:selected {
     background: $selection;
     color: $text;
 }
+QSplitter#codeSplitter {
+    background: transparent;
+}
+QSplitter#codeSplitter::handle {
+    background: transparent;
+    width: 6px;
+}
+QSplitter#codeSplitter::handle:hover {
+    background: $accent;
+}
+QWidget#codeExplorer {
+    background: $panel;
+    border: none;
+    border-radius: 10px;
+}
+QWidget#codeRightbar {
+    background: $panel;
+    border: none;
+    border-radius: 10px;
+}
+QWidget#codeTabsBar {
+    background: transparent;
+    border: none;
+}
+QToolButton#codeTabButton {
+    background: $panel;
+    border: none;
+    border-radius: 8px 8px 0 0;
+    color: $muted;
+    font-size: 11px;
+    font-weight: bold;
+    padding: 5px 10px;
+}
+QToolButton#codeTabButton:hover {
+    background: $panel_alt;
+    color: $text;
+}
+QToolButton#codeTabButton:checked, QToolButton#codeTabButton[active="true"] {
+    background: $accent;
+    color: $on_accent;
+}
+QTabWidget#codeRightbarTabs::pane {
+    background: transparent;
+    border: none;
+}
+QTabWidget#codeRightbarTabs QTabBar::tab {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: $muted;
+    font-size: 11px;
+    font-weight: bold;
+    padding: 5px 10px;
+    margin-right: 2px;
+}
+QTabWidget#codeRightbarTabs QTabBar::tab:selected {
+    background: $selection;
+    color: $text;
+}
+QTabWidget#codeRightbarTabs QTabBar::tab:hover {
+    color: $text;
+}
+QTreeWidget#codeOutline {
+    background: transparent;
+    border: none;
+    color: $text;
+}
+QPlainTextEdit#codeProblems {
+    background: transparent;
+    border: none;
+    color: $text;
+    font-size: 11px;
+}
 QPlainTextEdit#codeEditor {
     background: $panel;
     border: none;
