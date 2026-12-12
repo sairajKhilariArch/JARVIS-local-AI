@@ -1,0 +1,748 @@
+"""
+Floating HUD for JARVIS.
+
+One compact always-on-top window that uses the same DesktopService,
+VoiceService and conversation as the main window. It never creates a
+second backend. Closing the HUD only hides it; JARVIS keeps running.
+
+Text replies are not streamed token by token: the local backend returns
+one full answer. The HUD shows real activity (thinking, tool lines from
+the audit log, speaking) and then the full reply.
+"""
+
+import threading
+import time
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui import qt_theme
+from app.ui.design_system import icon as ds_icon
+from app.ui.services import tool_label
+
+
+def _escape(text):
+    from html import escape
+
+    return escape(str(text), quote=True)
+
+
+class HudCanvas(QWidget):
+    """Paints a rounded translucent panel behind the HUD controls."""
+
+    def __init__(self, colors, parent=None):
+        super().__init__(parent)
+        self.colors = colors
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+    def set_colors(self, colors):
+        self.colors = colors
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            rect = self.rect()
+            if rect.width() <= 0 or rect.height() <= 0 or rect.height() > 10000:
+                return
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            bg = QColor(self.colors.get("panel", "#1a2233"))
+            bg.setAlpha(int(255 * 0.97))
+            rect = rect.adjusted(1, 1, -1, -1)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 14, 14)
+            painter.fillPath(path, bg)
+            painter.setPen(QPen(QColor(self.colors.get("border_soft", "#334155"))))
+            painter.drawPath(path)
+        finally:
+            painter.end()
+
+
+class JarvisHud(QWidget):
+    """Floating JARVIS HUD. One instance lives on the main window."""
+
+    def __init__(self, main_window):
+        super().__init__(None)
+        self.main = main_window
+        self.prefs = main_window.prefs
+        self.service = main_window.service
+        self.voice = main_window.voice
+        self.colors = main_window.colors
+        self.fonts = main_window.fonts
+
+        self.setObjectName("jarvisHud")
+        self.setWindowTitle("JARVIS HUD")
+        self.setWindowFlags(
+            Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setMinimumSize(320, 180)
+
+        self._drag_offset = None
+        self._collapsed = bool(self.prefs.get("hud_collapsed", False))
+        self._expanded_size = None
+        self._tool_mark = main_window.service.audit_mark()
+        self._busy = False
+        self._last_status = {}
+        self._screen_capture = None
+        self._ocr = None
+
+        self._build()
+        self.apply_prefs()
+        self._restore_geometry()
+        # _apply_collapse ran inside _build before geometry restore.
+        # Re-apply so a collapsed start keeps 118px and expanded keeps
+        # the restored size (never the huge default max height).
+        self._apply_collapse_restored()
+
+    # ------------------------------------------------------------------
+    # build
+    # ------------------------------------------------------------------
+
+    def _build(self):
+        self.canvas = HudCanvas(self.colors, self)
+        outer = QVBoxLayout(self.canvas)
+        outer.setContentsMargins(10, 8, 10, 10)
+        outer.setSpacing(6)
+
+        # Header: icon + name, status dots, buttons.
+        header = QWidget(self.canvas)
+        header.setObjectName("hudHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(6)
+
+        self.logo = QLabel("J", header)
+        self.logo.setObjectName("hudLogo")
+        self.logo.setFixedSize(26, 26)
+        self.logo.setAlignment(Qt.AlignCenter)
+        header_layout.addWidget(self.logo)
+
+        title_box = QVBoxLayout()
+        title_box.setContentsMargins(0, 0, 0, 0)
+        title_box.setSpacing(0)
+        self.title_label = QLabel("JARVIS", header)
+        self.title_label.setObjectName("hudTitle")
+        self.status_label = QLabel("Ready", header)
+        self.status_label.setObjectName("hudStatus")
+        title_box.addWidget(self.title_label)
+        title_box.addWidget(self.status_label)
+        header_layout.addLayout(title_box)
+        header_layout.addStretch(1)
+
+        self.conn_dot = QLabel("●", header)
+        self.conn_dot.setFixedSize(16, 16)
+        self.conn_dot.setAlignment(Qt.AlignCenter)
+        header_layout.addWidget(self.conn_dot)
+        self.mic_dot = QLabel("●", header)
+        self.mic_dot.setFixedSize(16, 16)
+        self.mic_dot.setAlignment(Qt.AlignCenter)
+        header_layout.addWidget(self.mic_dot)
+
+        self.expand_btn = QPushButton("⌃", header)
+        self.expand_btn.setObjectName("hudIconButton")
+        self.expand_btn.setFixedSize(28, 28)
+        self.expand_btn.setToolTip("Expand or collapse")
+        self.expand_btn.setCursor(Qt.PointingHandCursor)
+        self.expand_btn.clicked.connect(self.toggle_collapse)
+        header_layout.addWidget(self.expand_btn)
+
+        self.screen_btn = QPushButton(header)
+        self.screen_btn.setObjectName("hudIconButton")
+        self.screen_btn.setFixedSize(28, 28)
+        self.screen_btn.setIcon(ds_icon("eye", self.colors, 16))
+        self.screen_btn.setToolTip("Read screen text (asks first)")
+        self.screen_btn.setCursor(Qt.PointingHandCursor)
+        self.screen_btn.clicked.connect(self.screen_action)
+        header_layout.addWidget(self.screen_btn)
+
+        self.hide_btn = QPushButton("–", header)
+        self.hide_btn.setObjectName("hudIconButton")
+        self.hide_btn.setFixedSize(28, 28)
+        self.hide_btn.setToolTip("Hide HUD (Ctrl+Shift+H shows it again)")
+        self.hide_btn.setCursor(Qt.PointingHandCursor)
+        self.hide_btn.clicked.connect(self.hide_hud)
+        header_layout.addWidget(self.hide_btn)
+
+        self.close_btn = QPushButton("✕", header)
+        self.close_btn.setObjectName("hudIconButton")
+        self.close_btn.setFixedSize(28, 28)
+        self.close_btn.setToolTip("Close HUD. JARVIS keeps running.")
+        self.close_btn.setCursor(Qt.PointingHandCursor)
+        self.close_btn.clicked.connect(self.close_hud)
+        header_layout.addWidget(self.close_btn)
+
+        self._header = header
+        outer.addWidget(header)
+
+        # Body: messages + activity. Collapses away.
+        self.body = QWidget(self.canvas)
+        body_layout = QVBoxLayout(self.body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(6)
+
+        self.messages_label = QLabel("", self.body)
+        self.messages_label.setObjectName("hudMessages")
+        self.messages_label.setWordWrap(True)
+        self.messages_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse
+        )
+        self.messages_label.setSizePolicy(
+            QSizePolicy.Preferred, QSizePolicy.Expanding
+        )
+        body_layout.addWidget(self.messages_label, 1)
+
+        self.activity_label = QLabel("", self.body)
+        self.activity_label.setObjectName("hudActivity")
+        self.activity_label.setWordWrap(True)
+        body_layout.addWidget(self.activity_label)
+
+        self.error_label = QLabel("", self.body)
+        self.error_label.setObjectName("hudError")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        body_layout.addWidget(self.error_label)
+
+        outer.addWidget(self.body, 1)
+
+        # Composer.
+        self.composer = QWidget(self.canvas)
+        composer_layout = QHBoxLayout(self.composer)
+        composer_layout.setContentsMargins(0, 0, 0, 0)
+        composer_layout.setSpacing(6)
+
+        self.input_edit = QLineEdit(self.composer)
+        self.input_edit.setObjectName("hudInput")
+        self.input_edit.setPlaceholderText("Ask JARVIS…")
+        self.input_edit.returnPressed.connect(self.send_text)
+        composer_layout.addWidget(self.input_edit, 1)
+
+        self.mic_btn = QPushButton(self.composer)
+        self.mic_btn.setObjectName("hudIconButton")
+        self.mic_btn.setFixedSize(32, 32)
+        self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
+        self.mic_btn.setToolTip("Speak to JARVIS")
+        self.mic_btn.setCursor(Qt.PointingHandCursor)
+        self.mic_btn.clicked.connect(self.toggle_mic)
+        composer_layout.addWidget(self.mic_btn)
+
+        self.send_btn = QPushButton("Send", self.composer)
+        self.send_btn.setObjectName("hudSendButton")
+        self.send_btn.setFixedSize(62, 32)
+        self.send_btn.setCursor(Qt.PointingHandCursor)
+        self.send_btn.clicked.connect(self.send_text)
+        composer_layout.addWidget(self.send_btn)
+
+        outer.addWidget(self.composer)
+
+        # Footer: model, voice, open full app.
+        footer = QWidget(self.canvas)
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
+        footer_layout.setSpacing(6)
+        self.model_label = QLabel("", footer)
+        self.model_label.setObjectName("hudFooter")
+        footer_layout.addWidget(self.model_label, 1)
+        self.voice_label = QLabel("", footer)
+        self.voice_label.setObjectName("hudFooter")
+        footer_layout.addWidget(self.voice_label)
+        self.open_btn = QPushButton("Open JARVIS", footer)
+        self.open_btn.setObjectName("hudOpenButton")
+        self.open_btn.setCursor(Qt.PointingHandCursor)
+        self.open_btn.clicked.connect(self.open_full)
+        footer_layout.addWidget(self.open_btn)
+        outer.addWidget(footer)
+
+        self.setLayout(QVBoxLayout(self))
+        self.layout().setContentsMargins(0, 0, 0, 0)
+        self.layout().setSpacing(0)
+        self.layout().addWidget(self.canvas)
+
+        self._apply_collapse()
+
+    # ------------------------------------------------------------------
+    # preferences and lifecycle
+    # ------------------------------------------------------------------
+
+    def apply_prefs(self):
+        always = bool(self.prefs.get("hud_always_on_top", True))
+        flags = self.windowFlags()
+        if always and not (flags & Qt.WindowStaysOnTopHint):
+            self.setWindowFlags(flags | Qt.WindowStaysOnTopHint)
+        elif not always and (flags & Qt.WindowStaysOnTopHint):
+            self.setWindowFlags(flags & ~Qt.WindowStaysOnTopHint)
+        opacity = max(40, min(100, int(self.prefs.get("hud_transparency", 95))))
+        self.setWindowOpacity(opacity / 100.0)
+        self.activity_label.setVisible(
+            bool(self.prefs.get("hud_show_activity", True))
+        )
+        self.mic_btn.setEnabled(bool(self.prefs.get("hud_voice", True)))
+        self._apply_collapse()
+        self.refresh_footer()
+        if self.isVisible():
+            self._raise()
+
+    def _restore_geometry(self):
+        size = self.prefs.get("hud_size")
+        pos = self.prefs.get("hud_position")
+        if isinstance(size, (list, tuple)) and len(size) == 2:
+            width = max(320, min(900, int(size[0])))
+            height = max(180, min(900, int(size[1])))
+            self.resize(width, height)
+        else:
+            self.resize(380, 460)
+        if isinstance(pos, (list, tuple)) and len(pos) == 2:
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                geo = screen.availableGeometry()
+                x = max(geo.left(), min(geo.right() - 60, int(pos[0])))
+                y = max(geo.top(), min(geo.bottom() - 60, int(pos[1])))
+                self.move(x, y)
+                return
+        self.move(24, 24)
+
+    def _save_geometry(self):
+        self.prefs.set("hud_position", [self.x(), self.y()], save=False)
+        self.prefs.set("hud_size", [self.width(), self.height()], save=False)
+        self.prefs.set("hud_collapsed", self._collapsed, save=False)
+        self.prefs.save()
+
+    def show_hud(self):
+        self.apply_prefs()
+        self.sync_from_main()
+        self.show()
+        self._raise()
+        self.input_edit.setFocus()
+
+    def hide_hud(self):
+        self._save_geometry()
+        self.hide()
+
+    def close_hud(self):
+        """Hide only. The main window and backend keep running."""
+        self.hide_hud()
+
+    def toggle_visible(self):
+        if self.isVisible():
+            self.hide_hud()
+        else:
+            self.show_hud()
+
+    def _raise(self):
+        self.raise_()
+        self.activateWindow()
+
+    def open_full(self):
+        self._save_geometry()
+        win = self.main
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        if hasattr(win, "input"):
+            try:
+                win.input.setFocus()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # expand / collapse and drag
+    # ------------------------------------------------------------------
+
+    def _apply_collapse(self):
+        collapsed = bool(self._collapsed)
+        self.body.setVisible(not collapsed)
+        self.expand_btn.setText("⌄" if collapsed else "⌃")
+        self.expand_btn.setToolTip(
+            "Expand HUD" if collapsed else "Collapse HUD"
+        )
+        if collapsed:
+            if self.height() > 200:
+                self._expanded_size = self.size()
+            self.setFixedHeight(118)
+        else:
+            # Clear the fixed collapsed height before restoring size.
+            self.setMinimumHeight(180)
+            self.setMaximumHeight(16777215)
+            if self._expanded_size is not None and self._expanded_size.height() > 200:
+                self.resize(self._expanded_size)
+            elif self.height() < 250:
+                self.resize(380, 460)
+
+    def _apply_collapse_restored(self):
+        """Apply collapsed state without losing restored geometry."""
+        self.body.setVisible(not self._collapsed)
+        self.expand_btn.setText("⌄" if self._collapsed else "⌃")
+        if self._collapsed:
+            self._expanded_size = self.size()
+            self.setFixedHeight(118)
+        else:
+            self.setMinimumHeight(180)
+            self.setMaximumHeight(16777215)
+            if self.height() < 180 or self.height() > 2000:
+                self.resize(380, 460)
+
+    def toggle_collapse(self):
+        self._collapsed = not self._collapsed
+        self._apply_collapse()
+        self._save_geometry()
+        if not self._collapsed:
+            self.input_edit.setFocus()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self._drag_offset = None
+        self._save_geometry()
+        super().mouseReleaseEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self._collapsed:
+            self._expanded_size = self.size()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+
+    def closeEvent(self, event):
+        # Closing the HUD window (Alt+F4 / system close) only hides it.
+        self.hide_hud()
+        event.ignore()
+
+    def shutdown(self):
+        self._save_geometry()
+        self.hide()
+
+    # ------------------------------------------------------------------
+    # sync with main window
+    # ------------------------------------------------------------------
+
+    def set_theme(self, colors):
+        self.colors = colors
+        self.canvas.set_colors(colors)
+        self.setStyleSheet(qt_theme.stylesheet(colors))
+        self.refresh_footer()
+
+    def sync_from_main(self):
+        """Rebuild the message view from the shared conversation."""
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+        self._render_messages(messages)
+        self._busy = bool(getattr(self.main, "busy", False))
+        self.refresh_footer()
+        self._refresh_activity()
+
+    def on_main_event(self, event):
+        """Main window forwards polled events here (reply, voice, status)."""
+        kind = event.get("type")
+        if kind == "reply":
+            self.sync_from_main()
+            self._busy = False
+            # Speaking may follow; _poll_tick() corrects status each tick.
+            self.set_status("Ready")
+        elif kind == "stopped":
+            self.sync_from_main()
+            self._busy = False
+            self.set_status("Stopped")
+        elif kind == "speech":
+            text = " ".join(str(event.get("text", "")).split())
+            if text:
+                self._append_local("YOU", text)
+        elif kind == "activity":
+            self.set_status(str(event.get("text", "Ready")))
+        elif kind == "status":
+            self._last_status = event.get("data", {}) or {}
+            self.refresh_footer()
+            self._refresh_dots()
+        elif kind == "recording":
+            self.set_status("Listening…" if event.get("on") else "Ready")
+            self._refresh_dots()
+        elif kind == "speaking":
+            self.set_status("Speaking…" if event.get("on") else "Ready")
+            self._refresh_dots()
+        elif kind == "voice_state":
+            state = str(event.get("state", ""))
+            if state == "waiting":
+                self.set_status("Voice ready")
+            elif state == "wake":
+                self.set_status("Listening…")
+            elif state == "unavailable":
+                self.set_status("Voice unavailable")
+            self._refresh_dots()
+        self._refresh_activity()
+
+    def _poll_tick(self):
+        """Called by main _poll each tick: keep status truthful."""
+        self._busy = bool(getattr(self.main, "busy", False))
+        if self._busy:
+            self.set_status("Thinking…")
+        elif getattr(self.voice, "speaking", False):
+            self.set_status("Speaking…")
+        elif getattr(self.voice, "recording", False) or getattr(self.main, "_voice_listening", False):
+            self.set_status("Listening…")
+        elif self.status_label.text() in ("Thinking…", "Speaking…"):
+            self.set_status("Ready")
+        self._refresh_activity()
+
+    def _render_messages(self, messages):
+        parts = []
+        for message in messages or []:
+            role = message.get("role")
+            text = str(message.get("text", "")).strip()
+            if not text:
+                continue
+            if role == "user":
+                name = "YOU · VOICE" if message.get("source") == "voice" else "YOU"
+                parts.append(
+                    f"<div><b style='color:{self.colors.get('accent', '#fff')}'>{_escape(name)}</b><br>{_escape(text)}</div>"
+                )
+            elif role == "assistant":
+                parts.append(
+                    f"<div><b style='color:{self.colors.get('success', '#fff')}'>JARVIS</b><br>{_escape(text)}</div>"
+                )
+            elif role == "error":
+                parts.append(
+                    f"<div><b style='color:{self.colors.get('error', '#fff')}'>PROBLEM</b><br>{_escape(text)}</div>"
+                )
+        html = "<br><br>".join(parts[-30:])
+        self.messages_label.setText(html)
+
+    def _append_local(self, name, text):
+        current = self.messages_label.text()
+        chunk = (
+            f"<div><b>{_escape(name)}</b><br>{_escape(text)}</div>"
+        )
+        self.messages_label.setText(
+            (current + "<br><br>" + chunk) if current else chunk
+        )
+
+    def set_status(self, text):
+        self.status_label.setText(str(text or "Ready"))
+
+    def _refresh_dots(self):
+        colors = self.colors
+        data = self._last_status or {}
+        models = data.get("models") or []
+        lm_error = data.get("lm_error") or ""
+        connected = not lm_error and bool(models)
+        self.conn_dot.setStyleSheet(
+            f"color:{colors.get('success' if connected else 'error', '#888')};"
+        )
+        self.conn_dot.setToolTip(
+            "AI connected" if connected else "AI not connected"
+        )
+        voice = data.get("voice") or {}
+        voice_ok = bool(voice.get("whisper")) if voice else False
+        recording = bool(getattr(self.voice, "recording", False))
+        speaking = bool(getattr(self.voice, "speaking", False))
+        if recording or speaking:
+            color = colors.get("accent", "#888")
+        elif voice_ok:
+            color = colors.get("success", "#888")
+        else:
+            color = colors.get("muted", "#888")
+        self.mic_dot.setStyleSheet(f"color:{color};")
+        self.mic_dot.setToolTip(
+            "Listening" if recording
+            else "Speaking" if speaking
+            else "Voice ready" if voice_ok
+            else "Voice status unknown"
+        )
+
+    def refresh_footer(self):
+        try:
+            from config.settings import Settings
+
+            model = str(Settings.LLM_MODEL or "no model").strip() or "no model"
+        except Exception:
+            model = "no model"
+        self.model_label.setText(model)
+        mode = self.prefs.get("voice_mode", "text_voice")
+        lang = self.prefs.get("language") or "auto"
+        voice_text = {
+            "text": "Voice off",
+            "voice": "Voice replies",
+            "text_voice": "Text + voice",
+        }.get(str(mode), "Text + voice")
+        self.voice_label.setText(f"{voice_text} · {str(lang).upper()}")
+        self._refresh_dots()
+
+    def _refresh_activity(self):
+        if not bool(self.prefs.get("hud_show_activity", True)):
+            self.activity_label.setVisible(False)
+            return
+        self.activity_label.setVisible(True)
+        parts = []
+        if self._busy or bool(getattr(self.main, "busy", False)):
+            parts.append("Thinking…")
+        records = []
+        try:
+            records = self.service.audit_since(self._tool_mark)
+        except Exception:
+            records = []
+        for record in records[-3:]:
+            msg = " ".join(str(record.message or "").split())
+            if len(msg) > 90:
+                msg = msg[:87].rstrip() + "…"
+            line = f"{tool_label(record.tool)} — {record.status}"
+            if msg:
+                line += f" · {msg}"
+            parts.append(line)
+        activity = str(getattr(self.service, "activity", "") or "").strip()
+        if activity and activity not in ("Ready", "Thinking"):
+            parts.append(activity)
+        if getattr(self.voice, "recording", False):
+            parts.append("Listening…")
+        if getattr(self.voice, "speaking", False):
+            parts.append("Speaking…")
+        self.activity_label.setText("\n".join(parts))
+
+    # ------------------------------------------------------------------
+    # send and voice (same paths as the main window)
+    # ------------------------------------------------------------------
+
+    def send_text(self):
+        text = self.input_edit.text().strip()
+        if not text:
+            return
+        if bool(getattr(self.main, "busy", False)) or self._busy:
+            self.set_status("Please wait for the current answer")
+            return
+        self.error_label.setVisible(False)
+        self.input_edit.clear()
+        # Use the main window path so busy state, queue, voice pause and
+        # reply speech stay exactly the same as main-window sending.
+        # _start_message shows the user bubble and begins busy; the
+        # reply event then syncs the HUD from the shared store.
+        if hasattr(self.main, "_start_message"):
+            self.main._start_message(text, "text")
+            self._busy = True
+            self.set_status("Thinking…")
+            self._refresh_activity()
+            return
+        self._append_local("YOU", text)
+        self._busy = True
+        self.set_status("Thinking…")
+        self._refresh_activity()
+        threading.Thread(
+            target=self._send_worker,
+            args=(text, "text"),
+            daemon=True,
+        ).start()
+
+    def _send_worker(self, text, source):
+        try:
+            self.main.service.send(text, source=source)
+        except Exception as error:
+            self.error_label.setText(
+                f"I could not finish that request. {error}"
+            )
+            self.error_label.setVisible(True)
+            self._busy = False
+            self.set_status("Ready")
+
+    def toggle_mic(self):
+        if not bool(self.prefs.get("hud_voice", True)):
+            self.set_status("Voice is off in HUD settings")
+            return
+        main = self.main
+        if bool(getattr(main, "busy", False)):
+            self.set_status("Please wait for the current answer")
+            return
+        # Delegate to the main window so one mic stream exists at a time.
+        if hasattr(main, "toggle_recording"):
+            main.toggle_recording()
+            self.set_status(
+                "Listening…" if getattr(main, "_voice_listening", False)
+                or getattr(self.voice, "recording", False) else "Ready"
+            )
+
+    # ------------------------------------------------------------------
+    # screen awareness (explicit action only, honest about vision)
+    # ------------------------------------------------------------------
+
+    def screen_action(self):
+        """Capture once, OCR once, answer about visible text. On request only."""
+        if not bool(self.prefs.get("hud_screen_permission", False)):
+            self.error_label.setText(
+                "Screen reading is off. Turn on "
+                "'Allow screen reading in HUD' in Settings > HUD, "
+                "then press this button again."
+            )
+            self.error_label.setVisible(True)
+            return
+        self.error_label.setVisible(False)
+        self.set_status("Reading screen…")
+        threading.Thread(target=self._screen_worker, daemon=True).start()
+
+    def _screen_worker(self):
+        try:
+            from computer_control.screen import ScreenCapture
+            from computer_control.ocr import OcrEngine
+
+            if self._screen_capture is None:
+                self._screen_capture = ScreenCapture(
+                    getattr(self.service.assistant, "screen_capture", None)
+                )
+            capture = self._screen_capture.capture()
+            if self._ocr is None:
+                self._ocr = OcrEngine(
+                    getattr(self.service.assistant, "ocr_engine", None)
+                )
+            text = self._ocr.read(capture)
+            try:
+                capture.path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            visible = " ".join(str(text or "").split())[:2000]
+            if not visible:
+                self._screen_done(
+                    "I captured the screen but found no readable text. "
+                    "JARVIS has no vision model here, so it can only "
+                    "answer about visible text."
+                )
+                return
+            self._screen_done(
+                "Visible screen text:\n" + visible
+            )
+        except Exception as error:
+            self._screen_done(
+                f"I could not read the screen. {error} "
+                "No vision model is available, so JARVIS cannot "
+                "understand pictures, only readable text."
+            )
+
+    def _screen_done(self, text):
+        # Runs in worker thread: post back through a timer on GUI thread.
+        def show():
+            self._append_local("SCREEN", text)
+            self.set_status("Ready")
+
+        QTimer.singleShot(0, show)
+
+
+def make_hud(main_window):
+    """Build the one HUD instance for a main window."""
+    return JarvisHud(main_window)

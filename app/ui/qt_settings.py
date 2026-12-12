@@ -1,7 +1,7 @@
 """
 PySide6 settings dialog for JARVIS.
 
-Six pages: General, AI, Voice & Responses, Computer, Access and About. The Access page
+Seven pages: General, AI, Voice & Responses, Computer, Access, HUD and About. The Access page
 lists the persistent folder grants, toggles read/modify access, and lets the
 user add, repoint or remove a folder. Values come from the same Preferences
 and FolderAccessStore objects used by the main window.
@@ -62,6 +62,7 @@ PAGES = (
     ("voice", "Voice & Responses", "mic"),
     ("computer", "Computer", "monitor"),
     ("access", "Access", "shield-check"),
+    ("hud", "HUD", "eye"),
     ("about", "About", "info"),
 )
 
@@ -166,6 +167,7 @@ class QtSettingsDialog(QDialog):
             "voice": ("Voice & Responses", "Voices, spoken replies and reply language.", self._build_voice),
             "computer": ("Computer", "Mouse, keyboard, screen and risky actions.", self._build_computer),
             "access": ("Access", "Folder grants and permissions.", self._build_access),
+            "hud": ("HUD", "Floating window over other apps.", self._build_hud),
             "about": ("About", "Version, privacy and shortcuts.", self._build_about),
         }
         # Create empty page shells so nav order and stack exist at once.
@@ -1167,6 +1169,138 @@ class QtSettingsDialog(QDialog):
         self._refresh_access()
         self.access_status.setText("Removed.")
 
+    def _build_hud(self, layout):
+        prefs = self.app.prefs
+
+        page = self._section(
+            layout,
+            "Floating HUD",
+            "A small window that stays over other apps. It uses the same "
+            "conversation, model and voice as the main window. Closing it "
+            "does not close JARVIS.",
+        )
+
+        self.hud_enabled_var = Switch("Enable HUD")
+        self.hud_enabled_var.setChecked(bool(prefs.get("hud_enabled", True)))
+        self.hud_enabled_var.toggled.connect(self._hud_changed)
+        self._check(page, "Enable HUD", "Show the floating window.", self.hud_enabled_var)
+
+        self.hud_top_var = Switch("Always on top")
+        self.hud_top_var.setChecked(bool(prefs.get("hud_always_on_top", True)))
+        self.hud_top_var.toggled.connect(self._hud_changed)
+        self._check(page, "Always on top", "Stay above other windows.", self.hud_top_var)
+
+        self.hud_launch_var = Switch("Open HUD on start")
+        self.hud_launch_var.setChecked(bool(prefs.get("hud_launch_on_start", False)))
+        self.hud_launch_var.toggled.connect(self._hud_changed)
+        self._check(page, "Open HUD on start", "Show it when JARVIS starts.", self.hud_launch_var)
+
+        self.hud_voice_var = Switch("Voice in HUD")
+        self.hud_voice_var.setChecked(bool(prefs.get("hud_voice", True)))
+        self.hud_voice_var.toggled.connect(self._hud_changed)
+        self._check(page, "Voice in HUD", "Use the microphone button in the HUD.", self.hud_voice_var)
+
+        self.hud_activity_var = Switch("Show activity")
+        self.hud_activity_var.setChecked(bool(prefs.get("hud_show_activity", True)))
+        self.hud_activity_var.toggled.connect(self._hud_changed)
+        self._check(page, "Show activity", "Show thinking and tool lines.", self.hud_activity_var)
+
+        self.hud_screen_var = Switch("Allow screen reading in HUD")
+        self.hud_screen_var.setChecked(bool(prefs.get("hud_screen_permission", False)))
+        self.hud_screen_var.toggled.connect(self._hud_changed)
+        self._check(
+            page,
+            "Allow screen reading in HUD",
+            "Only when you press the HUD eye button. JARVIS reads visible "
+            "text only; no vision model is used.",
+            self.hud_screen_var,
+        )
+
+        # Shortcut: QKeySequenceEdit records the real keys.
+        from PySide6.QtWidgets import QKeySequenceEdit
+
+        self.hud_shortcut_edit = QKeySequenceEdit()
+        seq = str(prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
+        if seq:
+            self.hud_shortcut_edit.setKeySequence(QKeySequence(seq))
+        self.hud_shortcut_edit.keySequenceChanged.connect(self._hud_shortcut_changed)
+        self._row(page, "Show / hide shortcut", "Press keys, then they are saved.", self.hud_shortcut_edit)
+
+        # Transparency 40..100
+        self.hud_transparency_spin = QSpinBox()
+        self.hud_transparency_spin.setRange(40, 100)
+        self.hud_transparency_spin.setSuffix(" %")
+        self.hud_transparency_spin.setValue(int(prefs.get("hud_transparency", 95)))
+        self.hud_transparency_spin.valueChanged.connect(self._hud_transparency_changed)
+        self._row(page, "Transparency", "100 is solid. Lower is see-through.", self.hud_transparency_spin)
+
+        # Position / size are saved by dragging. Show them read-only + reset.
+        pos = prefs.get("hud_position")
+        size = prefs.get("hud_size")
+        pos_text = f"{pos[0]}, {pos[1]}" if isinstance(pos, (list, tuple)) else "default"
+        size_text = f"{size[0]} x {size[1]}" if isinstance(size, (list, tuple)) else "default"
+        self.hud_position_label = QLabel(f"Position: {pos_text}   Size: {size_text}")
+        page.addWidget(self.hud_position_label)
+
+        reset = QPushButton("Reset HUD position and size")
+        reset.clicked.connect(self._hud_reset_geometry)
+        page.addWidget(reset)
+
+        show = QPushButton("Show HUD now")
+        show.clicked.connect(self._hud_show_now)
+        page.addWidget(show)
+
+        page.addWidget(
+            QLabel(
+                "Tip: Ctrl+Shift+H shows or hides the HUD when JARVIS is "
+                "running. The shortcut works from the main window."
+            )
+        )
+
+    def _hud_push(self):
+        self.app.prefs.set("hud_enabled", bool(self.hud_enabled_var.isChecked()), save=False)
+        self.app.prefs.set("hud_always_on_top", bool(self.hud_top_var.isChecked()), save=False)
+        self.app.prefs.set("hud_launch_on_start", bool(self.hud_launch_var.isChecked()), save=False)
+        self.app.prefs.set("hud_voice", bool(self.hud_voice_var.isChecked()), save=False)
+        self.app.prefs.set("hud_show_activity", bool(self.hud_activity_var.isChecked()), save=False)
+        self.app.prefs.set("hud_screen_permission", bool(self.hud_screen_var.isChecked()), save=False)
+        self.app.prefs.save()
+        if hasattr(self.app, "_refresh_hud_after_settings"):
+            self.app._refresh_hud_after_settings()
+
+    def _hud_changed(self, _checked=False):
+        self._hud_push()
+
+    def _hud_shortcut_changed(self, _seq=None):
+        seq = self.hud_shortcut_edit.keySequence().toString()
+        self.app.prefs.set("hud_shortcut", seq)
+        if hasattr(self.app, "_refresh_hud_after_settings"):
+            self.app._refresh_hud_after_settings()
+
+    def _hud_transparency_changed(self, value):
+        self.app.prefs.set("hud_transparency", int(value), save=False)
+        self.app.prefs.save()
+        hud = getattr(self.app, "hud", None)
+        if hud is not None:
+            hud.apply_prefs()
+
+    def _hud_reset_geometry(self):
+        self.app.prefs.set("hud_position", None, save=False)
+        self.app.prefs.set("hud_size", None, save=False)
+        self.app.prefs.set("hud_collapsed", False, save=False)
+        self.app.prefs.save()
+        self.hud_position_label.setText("Position: default   Size: default")
+        hud = getattr(self.app, "hud", None)
+        if hud is not None:
+            hud._collapsed = False
+            hud._expanded_size = None
+            hud._restore_geometry()
+            hud._apply_collapse_restored()
+
+    def _hud_show_now(self):
+        if hasattr(self.app, "show_hud"):
+            self.app.show_hud()
+
     def _build_about(self, layout):
         page = self._section(layout, "JARVIS")
         version = QLabel(
@@ -1375,6 +1509,32 @@ class QtSettingsDialog(QDialog):
                         self._set_box_index(box, index)
                         break
             self._refresh_voice_labels()
+
+        elif key == "hud":
+            self._set_checked(getattr(self, "hud_enabled_var", None), prefs.get("hud_enabled", True))
+            self._set_checked(getattr(self, "hud_top_var", None), prefs.get("hud_always_on_top", True))
+            self._set_checked(getattr(self, "hud_launch_var", None), prefs.get("hud_launch_on_start", False))
+            self._set_checked(getattr(self, "hud_voice_var", None), prefs.get("hud_voice", True))
+            self._set_checked(getattr(self, "hud_activity_var", None), prefs.get("hud_show_activity", True))
+            self._set_checked(getattr(self, "hud_screen_var", None), prefs.get("hud_screen_permission", False))
+            edit = getattr(self, "hud_shortcut_edit", None)
+            if edit is not None:
+                edit.blockSignals(True)
+                seq = str(prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
+                edit.setKeySequence(QKeySequence(seq) if seq else QKeySequence())
+                edit.blockSignals(False)
+            spin = getattr(self, "hud_transparency_spin", None)
+            if spin is not None:
+                spin.blockSignals(True)
+                spin.setValue(int(prefs.get("hud_transparency", 95)))
+                spin.blockSignals(False)
+            label = getattr(self, "hud_position_label", None)
+            if label is not None:
+                pos = prefs.get("hud_position")
+                size = prefs.get("hud_size")
+                pos_text = f"{pos[0]}, {pos[1]}" if isinstance(pos, (list, tuple)) else "default"
+                size_text = f"{size[0]} x {size[1]}" if isinstance(size, (list, tuple)) else "default"
+                label.setText(f"Position: {pos_text}   Size: {size_text}")
 
         elif key == "computer":
             control = prefs.get("computer_control")

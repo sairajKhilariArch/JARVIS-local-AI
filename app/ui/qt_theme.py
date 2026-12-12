@@ -538,6 +538,84 @@ QFrame#section {
     border: none;
     border-radius: 10px;
 }
+QLabel#hudLogo {
+    background: $accent;
+    color: $on_accent;
+    border-radius: 7px;
+    font-weight: 700;
+}
+QLabel#hudTitle {
+    color: $text;
+    font-weight: 700;
+    font-size: 12px;
+}
+QLabel#hudStatus {
+    color: $muted;
+    font-size: 10px;
+}
+QLabel#hudMessages {
+    color: $text;
+    background: transparent;
+}
+QLabel#hudActivity {
+    color: $accent;
+    background: transparent;
+    font-size: 10px;
+}
+QLabel#hudError {
+    color: $error_text;
+    background: $error_bg;
+    border-radius: 6px;
+    padding: 4px 6px;
+}
+QLabel#hudFooter {
+    color: $muted;
+    font-size: 10px;
+}
+QWidget#hudHeader {
+    background: transparent;
+}
+QPushButton#hudIconButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: $muted;
+}
+QPushButton#hudIconButton:hover {
+    background: $card;
+    color: $text;
+}
+QPushButton#hudSendButton {
+    background: $accent;
+    color: $on_accent;
+    border: none;
+    border-radius: 8px;
+    font-weight: 700;
+}
+QPushButton#hudSendButton:hover {
+    background: $accent_soft;
+}
+QPushButton#hudOpenButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: $accent;
+    font-weight: 700;
+}
+QPushButton#hudOpenButton:hover {
+    background: $card;
+    color: $text;
+}
+QLineEdit#hudInput {
+    background: $card;
+    border: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+    color: $text;
+}
+QLineEdit#hudInput:focus {
+    background: $elevated;
+}
 QFrame#row {
     background: transparent;
     border: none;

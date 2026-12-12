@@ -568,6 +568,8 @@ class QtJarvisWindow(QMainWindow):
         self.activity = "Ready"
         self._loading_history = False
         self.settings_dialog = None
+        self.hud = None
+        self._hud_shortcut_obj = None
         self._session_started = time.monotonic()
         self._workspace_buttons = {}
         self._prompt_buttons = {}
@@ -637,6 +639,7 @@ class QtJarvisWindow(QMainWindow):
         self._tick_session()
 
         self.input.setFocus()
+        self._setup_hud()
 
     # ------------------------------------------------------------------
     # startup settings
@@ -1116,6 +1119,16 @@ class QtJarvisWindow(QMainWindow):
         _act_on = bool(getattr(self, "_right_panel_visible", True))
         self.activity_toggle.setChecked(_act_on)
         header_layout.addWidget(self.activity_toggle)
+
+        self.hud_button = QPushButton("HUD")
+        self.hud_button.setObjectName("activityButton")
+        self.hud_button.setFixedSize(54, 28)
+        self.hud_button.setCursor(Qt.PointingHandCursor)
+        self.hud_button.setAccessibleName("Floating HUD")
+        self.hud_button.setToolTip("Show or hide floating HUD (Ctrl+Shift+H)")
+        self.hud_button.setFocusPolicy(Qt.StrongFocus)
+        self.hud_button.clicked.connect(self.toggle_hud)
+        header_layout.addWidget(self.hud_button)
 
         settings_button = QPushButton()
         settings_button.setObjectName("iconButton")
@@ -2556,6 +2569,12 @@ class QtJarvisWindow(QMainWindow):
                 break
             self._handle_event(event)
 
+        if getattr(self, "hud", None) is not None:
+            try:
+                self.hud._poll_tick()
+            except Exception:
+                pass
+
         if self.busy:
             self.tool_mark = self._collect_tools(self.tool_mark)
             if hasattr(self, "context_task_detail"):
@@ -2588,6 +2607,12 @@ class QtJarvisWindow(QMainWindow):
             )
 
     def _handle_event(self, event):
+        if getattr(self, "hud", None) is not None:
+            try:
+                self.hud.on_main_event(event)
+            except Exception:
+                pass
+
         kind = event.get("type")
 
         if kind == "reply":
@@ -3294,6 +3319,11 @@ class QtJarvisWindow(QMainWindow):
         self.fonts = qt_theme.fonts()
         apply_switch_theme(self.colors)
         refresh_switches(self)
+        if getattr(self, "hud", None) is not None:
+            try:
+                self.hud.set_theme(self.colors)
+            except Exception:
+                pass
         self.chat_view.set_theme(self.colors, self.fonts)
         qt_theme.apply(QApplication.instance(), self.colors)
         self.setStyleSheet(qt_theme.stylesheet(self.colors))
@@ -5077,6 +5107,101 @@ class QtJarvisWindow(QMainWindow):
         self.context_environment_detail.setText(text)
 
     # ------------------------------------------------------------------
+    # floating HUD
+    # ------------------------------------------------------------------
+
+    def _setup_hud(self):
+        """Create the one HUD instance and its shortcut. Idempotent."""
+
+        if getattr(self, "_closed", False):
+            return
+
+        if not self.prefs.get("hud_enabled", True):
+            if getattr(self, "hud", None) is not None:
+                self.hud.shutdown()
+                self.hud = None
+            if getattr(self, "_hud_shortcut_obj", None) is not None:
+                self._hud_shortcut_obj.setEnabled(False)
+                self._hud_shortcut_obj = None
+            return
+
+        if getattr(self, "hud", None) is None:
+            from app.ui.hud_window import JarvisHud
+
+            self.hud = JarvisHud(self)
+            self.hud.setStyleSheet(qt_theme.stylesheet(self.colors))
+
+        self.hud.apply_prefs()
+
+        # One shortcut object only. Re-registering replaces it.
+        if getattr(self, "_hud_shortcut_obj", None) is not None:
+            try:
+                self._hud_shortcut_obj.setEnabled(False)
+                self._hud_shortcut_obj.setParent(None)
+            except Exception:
+                pass
+            self._hud_shortcut_obj = None
+
+        sequence = str(self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
+        if sequence.strip():
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(
+                Qt.ApplicationShortcut
+            )
+            shortcut.activated.connect(self.toggle_hud)
+            self._hud_shortcut_obj = shortcut
+
+        if self.prefs.get("hud_launch_on_start", False):
+            self.show_hud()
+
+    def toggle_hud(self):
+        if not self.prefs.get("hud_enabled", True):
+            return
+        self._setup_hud()
+        if getattr(self, "hud", None) is not None:
+            self.hud.toggle_visible()
+
+    def show_hud(self):
+        if not self.prefs.get("hud_enabled", True):
+            return
+        self._setup_hud()
+        if getattr(self, "hud", None) is not None:
+            self.hud.show_hud()
+
+    def hide_hud(self):
+        if getattr(self, "hud", None) is not None:
+            self.hud.hide_hud()
+
+    def _refresh_hud_after_settings(self):
+        """Called when HUD settings change. Reuses the one instance."""
+
+        if not self.prefs.get("hud_enabled", True):
+            if getattr(self, "hud", None) is not None:
+                self.hud.shutdown()
+            if getattr(self, "_hud_shortcut_obj", None) is not None:
+                self._hud_shortcut_obj.setEnabled(False)
+            self.hud = None
+            self._hud_shortcut_obj = None
+            return
+
+        if getattr(self, "hud", None) is None:
+            self._setup_hud()
+            return
+
+        self.hud.apply_prefs()
+        # Shortcut may have changed; rebuild it (one object only).
+        if getattr(self, "_hud_shortcut_obj", None) is not None:
+            self._hud_shortcut_obj.setEnabled(False)
+            self._hud_shortcut_obj.setParent(None)
+            self._hud_shortcut_obj = None
+        sequence = str(self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
+        if sequence.strip():
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ApplicationShortcut)
+            shortcut.activated.connect(self.toggle_hud)
+            self._hud_shortcut_obj = shortcut
+
+    # ------------------------------------------------------------------
     # shutdown
     # ------------------------------------------------------------------
 
@@ -5102,6 +5227,19 @@ class QtJarvisWindow(QMainWindow):
 
         self._closed = True
         self._stop_terminals()
+
+        if getattr(self, "_hud_shortcut_obj", None) is not None:
+            try:
+                self._hud_shortcut_obj.setEnabled(False)
+            except Exception:
+                pass
+            self._hud_shortcut_obj = None
+
+        if getattr(self, "hud", None) is not None:
+            try:
+                self.hud.shutdown()
+            except Exception:
+                pass
 
         for action in (
             self.voice_loop.stop,

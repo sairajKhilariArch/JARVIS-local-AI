@@ -532,7 +532,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertTrue(self.window.sidebar_settings_btn.isVisible())
         self.assertTrue(hasattr(self.window, "sidebar_stack"))
         self.assertTrue(hasattr(self.window, "_workspace_buttons"))
-        self.assertEqual(set(self.window._workspace_buttons), {"Chat", "Code"})
+        self.assertEqual(set(self.window._workspace_buttons), {"Chat", "Code", "Details"})
 
     def test_nav_files_and_code_open_code_view(self):
         self.assertEqual(self.window.pages.count(), 3)
