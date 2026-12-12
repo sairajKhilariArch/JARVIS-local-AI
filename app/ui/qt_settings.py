@@ -54,7 +54,7 @@ LANGUAGES = {
 
 PAGES = (
     ("general", "General", "⚙"),
-    ("ai", "AI", "✦"),
+    ("ai", "AI Models", "✦"),
     ("voice", "Voice", "●"),
     ("computer", "Computer", "⌘"),
     ("access", "Access", "🔒"),
@@ -338,11 +338,11 @@ class QtSettingsDialog(QDialog):
         )
 
         names = list(qt_theme.PALETTES)
-        current = self.app.prefs.get("theme", "light")
+        current = self.app.prefs.get("theme", "studio")
         self.theme_box = self._combo(
             layout_page,
             [qt_theme.PALETTES[name]["name"] for name in names],
-            qt_theme.PALETTES.get(current, qt_theme.PALETTES["light"])["name"],
+            qt_theme.PALETTES.get(current, qt_theme.PALETTES["studio"])["name"],
             self._theme_changed,
         )
         index = (

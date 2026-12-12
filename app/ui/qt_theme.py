@@ -14,6 +14,38 @@ from PySide6.QtWidgets import QApplication
 
 
 PALETTES = {
+    "studio": {
+        "name": "Studio dark",
+        "background": "#24232b",
+        "sidebar": "#302e38",
+        "panel": "#2c2a34",
+        "panel_alt": "#302e38",
+        "card": "#393642",
+        "card_hover": "#43404e",
+        "border": "#514d5a",
+        "border_soft": "#3d3947",
+        "text": "#f5f3f7",
+        "muted": "#a8a4b0",
+        "subtle": "#8b8796",
+        "accent": "#f2c94c",
+        "accent_soft": "#4a3f1e",
+        "accent_dim": "#c9a227",
+        "user": "#f2c94c",
+        "assistant": "#f2c94c",
+        "success": "#43b581",
+        "warning": "#f2c94c",
+        "error": "#e05d5d",
+        "selection": "#4a4636",
+        "on_accent": "#24232b",
+        "primary_text": "#24232b",
+        "error_bg": "#3d2426",
+        "error_border": "#6b3a3d",
+        "error_text": "#f5d7d7",
+        "code_keyword": "#7ee787",
+        "code_string": "#f2c94c",
+        "code_number": "#ff9f68",
+        "code_comment": "#8b8796",
+    },
     "light": {
         "name": "Light",
         "background": "#f6f7f9",
@@ -116,31 +148,35 @@ THEMES = tuple(PALETTES)
 
 # Derived code colours keep syntax highlighting readable in both themes.
 _CODE_KEYWORD = {
+    "studio": "#7ee787",
     "light": "#15803d",
     "cyan": "#7ee787",
     "blue": "#9ee7a8",
 }
 _CODE_STRING = {
+    "studio": "#f2c94c",
     "light": "#b45309",
     "cyan": "#f4bc55",
     "blue": "#f4bc55",
 }
 _CODE_NUMBER = {
+    "studio": "#ff9f68",
     "light": "#c2410c",
     "cyan": "#ff9f68",
     "blue": "#ffb86b",
 }
 _CODE_COMMENT = {
+    "studio": "#8b8796",
     "light": "#66788d",
     "cyan": "#6f8ba8",
     "blue": "#7f92b8",
 }
 
 
-def palette(name="light"):
-    """Return a copy of a named palette, or the light default."""
+def palette(name="studio"):
+    """Return a copy of a named palette, or the studio dark default."""
 
-    return dict(PALETTES.get(name, PALETTES["light"]))
+    return dict(PALETTES.get(name, PALETTES["studio"]))
 
 
 def _family():
@@ -247,6 +283,75 @@ QFrame#sidebar {
 QFrame#activityPanel {
     background: $panel;
     border: none;
+}
+QFrame#activityRail {
+    background: $sidebar;
+    border: none;
+    border-right: 1px solid $border_soft;
+}
+QPushButton#railButton {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: $muted;
+    font-size: 15px;
+    padding: 4px;
+}
+QPushButton#railButton:hover {
+    background: $panel_alt;
+    color: $text;
+}
+QPushButton#railButton:checked {
+    background: $accent_soft;
+    border: 1px solid $accent_dim;
+    color: $accent;
+}
+QFrame#statusBar {
+    background: $sidebar;
+    border: none;
+    border-top: 1px solid $border_soft;
+}
+QFrame#queueCard {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 10px;
+}
+QLineEdit#contextSearch {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+QTreeWidget#fileTree {
+    background: $panel;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    alternate-background-color: $panel_alt;
+    outline: none;
+}
+QTreeWidget#fileTree::item {
+    padding: 3px 6px;
+    color: $text;
+}
+QTreeWidget#fileTree::item:selected {
+    background: $selection;
+    color: $text;
+}
+QPlainTextEdit#codeEditor {
+    background: $panel;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    padding: 8px 10px;
+    selection-background-color: $selection;
+    selection-color: $text;
+}
+QPlainTextEdit#terminalView {
+    background: $background;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    padding: 8px 10px;
+    selection-background-color: $selection;
+    selection-color: $text;
 }
 QFrame#activityPanel QScrollArea {
     background: transparent;

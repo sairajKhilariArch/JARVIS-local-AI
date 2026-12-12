@@ -10,6 +10,38 @@ from tkinter import font as tkfont
 
 
 PALETTES = {
+    "studio": {
+        "name": "Studio dark",
+        "background": "#24232b",
+        "sidebar": "#302e38",
+        "panel": "#2c2a34",
+        "panel_alt": "#302e38",
+        "card": "#393642",
+        "card_hover": "#43404e",
+        "border": "#514d5a",
+        "border_soft": "#3d3947",
+        "text": "#f5f3f7",
+        "muted": "#a8a4b0",
+        "subtle": "#8b8796",
+        "accent": "#f2c94c",
+        "accent_soft": "#4a3f1e",
+        "accent_dim": "#c9a227",
+        "user": "#f2c94c",
+        "assistant": "#f2c94c",
+        "success": "#43b581",
+        "warning": "#f2c94c",
+        "error": "#e05d5d",
+        "selection": "#4a4636",
+        "on_accent": "#24232b",
+        "primary_text": "#24232b",
+        "error_bg": "#3d2426",
+        "error_border": "#6b3a3d",
+        "error_text": "#f5d7d7",
+        "code_keyword": "#7ee787",
+        "code_string": "#f2c94c",
+        "code_number": "#ff9f68",
+        "code_comment": "#8b8796",
+    },
     "light": {
         "name": "Light",
         "background": "#f6f7f9",
@@ -111,8 +143,8 @@ PALETTES = {
 THEMES = tuple(PALETTES)
 
 
-def palette(theme="light"):
-    return dict(PALETTES.get(theme, PALETTES["light"]))
+def palette(theme="studio"):
+    return dict(PALETTES.get(theme, PALETTES["studio"]))
 
 
 def _family(root, wanted, fallback):

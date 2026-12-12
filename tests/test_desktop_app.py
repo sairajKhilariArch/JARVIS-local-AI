@@ -570,7 +570,7 @@ class PreferenceTests(unittest.TestCase):
     def test_defaults(self):
         prefs = Preferences(path=self.path)
 
-        self.assertEqual(prefs.get("theme"), "light")
+        self.assertEqual(prefs.get("theme"), "studio")
         self.assertEqual(prefs.voice_mode, "text_voice")
         self.assertFalse(prefs.get("wake_word"))
         self.assertTrue(prefs.speaks("text"))

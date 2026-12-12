@@ -399,3 +399,50 @@ Add your chosen open-source license here before publishing the repository.
 <sub>Built with curiosity, code, and artificial intelligence. ❤️</sub>
 
 </div>
+
+## Premium AI Agent Desktop Studio (version 2.0 interface)
+
+JARVIS now opens as a unified desktop studio in the **Studio dark** theme
+(warm yellow accent on charcoal). Light and the older cyan/blue themes remain
+available in Settings > General > Appearance.
+
+Layout regions, all connected to the existing backend:
+
+- **Left activity rail** (icons with tooltips): Home, Workspace, File Explorer,
+  Chat, Agents, Tasks, Tools and Skills, Memory, Terminal, Settings. Each icon
+  performs a real action (focus search, open Code Studio, open the matching
+  right-panel tab, or open Settings) without losing the active conversation.
+- **Project/chat sidebar**: existing conversation list with search, pin,
+  rename, clear and delete. There is no separate project database; the project
+  root is this repository (`PROJECT_ROOT`).
+- **Main chat workspace** with the existing full-width bubbles, markdown, code
+  highlighting, run log, and Build/Plan/Mission/Skills prompt chips.
+- **Code Studio** (Code tab): real file tree under the project root with
+  search, double-click to open, context-menu rename/delete, new file/folder,
+  multi-tab editor with unsaved-change indicator and save, an integrated
+  terminal (real `cmd.exe`/`bash` subprocess per tab, streaming output, stop
+  and clear), and real Git actions (status, diff, stage/unstage all, commit,
+  push, pull) using the system `git`.
+- **Right contextual panel** tabs: Task, Context, Changes, Review, Memory,
+  Agents, Environment. Content comes only from real state (stored tool records,
+  `git status`, conversation messages). Agents tab states honestly that this is
+  a single-agent application.
+- **Message queue**: sending while JARVIS is busy queues the message; the queue
+  card supports move up/down, edit last (back into the composer), and clear.
+  Queued messages send in order when the current answer finishes.
+- **Attachments**: the Attach button inserts a chosen text file as context text
+  at the start of the next message.
+- **Bottom status bar**: current task text, real LM Studio model/provider state,
+  voice state, and CPU/RAM from `psutil` plus GPU/VRAM from `nvidia-smi` only
+  when the system reports them. Nothing is fabricated; unavailable metrics show
+  as unavailable.
+
+Reused, not replaced: `DesktopService`, `ConversationStore`, LM Studio probe
+(`probe_lmstudio`), Whisper/Piper voice services, tool audit records, and the
+existing Settings dialog pages.
+
+Known missing backend features (marked missing, not faked): token streaming,
+message edit/delete/regenerate/feedback controls in chat bubbles, per-message
+timestamps in the UI, image/document understanding beyond text attachment,
+queue drag reorder, full git history/branch UI, and multi-agent execution.
+

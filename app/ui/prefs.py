@@ -14,7 +14,7 @@ from config.settings import PROJECT_ROOT
 DEFAULT_PATH = PROJECT_ROOT / "memory" / "ui_preferences.json"
 
 DEFAULTS = {
-    "theme": "light",
+    "theme": "studio",
     "model": None,
     "temperature": None,
     "max_tokens": None,
@@ -24,6 +24,10 @@ DEFAULTS = {
     "sidebar": True,
     "right_panel": True,
     "workspace_mode": "Chat",
+    "rail_section": "chat",
+    "context_tab": "task",
+    "code_open_files": [],
+    "code_active_file": None,
     "prompt_mode": "Build",
     "onboard_message": False,
     "onboard_voice": False,

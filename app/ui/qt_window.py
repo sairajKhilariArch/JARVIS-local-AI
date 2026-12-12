@@ -13,6 +13,7 @@ import queue
 import re
 import threading
 import time
+import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
@@ -33,6 +34,10 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSplitter,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -70,6 +75,27 @@ STATUS_OK = "ok"
 STATUS_BAD = "bad"
 
 WORKSPACE_MODES = ("Code", "Chat")
+RAIL_SECTIONS = (
+    ("home", "⌂", "Home"),
+    ("workspace", "▦", "Workspace"),
+    ("files", "▤", "File Explorer"),
+    ("chat", "◈", "Chat"),
+    ("agents", "◎", "Agents"),
+    ("tasks", "☰", "Tasks"),
+    ("tools", "⚒", "Tools and Skills"),
+    ("memory", "♥", "Memory"),
+    ("terminal", "›_", "Terminal"),
+    ("settings", "⚙", "Settings"),
+)
+CONTEXT_TABS = (
+    ("task", "Task"),
+    ("context", "Context"),
+    ("changes", "Changes"),
+    ("review", "Review"),
+    ("memory", "Memory"),
+    ("agents", "Agents"),
+    ("environment", "Environment"),
+)
 PROMPT_MODES = ("Build", "Plan", "Mission", "Skills")
 FILE_PATTERN = re.compile(
     r"[A-Za-z0-9_.\\/-]+\.(?:py|md|json|txt|ts|tsx|js|jsx|html|css|qss|"
@@ -381,7 +407,7 @@ class QtJarvisWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
 
-        self.colors = qt_theme.palette(self.prefs.get("theme", "light"))
+        self.colors = qt_theme.palette(self.prefs.get("theme", "studio"))
         self.fonts = qt_theme.fonts()
 
         self.events = queue.Queue()
@@ -425,6 +451,19 @@ class QtJarvisWindow(QMainWindow):
         self._model_names = []
         self._populating_models = False
         self._onboarding_rows = {}
+        self._rail_buttons = {}
+        self._rail_section = "chat"
+        self._message_queue = []
+        self._task_started = None
+        self._code_open = []
+        self._code_dirty = set()
+        self._code_active = None
+        self._code_suppress = False
+        self._terminal_procs = []
+        self._context_tabs = {}
+        self._run_started = None
+        self._last_metrics = {}
+        self._metrics_busy = False
 
         self.setWindowTitle("JARVIS — Personal Assistant")
         self._resize_for_screen()
@@ -521,27 +560,48 @@ class QtJarvisWindow(QMainWindow):
     def _build(self):
         central = QWidget()
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
+        root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        body = QSplitter(Qt.Horizontal)
+        body.setObjectName("studioBody")
+        body.setChildrenCollapsible(False)
+        root.addWidget(body, 1)
+
+        self.rail = QFrame()
+        self.rail.setObjectName("activityRail")
+        self.rail.setFixedWidth(56)
+        body.addWidget(self.rail)
+
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(282)
-        root.addWidget(self.sidebar)
+        self.sidebar.setMinimumWidth(220)
+        self.sidebar.setMaximumWidth(340)
+        body.addWidget(self.sidebar)
 
         self.center = QFrame()
         self.center.setObjectName("center")
-        root.addWidget(self.center, 1)
+        body.addWidget(self.center)
 
         self.activity_panel = QFrame()
         self.activity_panel.setObjectName("activityPanel")
-        self.activity_panel.setFixedWidth(292)
-        root.addWidget(self.activity_panel)
+        self.activity_panel.setMinimumWidth(240)
+        self.activity_panel.setMaximumWidth(420)
+        body.addWidget(self.activity_panel)
 
+        body.setStretchFactor(0, 0)
+        body.setStretchFactor(1, 0)
+        body.setStretchFactor(2, 1)
+        body.setStretchFactor(3, 0)
+        body.setSizes([56, 282, 760, 292])
+        self._body_splitter = body
+
+        self._build_rail()
         self._build_sidebar()
         self._build_center()
         self._build_activity()
+        self._build_status_bar()
 
         if not self.prefs.get("sidebar", True):
             self.sidebar.setVisible(False)
@@ -876,6 +936,8 @@ class QtJarvisWindow(QMainWindow):
         self.thinking.setVisible(False)
         layout.addWidget(self.thinking)
 
+        self._build_queue_card(layout)
+        self._build_code_studio(layout)
         self._build_input()
         self.hint = QLabel(HINT)
         self.hint.setAlignment(Qt.AlignCenter)
@@ -953,6 +1015,11 @@ class QtJarvisWindow(QMainWindow):
         row_layout.setSpacing(6)
 
         self.mic_button = QPushButton("🎙  Speak")
+        self.attach_button = QPushButton("＋  Attach")
+        self.attach_button.setToolTip("Add a text file as context in your next message")
+        self.attach_button.clicked.connect(self._attach_file)
+        row_layout.addWidget(self.attach_button)
+
         self.mic_button.clicked.connect(self.toggle_recording)
         row_layout.addWidget(self.mic_button)
 
@@ -1247,6 +1314,9 @@ class QtJarvisWindow(QMainWindow):
         footer.setStyleSheet(f"color:{colors['subtle']};")
         layout.addWidget(footer, 1)
 
+        self._build_context_panel()
+        self._refresh_context_tabs()
+
     # ------------------------------------------------------------------
     # workspace controls
     # ------------------------------------------------------------------
@@ -1271,6 +1341,8 @@ class QtJarvisWindow(QMainWindow):
         self.input.setPlaceholderText(
             "Ask about code, files or tests…" if mode == "Code" else PLACEHOLDER
         )
+        if hasattr(self, "code_studio"):
+            self.code_studio.setVisible(mode == "Code")
         if save:
             self.prefs.set("workspace_mode", mode)
             self._set_activity(f"{mode} workspace")
@@ -1682,12 +1754,16 @@ class QtJarvisWindow(QMainWindow):
         self.send_text()
 
     def send_text(self):
-        if self.busy:
-            return
-
         text = self._input_text()
 
         if not text:
+            return
+
+        if self.busy:
+            self._message_queue.append(text)
+            self.input.clear()
+            self._refresh_queue_ui()
+            self._set_activity("Message queued")
             return
 
         self._mark_onboarding("message")
@@ -1719,6 +1795,7 @@ class QtJarvisWindow(QMainWindow):
 
     def _begin_busy(self, activity):
         self.busy = True
+        self._run_started = time.monotonic()
         self.activity = activity
         self.voice_loop.pause()
         self._set_activity(activity)
@@ -1734,6 +1811,12 @@ class QtJarvisWindow(QMainWindow):
         self._sync_send_state()
 
     def _end_busy(self):
+        if self._message_queue:
+            text = self._message_queue.pop(0)
+            self._refresh_queue_ui()
+            self._start_message(text, "text")
+            return
+
         self.busy = False
         self._set_header("Ready")
         self.stop_button.hide()
@@ -1925,6 +2008,9 @@ class QtJarvisWindow(QMainWindow):
     def _set_activity(self, text):
         self.activity = text
         self.activity_var.setText(text)
+
+        if hasattr(self, "status_task"):
+            self.status_task.setText(text)
 
     def _set_header(self, text, ok=True):
         self.header_status.setText(text)
@@ -2155,6 +2241,9 @@ class QtJarvisWindow(QMainWindow):
             self.status_labels["voice"].setText(label)
             self._set_dots("voice", color)
 
+            if hasattr(self, "status_voice"):
+                self.status_voice.setText(f"Voice: {label}")
+
     def _escape(self):
         if self.voice.recording:
             self.voice.stop_recording()
@@ -2185,6 +2274,11 @@ class QtJarvisWindow(QMainWindow):
 
         if self.busy:
             self.tool_mark = self._collect_tools(self.tool_mark)
+            if hasattr(self, "context_task_detail"):
+                # Task facts only. The full tabs (including git status)
+                # refresh on tab selection and rail activation, not on
+                # every poll while work is running.
+                self._refresh_task_tab()
             live = str(getattr(self.service, "activity", "") or "")
             if live and live != self.activity_var.text():
                 self.activity_var.setText(live)
@@ -2664,6 +2758,12 @@ class QtJarvisWindow(QMainWindow):
         self.detail_labels["microphone"].setText(short_mic or "Not found")
         self.detail_labels["microphone"].setToolTip(microphone)
 
+        if hasattr(self, "status_model"):
+            self.status_model.setText(f"● {model if connected and model else 'No model loaded'}")
+            self.status_model.setStyleSheet(f"color:{colors['success'] if connected else colors['error']};")
+            self.status_provider.setText("LM Studio · local" if connected else "LM Studio · disconnected")
+            self.status_provider.setStyleSheet(f"color:{colors['muted']};")
+
         computer = bool(data.get("computer"))
         self.status_labels["computer"].setText(
             "Available" if computer else "Unavailable"
@@ -2721,9 +2821,1157 @@ class QtJarvisWindow(QMainWindow):
         if self.settings_dialog is dialog:
             self.settings_dialog = None
 
+    # ==================================================================
+    # Studio: left activity rail
+    # ==================================================================
+
+    def _build_rail(self):
+        layout = QVBoxLayout(self.rail)
+        layout.setContentsMargins(8, 10, 8, 10)
+        layout.setSpacing(6)
+
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+
+        for key, icon, label in RAIL_SECTIONS:
+            button = QPushButton(icon)
+            button.setObjectName("railButton")
+            button.setFixedSize(40, 40)
+            button.setCheckable(True)
+            button.setToolTip(label)
+            button.clicked.connect(
+                lambda _checked=False, value=key: self._activate_rail(value)
+            )
+            group.addButton(button)
+            layout.addWidget(button, 0, Qt.AlignHCenter)
+            self._rail_buttons[key] = button
+
+        layout.addStretch(1)
+
+        saved = self.prefs.get("rail_section", "chat")
+        self._activate_rail(
+            saved if saved in self._rail_buttons else "chat", save=False
+        )
+
+    def _activate_rail(self, key, save=True):
+        self._rail_section = key
+        button = self._rail_buttons.get(key)
+        if button is not None:
+            button.setChecked(True)
+
+        # During _build the rail is created before the center widgets.
+        # Only mark the active button now; sections are applied later.
+        if not hasattr(self, "input"):
+            if save:
+                self.prefs.set("rail_section", key)
+            return
+
+        if key == "home":
+            self._set_workspace_mode("Chat", save=False)
+            self.chat_view.scroll_to_top()
+            self._set_activity("Chat")
+        elif key == "workspace":
+            if not self.sidebar.isVisible():
+                self.toggle_sidebar()
+            self.search.setFocus()
+            self._set_activity("Workspace: conversations")
+        elif key == "files":
+            self._set_workspace_mode("Code", save=False)
+            self._refresh_file_tree()
+            self._set_activity("File Explorer")
+        elif key == "chat":
+            self._set_workspace_mode("Chat", save=False)
+            self.input.setFocus()
+            self._set_activity("Chat")
+        elif key in ("agents", "tasks"):
+            self._open_context_tab("task")
+            self._refresh_context_tabs()
+            self._set_activity("Agents" if key == "agents" else "Tasks")
+        elif key == "tools":
+            self._open_context_tab("agents")
+            self._refresh_context_tabs()
+            self._set_activity("Tools and Skills")
+        elif key == "memory":
+            self._open_context_tab("memory")
+            self._refresh_context_tabs()
+            self._set_activity("Memory")
+        elif key == "terminal":
+            self._set_workspace_mode("Code", save=False)
+            self._refresh_file_tree()
+            if hasattr(self, "terminal_input"):
+                self.terminal_input.setFocus()
+            self._set_activity("Terminal")
+        elif key == "settings":
+            self.open_settings("general")
+
+        if save:
+            self.prefs.set("rail_section", key)
+
+    def _open_context_tab(self, key):
+        if not self.activity_panel.isVisible():
+            self.toggle_right_panel()
+        tabs = getattr(self, "context_tabs_widget", None)
+        if tabs is not None:
+            index = tabs.indexOf(self._context_tabs[key])
+            if index >= 0:
+                tabs.setCurrentIndex(index)
+            self._context_tab_key = key
+            self.prefs.set("context_tab", key)
+
+    # ==================================================================
+    # Studio: bottom status bar (real data only; no fake metrics)
+    # ==================================================================
+
+    def _build_status_bar(self):
+        bar = QFrame()
+        bar.setObjectName("statusBar")
+        bar.setFixedHeight(28)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(12, 0, 12, 0)
+        layout.setSpacing(14)
+
+        self.status_task = QLabel("Ready")
+        self.status_task.setFont(self.fonts["tiny"])
+        layout.addWidget(self.status_task)
+
+        self.status_model = QLabel("● No model loaded")
+        self.status_model.setFont(self.fonts["tiny"])
+        layout.addWidget(self.status_model)
+
+        self.status_provider = QLabel("LM Studio")
+        self.status_provider.setFont(self.fonts["tiny"])
+        layout.addWidget(self.status_provider)
+
+        self.status_voice = QLabel("Voice idle")
+        self.status_voice.setFont(self.fonts["tiny"])
+        layout.addWidget(self.status_voice)
+
+        self.status_metrics = QLabel("CPU · RAM · GPU: unavailable")
+        self.status_metrics.setFont(self.fonts["tiny"])
+        self.status_metrics.setToolTip(
+            "Real system metrics when psutil can read them. "
+            "GPU values are shown only if the system reports them."
+        )
+        layout.addWidget(self.status_metrics)
+
+        layout.addStretch(1)
+
+        self.status_session = QLabel("Local session 00:00")
+        self.status_session.setFont(self.fonts["tiny"])
+        layout.addWidget(self.status_session)
+
+        layout.addStretch(1)
+        self._status_bar = bar
+
+        central = self.centralWidget()
+        central.layout().addWidget(bar)
+
+        self._metrics_timer = QTimer(self)
+        self._metrics_timer.timeout.connect(self._refresh_metrics)
+        self._metrics_timer.start(5000)
+        self._refresh_metrics()
+
+    def _refresh_metrics(self):
+        if self._metrics_busy or getattr(self, "_closed", False):
+            return
+        self._metrics_busy = True
+        threading.Thread(target=self._metrics_worker, daemon=True).start()
+
+    def _metrics_worker(self):
+        data = {}
+        try:
+            import psutil
+
+            data["cpu"] = psutil.cpu_percent(interval=None)
+            mem = psutil.virtual_memory()
+            data["ram"] = mem.percent
+        except Exception:
+            pass
+        try:
+            import subprocess as _sp
+
+            out = _sp.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=utilization.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                parts = [p.strip() for p in out.stdout.strip().splitlines()[0].split(",")]
+                if len(parts) >= 3:
+                    data["gpu"] = parts[0]
+                    data["vram"] = (parts[1], parts[2])
+        except Exception:
+            pass
+        self._last_metrics = data
+        self._metrics_busy = False
+        try:
+            QTimer.singleShot(0, self._update_metrics_label)
+        except Exception:
+            pass
+
+    def _update_metrics_label(self):
+        if not hasattr(self, "status_metrics"):
+            return
+        data = self._last_metrics or {}
+        bits = []
+        if "cpu" in data:
+            bits.append(f"CPU {data['cpu']:.0f}%")
+        if "ram" in data:
+            bits.append(f"RAM {data['ram']:.0f}%")
+        if "gpu" in data:
+            bits.append(f"GPU {data['gpu']}%")
+        if "vram" in data:
+            used, total = data["vram"]
+            try:
+                pct = 100.0 * float(used) / max(1.0, float(total))
+                bits.append(f"VRAM {pct:.0f}%")
+            except (TypeError, ValueError):
+                pass
+        self.status_metrics.setText(
+            "  ·  ".join(bits) if bits else "CPU · RAM · GPU: unavailable"
+        )
+
+    # ==================================================================
+    # Studio: message queue
+    # ==================================================================
+
+    def _build_queue_card(self, layout):
+        card = QFrame()
+        card.setObjectName("queueCard")
+        card_layout = QHBoxLayout(card)
+        card_layout.setContentsMargins(10, 6, 10, 6)
+        card_layout.setSpacing(8)
+
+        label = QLabel("QUEUED")
+        label.setFont(self.fonts["tiny"])
+        label.setStyleSheet(f"color:{self.colors['subtle']};")
+        card_layout.addWidget(label)
+
+        self.queue_list = QLabel("No queued messages")
+        self.queue_list.setFont(self.fonts["small"])
+        self.queue_list.setWordWrap(True)
+        card_layout.addWidget(self.queue_list, 1)
+
+        self.queue_up = QPushButton("▲")
+        self.queue_up.setObjectName("iconButton")
+        self.queue_up.setFixedSize(26, 26)
+        self.queue_up.setToolTip("Move last queued message up")
+        self.queue_up.clicked.connect(lambda: self._move_queued(-1))
+        card_layout.addWidget(self.queue_up)
+
+        self.queue_down = QPushButton("▼")
+        self.queue_down.setObjectName("iconButton")
+        self.queue_down.setFixedSize(26, 26)
+        self.queue_down.setToolTip("Move first queued message down")
+        self.queue_down.clicked.connect(lambda: self._move_queued(1))
+        card_layout.addWidget(self.queue_down)
+
+        self.queue_edit = QPushButton("Edit last")
+        self.queue_edit.setObjectName("ghost")
+        self.queue_edit.setToolTip("Put the last queued message back in the composer")
+        self.queue_edit.clicked.connect(self._edit_last_queued)
+        card_layout.addWidget(self.queue_edit)
+
+        self.queue_clear = QPushButton("Clear")
+        self.queue_clear.setObjectName("ghost")
+        self.queue_clear.clicked.connect(self._clear_queue)
+        card_layout.addWidget(self.queue_clear)
+
+        card.setVisible(False)
+        layout.addWidget(card)
+        self.queue_card = card
+
+    def _refresh_queue_ui(self):
+        if not hasattr(self, "queue_card"):
+            return
+        self.queue_card.setVisible(bool(self._message_queue))
+        if not self._message_queue:
+            self.queue_list.setText("No queued messages")
+            return
+        lines = []
+        for index, text in enumerate(self._message_queue, 1):
+            short = " ".join(str(text).split())
+            if len(short) > 80:
+                short = short[:77].rstrip() + "…"
+            lines.append(f"{index}. {short}")
+        self.queue_list.setText("\n".join(lines))
+
+    def _move_queued(self, delta):
+        if len(self._message_queue) < 2:
+            return
+        if delta < 0:
+            text = self._message_queue.pop()
+            self._message_queue.insert(0, text)
+        else:
+            text = self._message_queue.pop(0)
+            self._message_queue.append(text)
+        self._refresh_queue_ui()
+        self._set_activity("Queue order updated")
+
+    def _edit_last_queued(self):
+        if not self._message_queue:
+            return
+        text = self._message_queue.pop()
+        if self.input.toPlainText().strip():
+            self._message_queue.append(self.input.toPlainText().strip())
+        self.input.setPlainText(text)
+        self.input.setFocus()
+        self._refresh_queue_ui()
+
+    def _clear_queue(self):
+        self._message_queue = []
+        self._refresh_queue_ui()
+        self._set_activity("Queue cleared")
+
+    # ==================================================================
+    # Studio: attachments (context text prepended to next send)
+    # ==================================================================
+
+    def _attach_file(self):
+        path, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Attach file as context",
+            str(PROJECT_ROOT),
+            "Text and code files (*.txt *.md *.py *.pyw *.js *.ts *.tsx *.jsx "
+            "*.json *.csv *.html *.css *.xml *.yaml *.yml *.toml *.ini *.log);"
+            "All files (*)",
+        )
+        if not path:
+            return
+        target = Path(path)
+        try:
+            text = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            self._show_error(f"I could not read that file. {error}")
+            return
+        if len(text) > 12000:
+            text = text[:12000] + "\n[truncated]"
+        block = f"[Attached file: {target.name}]\n{text}\n[/Attached file]\n\n"
+        current = self.input.toPlainText().strip()
+        self.input.setPlainText(block + current if current else block.rstrip())
+        self.input.setFocus()
+        self._set_activity(f"Attached {target.name}")
+
+    # ==================================================================
+    # Studio: Code Studio (real files, real terminal, real git)
+    # ==================================================================
+
+    TEXT_EXTENSIONS = {
+        ".py", ".txt", ".md", ".json", ".csv", ".html", ".css", ".js",
+        ".ts", ".tsx", ".jsx", ".xml", ".yaml", ".yml", ".toml", ".ini",
+        ".log", ".ps1", ".bat", ".sh", ".sql", ".cfg", ".env.example",
+        ".gitignore",
+    }
+    MAX_EDITOR_BYTES = 2_000_000
+
+    def _build_code_studio(self, layout):
+        panel = QFrame()
+        panel.setObjectName("codeStudio")
+        panel.setMinimumHeight(260)
+        root = QVBoxLayout(panel)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        head = QWidget()
+        head_layout = QHBoxLayout(head)
+        head_layout.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("CODE STUDIO")
+        title.setFont(self.fonts["bold"])
+        head_layout.addWidget(title)
+        head_layout.addStretch(1)
+        self.code_new_file = QPushButton("New file")
+        self.code_new_file.clicked.connect(self._code_new_file)
+        head_layout.addWidget(self.code_new_file)
+        self.code_new_folder = QPushButton("New folder")
+        self.code_new_folder.clicked.connect(self._code_new_folder)
+        head_layout.addWidget(self.code_new_folder)
+        self.code_refresh_btn = QPushButton("Refresh")
+        self.code_refresh_btn.clicked.connect(self._refresh_file_tree)
+        head_layout.addWidget(self.code_refresh_btn)
+        root.addWidget(head)
+
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(6)
+
+        search_row = QWidget()
+        search_layout = QHBoxLayout(search_row)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        self.code_search = QLineEdit()
+        self.code_search.setObjectName("contextSearch")
+        self.code_search.setPlaceholderText("Search files…")
+        self.code_search.setClearButtonEnabled(True)
+        self.code_search.textChanged.connect(self._refresh_file_tree)
+        search_layout.addWidget(self.code_search, 1)
+        left_layout.addWidget(search_row)
+
+        self.file_tree = QTreeWidget()
+        self.file_tree.setObjectName("fileTree")
+        self.file_tree.setHeaderHidden(True)
+        self.file_tree.setAlternatingRowColors(True)
+        self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
+        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
+        left_layout.addWidget(self.file_tree, 1)
+        split.addWidget(left)
+
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(6)
+
+        self.code_tabs = QTabWidget()
+        self.code_tabs.setObjectName("codeTabs")
+        self.code_tabs.setTabsClosable(True)
+        self.code_tabs.tabCloseRequested.connect(self._code_close_tab)
+        self.code_tabs.currentChanged.connect(self._code_tab_changed)
+        right_layout.addWidget(self.code_tabs, 3)
+
+        term_head = QWidget()
+        term_layout = QHBoxLayout(term_head)
+        term_layout.setContentsMargins(0, 0, 0, 0)
+        term_label = QLabel("TERMINAL")
+        term_label.setFont(self.fonts["tiny"])
+        term_label.setStyleSheet(f"color:{self.colors['subtle']};")
+        term_layout.addWidget(term_label)
+        term_layout.addStretch(1)
+        self.term_new_tab = QPushButton("New tab")
+        self.term_new_tab.clicked.connect(self._terminal_new_tab)
+        term_layout.addWidget(self.term_new_tab)
+        self.term_stop_btn = QPushButton("Stop")
+        self.term_stop_btn.setObjectName("danger")
+        self.term_stop_btn.clicked.connect(self._terminal_stop_current)
+        term_layout.addWidget(self.term_stop_btn)
+        self.term_clear_btn = QPushButton("Clear")
+        self.term_clear_btn.clicked.connect(self._terminal_clear_current)
+        term_layout.addWidget(self.term_clear_btn)
+        right_layout.addWidget(term_head)
+
+        self.terminal_tabs = QTabWidget()
+        self.terminal_tabs.setObjectName("terminalTabs")
+        self.terminal_tabs.setTabsClosable(True)
+        self.terminal_tabs.tabCloseRequested.connect(self._terminal_close_tab)
+        right_layout.addWidget(self.terminal_tabs, 2)
+
+        term_input_row = QWidget()
+        input_layout = QHBoxLayout(term_input_row)
+        input_layout.setContentsMargins(0, 0, 0, 0)
+        prompt = QLabel("›")
+        prompt.setFont(self.fonts["bold"])
+        input_layout.addWidget(prompt)
+        self.terminal_input = QLineEdit()
+        self.terminal_input.setObjectName("contextSearch")
+        self.terminal_input.setPlaceholderText(
+            "Type a command, then Enter. Output appears in the terminal above."
+        )
+        self.terminal_input.returnPressed.connect(self._terminal_run_input)
+        input_layout.addWidget(self.terminal_input, 1)
+        self.terminal_run_btn = QPushButton("Run")
+        self.terminal_run_btn.clicked.connect(self._terminal_run_input)
+        input_layout.addWidget(self.terminal_run_btn)
+        right_layout.addWidget(term_input_row)
+
+        self.code_status = QLabel("Project tree ready.")
+        self.code_status.setFont(self.fonts["tiny"])
+        self.code_status.setStyleSheet(f"color:{self.colors['subtle']};")
+        right_layout.addWidget(self.code_status)
+
+        split.addWidget(right)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 3)
+        split.setSizes([260, 640])
+        root.addWidget(split, 1)
+
+        self.git_status_label = QLabel("Git: not checked yet.")
+        self.git_status_label.setFont(self.fonts["tiny"])
+        self.git_status_label.setWordWrap(True)
+        root.addWidget(self.git_status_label)
+
+        git_row = QWidget()
+        git_layout = QHBoxLayout(git_row)
+        git_layout.setContentsMargins(0, 0, 0, 0)
+        self.git_refresh_btn = QPushButton("Git status")
+        self.git_refresh_btn.clicked.connect(lambda: self._refresh_git(prefer_diff=False))
+        git_layout.addWidget(self.git_refresh_btn)
+        self.git_diff_btn = QPushButton("Show diff")
+        self.git_diff_btn.clicked.connect(lambda: self._refresh_git(prefer_diff=True))
+        git_layout.addWidget(self.git_diff_btn)
+        self.git_stage_btn = QPushButton("Stage all")
+        self.git_stage_btn.clicked.connect(self._git_stage_all)
+        git_layout.addWidget(self.git_stage_btn)
+        self.git_unstage_btn = QPushButton("Unstage all")
+        self.git_unstage_btn.clicked.connect(self._git_unstage_all)
+        git_layout.addWidget(self.git_unstage_btn)
+        self.git_commit_btn = QPushButton("Commit…")
+        self.git_commit_btn.clicked.connect(self._git_commit_dialog)
+        git_layout.addWidget(self.git_commit_btn)
+        self.git_push_btn = QPushButton("Push")
+        self.git_push_btn.clicked.connect(lambda: self._git_push_pull(True))
+        git_layout.addWidget(self.git_push_btn)
+        self.git_pull_btn = QPushButton("Pull")
+        self.git_pull_btn.clicked.connect(lambda: self._git_push_pull(False))
+        git_layout.addWidget(self.git_pull_btn)
+        git_layout.addStretch(1)
+        root.addWidget(git_row)
+
+        panel.setVisible(False)
+        layout.addWidget(panel, 1)
+        self.code_studio = panel
+        self._terminal_seq = 0
+        self._terminal_new_tab()
+
+    # ---------- file tree ----------
+
+    def _project_root(self):
+        return PROJECT_ROOT
+
+    def _refresh_file_tree(self):
+        if not hasattr(self, "file_tree"):
+            return
+        query = self.code_search.text().strip().lower()
+        self.file_tree.blockSignals(True)
+        self.file_tree.clear()
+        root_path = self._project_root()
+        root = QTreeWidgetItem(self.file_tree, [root_path.name or str(root_path)])
+        root.setData(0, Qt.UserRole, str(root_path))
+        try:
+            self._fill_tree(root, root_path, query, depth=0)
+        except OSError:
+            pass
+        root.setExpanded(True)
+        self.file_tree.blockSignals(False)
+        if hasattr(self, "code_status"):
+            self.code_status.setText(
+                f"Files under {root_path}"
+                + (f" · filter: {query}" if query else "")
+            )
+
+    def _fill_tree(self, parent, folder, query, depth):
+        if depth > 4:
+            return
+        skip = {".git", "__pycache__", ".venv", "venv", "node_modules"}
+        try:
+            entries = sorted(
+                folder.iterdir(),
+                key=lambda p: (not p.is_dir(), p.name.lower()),
+            )
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name in skip:
+                continue
+            if query and query not in entry.name.lower():
+                if not entry.is_dir():
+                    continue
+                # keep dirs that may contain matches; still recurse
+            item = QTreeWidgetItem(parent, [entry.name])
+            item.setData(0, Qt.UserRole, str(entry))
+            if entry.is_dir():
+                item.setExpanded(depth == 0)
+                self._fill_tree(item, entry, query, depth + 1)
+
+    def _code_open_tree_item(self, item, _column):
+        path = item.data(0, Qt.UserRole)
+        if not path:
+            return
+        target = Path(str(path))
+        if target.is_dir():
+            item.setExpanded(not item.isExpanded())
+            return
+        self._code_open_file(target)
+
+    def _code_tree_menu(self, position):
+        item = self.file_tree.itemAt(position)
+        if item is None:
+            return
+        raw = item.data(0, Qt.UserRole)
+        if not raw:
+            return
+        target = Path(str(raw))
+        menu = QMenu(self)
+        if target.is_file():
+            menu.addAction("Open", lambda: self._code_open_file(target))
+            menu.addAction("Open in system editor", lambda: self._open_run_file(str(target)))
+        menu.addAction("Rename…", lambda: self._code_rename(target))
+        menu.addAction("Delete", lambda: self._code_delete(target))
+        menu.exec(self.file_tree.viewport().mapToGlobal(position))
+
+    def _code_new_file(self):
+        name, ok = QInputDialog.getText(
+            self, "New file", "File name (in project root):", text="new_file.txt"
+        )
+        if not ok or not name.strip():
+            return
+        target = self._project_root() / name.strip()
+        if target.exists():
+            self._set_activity("That file already exists")
+            return
+        try:
+            target.write_text("", encoding="utf-8")
+        except OSError as error:
+            self._show_error(f"I could not create the file. {error}")
+            return
+        self._refresh_file_tree()
+        self._code_open_file(target)
+        self._set_activity(f"Created {target.name}")
+
+    def _code_new_folder(self):
+        name, ok = QInputDialog.getText(
+            self, "New folder", "Folder name (in project root):", text="new_folder"
+        )
+        if not ok or not name.strip():
+            return
+        target = self._project_root() / name.strip()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self._show_error(f"I could not create the folder. {error}")
+            return
+        self._refresh_file_tree()
+        self._set_activity(f"Created folder {target.name}")
+
+    def _code_rename(self, target):
+        name, ok = QInputDialog.getText(
+            self, "Rename", "New name:", text=target.name
+        )
+        if not ok or not name.strip():
+            return
+        dest = target.parent / name.strip()
+        try:
+            target.rename(dest)
+        except OSError as error:
+            self._show_error(f"I could not rename that. {error}")
+            return
+        self._refresh_file_tree()
+        self._set_activity(f"Renamed to {dest.name}")
+
+    def _code_delete(self, target):
+        answer = QMessageBox.question(
+            self,
+            "Delete",
+            f"Delete {target.name}?\nThis cannot be undone.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            if target.is_dir():
+                import shutil
+
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        except OSError as error:
+            self._show_error(f"I could not delete that. {error}")
+            return
+        self._refresh_file_tree()
+        self._set_activity(f"Deleted {target.name}")
+
+    # ---------- editor tabs ----------
+
+    def _code_open_file(self, target):
+        target = Path(target)
+        if target.suffix.lower() not in self.TEXT_EXTENSIONS and target.suffix:
+            self._open_run_file(str(target))
+            return
+        key = str(target)
+        if key in self._code_open:
+            self.code_tabs.setCurrentIndex(self._code_open.index(key))
+            return
+        try:
+            if target.stat().st_size > self.MAX_EDITOR_BYTES:
+                self._set_activity("File too large for the editor; opened in system editor")
+                self._open_run_file(str(target))
+                return
+            text = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            self._show_error(f"I could not open that file. {error}")
+            return
+
+        editor = QPlainTextEdit()
+        editor.setObjectName("codeEditor")
+        self._code_suppress = True
+        editor.setPlainText(text)
+        self._code_suppress = False
+        editor.setProperty("path", key)
+        editor.textChanged.connect(
+            lambda path=key: self._code_editor_changed(path)
+        )
+        index = self.code_tabs.addTab(editor, target.name)
+        self._code_open.append(key)
+        self.code_tabs.setCurrentIndex(index)
+        self._code_active = key
+        self.prefs.set("code_active_file", key)
+        self._set_activity(f"Opened {target.name}")
+
+    def _code_editor_changed(self, path):
+        if self._code_suppress:
+            return
+        self._code_dirty.add(path)
+        self._code_update_tab_title(path)
+
+    def _code_update_tab_title(self, path):
+        if path not in self._code_open:
+            return
+        index = self._code_open.index(path)
+        name = Path(path).name
+        if path in self._code_dirty:
+            name = "● " + name
+        self.code_tabs.setTabText(index, name)
+
+    def _code_tab_changed(self, index):
+        if index < 0 or index >= len(self._code_open):
+            return
+        self._code_active = self._code_open[index]
+        self.prefs.set("code_active_file", self._code_active)
+
+    def _code_close_tab(self, index):
+        if index < 0 or index >= len(self._code_open):
+            return
+        path = self._code_open[index]
+        if path in self._code_dirty:
+            answer = QMessageBox.question(
+                self,
+                "Unsaved changes",
+                f"Close {Path(path).name} without saving?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        widget = self.code_tabs.widget(index)
+        self.code_tabs.removeTab(index)
+        self._code_open.pop(index)
+        self._code_dirty.discard(path)
+        if widget is not None:
+            widget.deleteLater()
+        if self._code_active == path:
+            self._code_active = self._code_open[0] if self._code_open else None
+
+    def _code_save_active(self):
+        if not self._code_active:
+            self._set_activity("No file is open in Code Studio")
+            return
+        editor = self._editor_for(self._code_active)
+        if editor is None:
+            return
+        try:
+            Path(self._code_active).write_text(editor.toPlainText(), encoding="utf-8")
+        except OSError as error:
+            self._show_error(f"I could not save that file. {error}")
+            return
+        self._code_dirty.discard(self._code_active)
+        self._code_update_tab_title(self._code_active)
+        self._set_activity(f"Saved {Path(self._code_active).name}")
+
+    def _editor_for(self, path):
+        if path not in self._code_open:
+            return None
+        return self.code_tabs.widget(self._code_open.index(path))
+
+    # ---------- terminal ----------
+
+    def _terminal_new_tab(self):
+        self._terminal_seq = getattr(self, "_terminal_seq", 0) + 1
+        view = QPlainTextEdit()
+        view.setObjectName("terminalView")
+        view.setReadOnly(True)
+        view.setProperty("history", [])
+        view.setProperty("proc", None)
+        index = self.terminal_tabs.addTab(view, f"Terminal {self._terminal_seq}")
+        self.terminal_tabs.setCurrentIndex(index)
+        view.appendPlainText(
+            f"Terminal {self._terminal_seq} ready. Type a command below and press Enter."
+        )
+        return view
+
+    def _terminal_current_view(self):
+        index = self.terminal_tabs.currentIndex()
+        if index < 0:
+            return None
+        return self.terminal_tabs.widget(index)
+
+    def _terminal_close_tab(self, index):
+        widget = self.terminal_tabs.widget(index)
+        self.terminal_tabs.removeTab(index)
+        if widget is not None:
+            proc = widget.property("proc")
+            if proc is not None:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                except Exception:
+                    pass
+                if proc in self._terminal_procs:
+                    self._terminal_procs.remove(proc)
+            widget.deleteLater()
+
+    def _terminal_stop_current(self):
+        view = self._terminal_current_view()
+        if view is None:
+            return
+        proc = view.property("proc")
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                view.appendPlainText("[stopped]")
+            except Exception:
+                pass
+
+    def _terminal_clear_current(self):
+        view = self._terminal_current_view()
+        if view is not None:
+            view.clear()
+
+    def _terminal_run_input(self):
+        command = self.terminal_input.text().strip()
+        if not command:
+            return
+        self.terminal_input.clear()
+        view = self._terminal_current_view()
+        if view is None:
+            view = self._terminal_new_tab()
+        history = list(view.property("history") or [])
+        history.append(command)
+        view.setProperty("history", history)
+        view.appendPlainText(f"$ {command}")
+        self._terminal_run(view, command)
+
+    def _terminal_run(self, view, command):
+        shell = self._shell_command()
+        full = shell + [command]
+        try:
+            proc = subprocess.Popen(
+                full,
+                cwd=str(self._project_root()),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+        except OSError as error:
+            view.appendPlainText(f"Could not start the shell: {error}")
+            return
+        view.setProperty("proc", proc)
+        self._terminal_procs.append(proc)
+        threading.Thread(
+            target=self._terminal_pump, args=(view, proc), daemon=True
+        ).start()
+
+    def _shell_command(self):
+        import sys
+
+        if sys.platform.startswith("win"):
+            return ["cmd.exe", "/c"]
+        return ["bash", "-lc"]
+
+    def _terminal_pump(self, view, proc):
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    text = line.rstrip("\n")
+                    if text:
+                        try:
+                            QTimer.singleShot(
+                                0, lambda t=text: view.appendPlainText(t)
+                            )
+                        except Exception:
+                            pass
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        finally:
+            try:
+                if proc in self._terminal_procs:
+                    self._terminal_procs.remove(proc)
+                if view.property("proc") is proc:
+                    view.setProperty("proc", None)
+            except Exception:
+                pass
+
+    # ---------- git (real commands, real output) ----------
+
+    def _git_run(self, args, timeout=20):
+        try:
+            out = subprocess.run(
+                ["git"] + args,
+                cwd=str(self._project_root()),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            output = (out.stdout or "") + (out.stderr or "")
+            return out.returncode, output.strip()
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return -1, str(error)
+
+    def _refresh_git(self, prefer_diff=False):
+        code, output = self._git_run(["diff", "--stat"]) if prefer_diff else self._git_run(["status", "--short", "--branch"])
+        if prefer_diff and code == 0:
+            code2, diff = self._git_run(["diff"])
+            output = (output + "\n" + diff[:6000]) if diff else output or "No diff."
+            code = code2
+        if hasattr(self, "git_status_label"):
+            self.git_status_label.setText(
+                output if output else "Git: clean working tree."
+            )
+        self._set_activity(
+            "Git status ready" if code == 0 else "Git is not available here"
+        )
+
+    def _git_stage_all(self):
+        code, output = self._git_run(["add", "-A"])
+        self._refresh_git(prefer_diff=False)
+        self._set_activity("Staged all changes" if code == 0 else f"Git add failed: {output[:120]}")
+
+    def _git_unstage_all(self):
+        code, output = self._git_run(["reset", "-q"])
+        self._refresh_git(prefer_diff=False)
+        self._set_activity("Unstaged all changes" if code == 0 else f"Git reset failed: {output[:120]}")
+
+    def _git_commit_dialog(self):
+        message, ok = QInputDialog.getText(self, "Commit", "Commit message:")
+        if not ok or not message.strip():
+            return
+        code, output = self._git_run(["commit", "-m", message.strip()])
+        self._refresh_git(prefer_diff=False)
+        self._set_activity(
+            "Committed" if code == 0 else f"Commit failed: {output[:160]}"
+        )
+
+    def _git_push_pull(self, do_push):
+        args = ["push"] if do_push else ["pull"]
+        code, output = self._git_run(args, timeout=60)
+        self._refresh_git(prefer_diff=False)
+        verb = "Push" if do_push else "Pull"
+        self._set_activity(
+            f"{verb} finished" if code == 0 else f"{verb} failed: {output[:160]}"
+        )
+
+    # ==================================================================
+    # Studio: right contextual panel
+    # ==================================================================
+
+    def _build_context_panel(self):
+        tabs = QTabWidget()
+        tabs.setObjectName("contextTabs")
+        for key, label in CONTEXT_TABS:
+            page_widget = QWidget()
+            page_layout = QVBoxLayout(page_widget)
+            page_layout.setContentsMargins(12, 10, 12, 12)
+            page_layout.setSpacing(8)
+            body_label = QLabel("Loading…")
+            body_label.setFont(self.fonts["small"])
+            body_label.setWordWrap(True)
+            body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            page_layout.addWidget(body_label)
+            page_layout.addStretch(1)
+            tabs.addTab(page_widget, label)
+            self._context_tabs[key] = page_widget
+            setattr(self, f"context_{key}_detail", body_label)
+        self.context_tabs_widget = tabs
+        tabs.currentChanged.connect(self._context_tab_selected)
+        panel_layout = self.activity_panel.layout()
+        if panel_layout is not None:
+            panel_layout.insertWidget(0, tabs, 1)
+        saved = self.prefs.get("context_tab", "task")
+        if saved in self._context_tabs:
+            tabs.setCurrentWidget(self._context_tabs[saved])
+        self._context_tab_key = saved if saved in self._context_tabs else "task"
+
+    def _context_tab_selected(self, index):
+        widget = self.context_tabs_widget.widget(index)
+        for key, page in self._context_tabs.items():
+            if page is widget:
+                self._context_tab_key = key
+                self.prefs.set("context_tab", key)
+                break
+        self._refresh_context_tabs()
+
+    def _refresh_context_tabs(self):
+        if not hasattr(self, "context_task_detail"):
+            return
+        try:
+            self._refresh_task_tab()
+            self._refresh_context_tab()
+            self._refresh_changes_tab()
+            self._refresh_review_tab()
+            self._refresh_memory_tab()
+            self._refresh_agents_tab()
+            self._refresh_environment_tab()
+        except Exception:
+            pass
+
+    def _tool_records(self):
+        row = self.service.current() if hasattr(self, "service") else None
+        messages = row.get("messages", []) if row else []
+        records = []
+        for message in messages:
+            if message.get("role") != "tool":
+                continue
+            try:
+                record = json.loads(message.get("text", ""))
+            except (ValueError, TypeError):
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+        return records
+
+    def _refresh_task_tab(self):
+        records = self._tool_records()
+        state = "Running" if self.busy else ("Completed" if records else "Pending")
+        elapsed = ""
+        if self._run_started is not None:
+            seconds = max(0, int(time.monotonic() - self._run_started))
+            elapsed = f"Elapsed {seconds}s. "
+        lines = [
+            f"State: {state}",
+            f"{elapsed}Tool actions in this conversation: {len(records)}.",
+        ]
+        if records:
+            lines.append("")
+            for record in records[-8:]:
+                status = str(record.get("status", ""))
+                mark = "✓" if status == "ok" else "✕"
+                lines.append(
+                    f"{mark} {tool_label(str(record.get('tool','')))} — {status}"
+                )
+        else:
+            lines.append("")
+            lines.append("No tool actions yet in this conversation.")
+        if self.busy:
+            lines.append("")
+            lines.append("Stop is available in the composer.")
+        self.context_task_detail.setText("\n".join(lines))
+
+    def _refresh_context_tab(self):
+        row = self.service.current() if hasattr(self, "service") else None
+        title = str(row.get("title", "New conversation")) if row else "—"
+        count = len(row.get("messages", [])) if row else 0
+        code_files = ", ".join(
+            Path(p).name for p in (self._code_open[-3:] if hasattr(self, "_code_open") else [])
+        ) or "none open"
+        text = (
+            f"Conversation: {title}\n"
+            f"Messages stored: {count}\n"
+            f"Project: {self._project_root()}\n"
+            f"Open code files: {code_files}\n\n"
+            "Files attached as context appear in the next message text."
+        )
+        self.context_context_detail.setText(text)
+
+    def _refresh_changes_tab(self):
+        code, output = self._git_run(["status", "--short"])
+        if code != 0:
+            text = "Git status is not available in this folder."
+        elif not output:
+            text = "No changed files."
+        else:
+            text = "Changed files:\n" + output
+        self.context_changes_detail.setText(text)
+
+    def _refresh_review_tab(self):
+        records = self._tool_records()
+        checks = [
+            r for r in records
+            if any(word in str(r.get("tool", "")).lower() for word in CHECK_HINTS)
+        ]
+        if not checks:
+            text = (
+                "No automated checks have run in this conversation yet.\n\n"
+                "Run tests or a check with JARVIS, then the results appear here."
+            )
+        else:
+            lines = []
+            for record in checks[-6:]:
+                status = str(record.get("status", ""))
+                mark = "✓" if status == "ok" else "✕"
+                message = " ".join(str(record.get("message", "")).split())[:160]
+                lines.append(
+                    f"{mark} {tool_label(str(record.get('tool','')))} — {status}\n{message}"
+                )
+            text = "\n\n".join(lines)
+        self.context_review_detail.setText(text)
+
+    def _refresh_memory_tab(self):
+        row = self.service.current() if hasattr(self, "service") else None
+        messages = row.get("messages", []) if row else []
+        memory_count = 0
+        try:
+            from app.memory.manager import MemoryManager
+
+            manager = MemoryManager()
+            memory_count = len(manager.search("", limit=1)) if hasattr(manager, "search") else 0
+        except Exception:
+            memory_count = 0
+        text = (
+            "This conversation is saved on disk and restored on restart.\n"
+            f"Messages in this conversation: {len(messages)}\n"
+            f"Persistent memory entries found: {memory_count}\n\n"
+            "Conversation context is separate from long-term memory. "
+            "Use Settings to review memory controls."
+        )
+        self.context_memory_detail.setText(text)
+
+    def _refresh_agents_tab(self):
+        records = self._tool_records()
+        lines = ["This is a single-agent application. There is no multi-agent backend."]
+        lines.append(f"Tool actions in this conversation: {len(records)}.")
+        if records:
+            lines.append("")
+            for record in records[-5:]:
+                lines.append(
+                    f"- {tool_label(str(record.get('tool','')))}: {record.get('status','')}"
+                )
+        text = "\n".join(lines)
+        self.context_agents_detail.setText(text)
+
+    def _refresh_environment_tab(self):
+        model = str(Settings.LLM_MODEL or "no model")
+        tools = len(self._tool_records())
+        text = (
+            f"Active model (configured): {model}\n"
+            f"Provider: LM Studio · local\n"
+            f"Project path: {self._project_root()}\n"
+            f"Python: {self._python_label()}\n"
+            f"Tool actions recorded: {tools}\n"
+            f"Workspace mode: {self.prefs.get('workspace_mode', 'Chat')}\n"
+            f"Prompt mode: {self.prefs.get('prompt_mode', 'Build')}"
+        )
+        self.context_environment_detail.setText(text)
+
+    def _python_label(self):
+        import sys
+
+        return sys.executable
+
+
     # ------------------------------------------------------------------
     # shutdown
     # ------------------------------------------------------------------
+
+    def _stop_terminals(self):
+        for proc in list(getattr(self, "_terminal_procs", [])):
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
+        self._terminal_procs = []
 
     def closeEvent(self, event):
         if self._closed:
@@ -2737,6 +3985,7 @@ class QtJarvisWindow(QMainWindow):
                 pass
 
         self._closed = True
+        self._stop_terminals()
 
         for action in (
             self.voice_loop.stop,

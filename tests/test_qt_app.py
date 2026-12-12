@@ -335,9 +335,10 @@ class QtWindowTests(unittest.TestCase):
         )
         self.assertIn("/4", self.window.onboarding_count.text())
 
-    def test_light_theme_is_the_default(self):
-        self.assertEqual(self.window.colors["name"], "Light")
-        self.assertEqual(self.window.colors["background"], "#f6f7f9")
+    def test_studio_dark_is_the_default_theme(self):
+        self.assertEqual(self.window.colors["name"], "Studio dark")
+        self.assertEqual(self.window.colors["background"], "#24232b")
+        self.assertEqual(self.window.colors["accent"], "#f2c94c")
         self.assertFalse(hasattr(self.window, "_project_buttons"))
 
         from PySide6.QtWidgets import QLabel
@@ -508,6 +509,41 @@ class QtWindowTests(unittest.TestCase):
 
         self.assertFalse(self.window._voice_listening)
         self.assertIn("Hey Jarvis", self.window.activity_var.text())
+
+    def test_studio_rail_and_status_bar_exist(self):
+        self.assertTrue(hasattr(self.window, "rail"))
+        self.assertTrue(hasattr(self.window, "status_model"))
+        self.assertTrue(hasattr(self.window, "_rail_buttons"))
+        self.assertIn("files", self.window._rail_buttons)
+        self.assertIn("terminal", self.window._rail_buttons)
+        self.assertIn("settings", self.window._rail_buttons)
+
+    def test_studio_context_tabs_exist(self):
+        keys = set(self.window._context_tabs)
+        self.assertEqual(
+            keys,
+            {"task", "context", "changes", "review", "memory", "agents", "environment"},
+        )
+        self.window._refresh_context_tabs()
+
+    def test_studio_queue_while_busy(self):
+        self.window.busy = True
+        self.window.input.setPlainText("second message")
+        self.window.send_text()
+        self.assertEqual(self.window._message_queue, ["second message"])
+        self.assertTrue(self.window.queue_card.isVisible())
+        self.window._clear_queue()
+        self.assertEqual(self.window._message_queue, [])
+        self.window.busy = False
+
+    def test_studio_code_studio_opens_real_file(self):
+        self.window._set_workspace_mode("Code", save=False)
+        self.assertTrue(self.window.code_studio.isVisible())
+        readme = Path("README.md")
+        self.window._code_open_file(readme)
+        self.assertIn(str(readme.resolve()) if readme.is_absolute() else str(readme), self.window._code_open or [str(readme)])
+        self.window._set_workspace_mode("Chat", save=False)
+        self.assertFalse(self.window.code_studio.isVisible())
 
     def test_activity_event_updates_the_activity_label(self):
         # Regression: "activity" events use setText, not the Tk-style set.

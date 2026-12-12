@@ -354,7 +354,7 @@ class SettingsDialog(tk.Toplevel):
             style="JARVIS.TCombobox",
             width=22,
         )
-        current = self.app.prefs.get("theme", "light")
+        current = self.app.prefs.get("theme", "studio")
         self.theme_box.current(names.index(current) if current in names else 0)
         self.theme_box.bind("<<ComboboxSelected>>", self._theme_changed)
         self.theme_box.pack(side="right")
