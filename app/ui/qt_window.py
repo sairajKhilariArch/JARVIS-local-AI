@@ -1240,31 +1240,10 @@ class QtJarvisWindow(QMainWindow):
         self.recording_bar.setVisible(False)
         shell_layout.addWidget(self.recording_bar)
 
-        prompt_strip = QWidget()
-        prompt_layout = QHBoxLayout(prompt_strip)
-        prompt_layout.setContentsMargins(2, 0, 2, 0)
-        prompt_layout.setSpacing(4)
-        prompt_label = QLabel("MODE")
-        prompt_label.setFont(fonts["tiny"])
-        prompt_label.setStyleSheet(f"color:{colors['subtle']};")
-        prompt_layout.addWidget(prompt_label)
+        # Prompt mode chips now live in the single bottom bar below.
         self._prompt_group = QButtonGroup(self)
         self._prompt_group.setExclusive(True)
-
-        for name in PROMPT_MODES:
-            button = QPushButton(name)
-            button.setObjectName("promptChip")
-            button.setCheckable(True)
-            button.setMinimumHeight(24)
-            button.clicked.connect(
-                lambda _checked=False, value=name: self._set_prompt_mode(value)
-            )
-            self._prompt_group.addButton(button)
-            prompt_layout.addWidget(button)
-            self._prompt_buttons[name] = button
-
-        prompt_layout.addStretch(1)
-        shell_layout.addWidget(prompt_strip)
+        self._prompt_buttons = {}
 
         self.input = ChatInput()
         self.input.setObjectName("input")
@@ -1275,7 +1254,9 @@ class QtJarvisWindow(QMainWindow):
         self.input.textSubmitted.connect(self.send_text)
         shell_layout.addWidget(self.input)
 
+        # ---- One bottom bar for everything under the text box ----
         row = QWidget()
+        row.setObjectName("chatBar")
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(2, 0, 2, 0)
         row_layout.setSpacing(6)
@@ -1302,6 +1283,34 @@ class QtJarvisWindow(QMainWindow):
         self.stop_voice_button.clicked.connect(self.stop_speaking)
         self.stop_voice_button.setVisible(False)
         row_layout.addWidget(self.stop_voice_button)
+
+        # Local model picker sits in the same bar.
+        self.model_combo = QComboBox()
+        self.model_combo.setObjectName("modelCombo")
+        self.model_combo.setMinimumWidth(170)
+        self.model_combo.setMaximumWidth(300)
+        self.model_combo.setToolTip(
+            "Choose a model loaded in LM Studio. Cloud models are not used."
+        )
+        self.model_combo.addItem(
+            "Local \u00b7 " + (Settings.LLM_MODEL or "no model"),
+            Settings.LLM_MODEL or "",
+        )
+        self.model_combo.currentIndexChanged.connect(self._model_selected)
+        row_layout.addWidget(self.model_combo)
+
+        # Prompt mode chips (Build / Plan / Mission / Skills)
+        for name in PROMPT_MODES:
+            button = QPushButton(name)
+            button.setObjectName("promptChip")
+            button.setCheckable(True)
+            button.setMinimumHeight(24)
+            button.clicked.connect(
+                lambda _checked=False, value=name: self._set_prompt_mode(value)
+            )
+            self._prompt_group.addButton(button)
+            row_layout.addWidget(button)
+            self._prompt_buttons[name] = button
 
         row_layout.addStretch(1)
 
@@ -1343,35 +1352,10 @@ class QtJarvisWindow(QMainWindow):
 
         shell_layout.addWidget(row)
 
-        model_row = QWidget()
-        model_layout = QHBoxLayout(model_row)
-        model_layout.setContentsMargins(2, 0, 2, 0)
-        model_layout.setSpacing(6)
-        model_label = QLabel("LOCAL MODEL")
-        model_label.setFont(fonts["tiny"])
-        model_label.setStyleSheet(f"color:{colors['subtle']};")
-        model_layout.addWidget(model_label)
-
-        self.model_combo = QComboBox()
-        self.model_combo.setObjectName("modelCombo")
-        self.model_combo.setMinimumWidth(220)
-        self.model_combo.setMaximumWidth(340)
-        self.model_combo.setToolTip(
-            "Choose a model loaded in LM Studio. Cloud models are not used."
-        )
-        self.model_combo.addItem(
-            "Local · " + (Settings.LLM_MODEL or "no model"),
-            Settings.LLM_MODEL or "",
-        )
-        self.model_combo.currentIndexChanged.connect(self._model_selected)
-        model_layout.addWidget(self.model_combo)
-
-        self.model_note = QLabel("LM Studio · local only")
-        self.model_note.setFont(fonts["tiny"])
-        self.model_note.setStyleSheet(f"color:{colors['subtle']};")
-        model_layout.addWidget(self.model_note)
-        model_layout.addStretch(1)
-        shell_layout.addWidget(model_row)
+        # Kept hidden for old code. The model picker is in the bar above.
+        self.model_note = QLabel("LM Studio \u00b7 local only")
+        self.model_note.setVisible(False)
+        shell_layout.addWidget(self.model_note)
 
         shell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.input_shell = shell
