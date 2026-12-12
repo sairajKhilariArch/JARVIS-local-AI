@@ -509,6 +509,11 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(self.window._voice_listening)
         self.assertIn("Hey Jarvis", self.window.activity_var.text())
 
+    def test_activity_event_updates_the_activity_label(self):
+        # Regression: "activity" events use setText, not the Tk-style set.
+        self.window._handle_event({"type": "activity", "text": "Working"})
+        self.assertEqual(self.window.activity_var.text(), "Working")
+
     def test_rename_uses_the_selected_conversation(self):
         first_id = self.service.current_id
         second = self.service.new_conversation()

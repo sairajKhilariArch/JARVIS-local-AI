@@ -2272,7 +2272,7 @@ class QtJarvisWindow(QMainWindow):
             if not on:
                 self._resume_voice_loop()
         elif kind == "activity":
-            self.activity_var.set(event.get("text", "Ready"))
+            self.activity_var.setText(event.get("text", "Ready"))
         elif kind == "wake":
             self._set_activity("Wake word heard")
             self._set_header("Listening…")
