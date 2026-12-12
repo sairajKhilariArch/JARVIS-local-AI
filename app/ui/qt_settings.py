@@ -447,20 +447,40 @@ class QtSettingsDialog(QDialog):
             "Make JARVIS look the way you like.",
         )
 
-        names = list(qt_theme.PALETTES)
+        # Two colour lists: dark colours and light colours. 6 in each.
+        # Old saved keys (dark, cyan, blue, light) still work.
         current = self.app.prefs.get("theme", "studio")
-        self.theme_box = self._combo(
+        if current not in qt_theme.PALETTES:
+            current = "studio"
+
+        self._dark_theme_keys = list(qt_theme.DARK_THEMES)
+        self._light_theme_keys = list(qt_theme.LIGHT_THEMES)
+        dark_names = [qt_theme.PALETTES[k]["name"] for k in self._dark_theme_keys]
+        light_names = [qt_theme.PALETTES[k]["name"] for k in self._light_theme_keys]
+
+        self.theme_dark_box = self._combo(
             layout_page,
-            [qt_theme.PALETTES[name]["name"] for name in names],
-            qt_theme.PALETTES.get(current, qt_theme.PALETTES["studio"])["name"],
-            self._theme_changed,
+            dark_names,
+            qt_theme.PALETTES[current]["name"],
+            lambda _t="": self._theme_group_changed("dark"),
         )
-        index = (
-            names.index(current)
-            if current in names
-            else 0
+        self.theme_light_box = self._combo(
+            layout_page,
+            light_names,
+            qt_theme.PALETTES[current]["name"],
+            lambda _t="": self._theme_group_changed("light"),
         )
-        self.theme_box.setCurrentIndex(index)
+        # Backwards-compatible name: some code reads theme_box.
+        self.theme_box = self.theme_dark_box
+
+        if current in self._dark_theme_keys:
+            self.theme_dark_box.setCurrentIndex(
+                self._dark_theme_keys.index(current)
+            )
+        elif current in self._light_theme_keys:
+            self.theme_light_box.setCurrentIndex(
+                self._light_theme_keys.index(current)
+            )
 
         self.animation_var = Switch("Smooth animations")
         self.animation_var.setChecked(bool(self.app.prefs.get("animations", True)))
@@ -1225,13 +1245,41 @@ class QtSettingsDialog(QDialog):
                     self.nav.blockSignals(False)
                     break
 
+    def _apply_theme_key(self, key):
+        self.app.set_theme(key)
+        self.colors = self.app.colors
+        self.setStyleSheet(qt_theme.stylesheet(self.colors))
+        # Colour dots and labels use the new palette.
+        try:
+            self._refresh_theme_swatches()
+        except Exception:
+            pass
+        # Keep both boxes in step without firing their handlers twice.
+        for box, keys in (
+            (getattr(self, "theme_dark_box", None), getattr(self, "_dark_theme_keys", [])),
+            (getattr(self, "theme_light_box", None), getattr(self, "_light_theme_keys", [])),
+        ):
+            if box is not None and key in keys:
+                box.blockSignals(True)
+                box.setCurrentIndex(keys.index(key))
+                box.blockSignals(False)
+
+    def _theme_group_changed(self, _group):
+        box = self.theme_dark_box if _group == "dark" else self.theme_light_box
+        keys = self._dark_theme_keys if _group == "dark" else self._light_theme_keys
+        idx = box.currentIndex()
+        if 0 <= idx < len(keys):
+            self._apply_theme_key(keys[idx])
+
     def _theme_changed(self, text):
+        # Kept for old callers. text is a palette display name.
         for key, palette in qt_theme.PALETTES.items():
             if palette["name"] == text:
-                self.app.set_theme(key)
-                self.colors = self.app.colors
-                self.setStyleSheet(qt_theme.stylesheet(self.colors))
+                self._apply_theme_key(key)
                 return
+
+    def _refresh_theme_swatches(self):
+        pass
 
     def _animation_changed(self):
         self.app.prefs.set("animations", bool(self.animation_var.isChecked()))

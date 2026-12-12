@@ -13,175 +13,206 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 
-# One design system. Same colour meaning in every theme.
-# Dark = new default. Light keeps the same meanings on a light base.
-# Functional colours stay the same in both.
+# One design system. Same colour meaning in every palette.
+# 6 dark palettes + 6 light palettes. Each palette uses at least 6 strong
+# colours: accent (main action), success, info, warning, error, ai.
+# The functional colours keep the same meaning in every palette, so a user
+# never has to relearn what green / blue / red / purple mean.
 
-_DARK = {
-    "name": "Studio dark",
-    "background": "#111827",
-    "sidebar": "#182235",
-    "panel": "#202E45",
-    "panel_alt": "#293B55",
-    "card": "#202E45",
-    "card_hover": "#293B55",
-    "elevated": "#293B55",
-    "border": "#42536C",
-    "border_soft": "#33445E",
-    "text": "#F1F5F9",
-    "muted": "#A8B5C7",
-    "subtle": "#7E90A8",
-    "accent": "#F5C842",
-    "accent_dark": "#B78A12",
-    "accent_soft": "#3D3212",
-    "accent_dim": "#8A6D1F",
-    "success": "#22C55E",
-    "info": "#38BDF8",
-    "warning": "#F59E0B",
-    "error": "#EF4444",
-    "danger": "#EF4444",
-    "ai": "#A78BFA",
-    "ai_soft": "#342E52",
-    "user": "#F5C842",
-    "assistant": "#A78BFA",
-    "selection": "#26365A",
-    "on_accent": "#111827",
-    "on_success": "#052E16",
-    "on_danger": "#FFFFFF",
-    "on_ai": "#1E1840",
-    "primary_text": "#111827",
-    "secondary": "#42536C",
-    "error_bg": "#3A1D22",
-    "error_border": "#7F2D33",
-    "error_text": "#FECACA",
-    "code_keyword": "#7EE787",
-    "code_string": "#F5C842",
-    "code_number": "#FF9F68",
-    "code_comment": "#8AA0B8",
-    "focus": "#38BDF8",
-}
+def _mk(name, bg, sidebar, panel, panel_alt, card, card_hover, elevated,
+        border, border_soft, text, muted, subtle, accent, accent_dark,
+        accent_soft, accent_dim, success, info, warning, error, ai,
+        ai_soft, user, assistant, selection, on_accent, on_success,
+        on_danger, on_ai, primary_text, secondary, error_bg, error_border,
+        error_text, code_keyword, code_string, code_number, code_comment,
+        focus):
+    return {
+        "name": name, "background": bg, "sidebar": sidebar, "panel": panel,
+        "panel_alt": panel_alt, "card": card, "card_hover": card_hover,
+        "elevated": elevated, "border": border, "border_soft": border_soft,
+        "text": text, "muted": muted, "subtle": subtle, "accent": accent,
+        "accent_dark": accent_dark, "accent_soft": accent_soft,
+        "accent_dim": accent_dim, "success": success, "info": info,
+        "warning": warning, "error": error, "danger": error, "ai": ai,
+        "ai_soft": ai_soft, "user": user, "assistant": assistant,
+        "selection": selection, "on_accent": on_accent,
+        "on_success": on_success, "on_danger": on_danger, "on_ai": on_ai,
+        "primary_text": primary_text, "secondary": secondary,
+        "error_bg": error_bg, "error_border": error_border,
+        "error_text": error_text, "code_keyword": code_keyword,
+        "code_string": code_string, "code_number": code_number,
+        "code_comment": code_comment, "focus": focus,
+    }
 
-_LIGHT = {
-    "name": "Light",
-    "background": "#F1F5F9",
-    "sidebar": "#E2E8F0",
-    "panel": "#FFFFFF",
-    "panel_alt": "#E8EEF5",
-    "card": "#FFFFFF",
-    "card_hover": "#E8EEF5",
-    "elevated": "#FFFFFF",
-    "border": "#94A3B8",
-    "border_soft": "#CBD5E1",
-    "text": "#172231",
-    "muted": "#475569",
-    "subtle": "#64748B",
-    "accent": "#B78A12",
-    "accent_dark": "#8A6D1F",
-    "accent_soft": "#FEF3C7",
-    "accent_dim": "#F5C842",
-    "success": "#16A34A",
-    "info": "#0284C7",
-    "warning": "#D97706",
-    "error": "#DC2626",
-    "danger": "#DC2626",
-    "ai": "#7C3AED",
-    "ai_soft": "#EDE9FE",
-    "user": "#B45309",
-    "assistant": "#7C3AED",
-    "selection": "#DBEAFE",
-    "on_accent": "#FFFFFF",
-    "on_success": "#FFFFFF",
-    "on_danger": "#FFFFFF",
-    "on_ai": "#FFFFFF",
-    "primary_text": "#FFFFFF",
-    "secondary": "#64748B",
-    "error_bg": "#FEF2F2",
-    "error_border": "#FECACA",
-    "error_text": "#7F1D1D",
-    "code_keyword": "#15803D",
-    "code_string": "#B45309",
-    "code_number": "#C2410C",
-    "code_comment": "#64748B",
-    "focus": "#0284C7",
-}
+
+# --------------------------------------------------------------- DARK (6)
+_DARK_GOLD = _mk(
+    "Dark · Gold Navy", "#111827", "#182235", "#202E45", "#293B55",
+    "#202E45", "#293B55", "#293B55", "#42536C", "#33445E",
+    "#F1F5F9", "#A8B5C7", "#7E90A8",
+    "#F5C842", "#B78A12", "#3D3212", "#8A6D1F",
+    "#22C55E", "#38BDF8", "#F59E0B", "#EF4444", "#A78BFA", "#342E52",
+    "#F5C842", "#A78BFA", "#26365A",
+    "#111827", "#052E16", "#FFFFFF", "#1E1840",
+    "#111827", "#42536C", "#3A1D22", "#7F2D33", "#FECACA",
+    "#7EE787", "#F5C842", "#FF9F68", "#8AA0B8", "#38BDF8",
+)
+_DARK_TEAL = _mk(
+    "Dark · Teal Night", "#071417", "#0C2226", "#102E33", "#163C42",
+    "#102E33", "#163C42", "#163C42", "#23525A", "#1B424A",
+    "#E6FFF9", "#9FD4CB", "#6FA8A0",
+    "#2DD4BF", "#0F766E", "#0B2E2A", "#115E59",
+    "#4ADE80", "#22D3EE", "#FBBF24", "#FB7185", "#C4B5FD", "#2E2447",
+    "#2DD4BF", "#38BDF8", "#134E4A",
+    "#04211D", "#052E16", "#FFFFFF", "#1E1840",
+    "#04211D", "#23525A", "#3A1D22", "#7F2D33", "#FECACA",
+    "#7EE787", "#FDE68A", "#FCA5A5", "#7FA8A0", "#22D3EE",
+)
+_DARK_VIOLET = _mk(
+    "Dark · Violet Storm", "#17102B", "#211840", "#2A2050", "#372B63",
+    "#2A2050", "#372B63", "#372B63", "#4C3F85", "#3A3170",
+    "#F3EFFF", "#C4B5FD", "#9A8AC7",
+    "#A78BFA", "#7C3AED", "#2E1E5C", "#4C1D95",
+    "#34D399", "#60A5FA", "#F59E0B", "#F87171", "#F472B6", "#4A1240",
+    "#F472B6", "#A78BFA", "#3B2A72",
+    "#FFFFFF", "#052E16", "#FFFFFF", "#2A0A2E",
+    "#17102B", "#4C3F85", "#3A1D22", "#7F2D33", "#FECACA",
+    "#86EFAC", "#FDE68A", "#FCA5A5", "#9A8AC7", "#60A5FA",
+)
+_DARK_ROSE = _mk(
+    "Dark · Rose Ember", "#1C0F14", "#2A1620", "#371D2A", "#4A2638",
+    "#371D2A", "#4A2638", "#4A2638", "#6B354E", "#552A40",
+    "#FFF1F2", "#F3B8C6", "#C48AA0",
+    "#FB7185", "#BE123C", "#4A0E1E", "#881337",
+    "#4ADE80", "#38BDF8", "#FBBF24", "#F87171", "#F59E0B", "#4A2C0A",
+    "#FB7185", "#F59E0B", "#571C2E",
+    "#FFFFFF", "#052E16", "#FFFFFF", "#3A2205",
+    "#1C0F14", "#6B354E", "#3A1D22", "#7F2D33", "#FECACA",
+    "#7EE787", "#FDE68A", "#FF9F68", "#C48AA0", "#38BDF8",
+)
+_DARK_BLUE = _mk(
+    "Dark · Electric Blue", "#0D1526", "#141F38", "#1B2947", "#24365C",
+    "#1B2947", "#24365C", "#24365C", "#35507C", "#2A4066",
+    "#EFF6FF", "#BFDBFE", "#93A8CC",
+    "#60A5FA", "#2563EB", "#1E2A4A", "#1D4ED8",
+    "#4ADE80", "#22D3EE", "#FBBF24", "#F87171", "#A78BFA", "#342E52",
+    "#60A5FA", "#A78BFA", "#1B2B58",
+    "#FFFFFF", "#052E16", "#FFFFFF", "#1E1840",
+    "#0D1526", "#35507C", "#3A1D22", "#7F2D33", "#FECACA",
+    "#9EE7A8", "#F4BC55", "#FFB86B", "#7F92B8", "#22D3EE",
+)
+_DARK_GREEN = _mk(
+    "Dark · Forest Mint", "#0B1710", "#12241A", "#183322", "#21452E",
+    "#183322", "#21452E", "#21452E", "#2F5C40", "#274C36",
+    "#ECFDF5", "#A7D7B8", "#7FA98F",
+    "#4ADE80", "#16A34A", "#0C2B1B", "#166534",
+    "#22C55E", "#2DD4BF", "#FACC15", "#F87171", "#FBBF24", "#4A2C0A",
+    "#4ADE80", "#FBBF24", "#14532D",
+    "#052E16", "#052E16", "#FFFFFF", "#3A2205",
+    "#0B1710", "#2F5C40", "#3A1D22", "#7F2D33", "#FECACA",
+    "#BBF7D0", "#FDE68A", "#FCA5A5", "#7FA98F", "#2DD4BF",
+)
+
+# -------------------------------------------------------------- LIGHT (6)
+_LT_GOLD = _mk(
+    "Light · Gold Paper", "#F7F3EA", "#EFE7D3", "#FFFFFF", "#F3EDDD",
+    "#FFFFFF", "#F3EDDD", "#FFFFFF", "#D8C9A3", "#EADFC6",
+    "#241B08", "#6B5B33", "#8A7A52",
+    "#B78A12", "#8A6D1F", "#FEF3C7", "#F5C842",
+    "#16A34A", "#0284C7", "#D97706", "#DC2626", "#7C3AED", "#EDE9FE",
+    "#B45309", "#7C3AED", "#FDE68A",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#8A7A52", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#8A7A52", "#0284C7",
+)
+_LT_TEAL = _mk(
+    "Light · Teal Mist", "#EFFAF8", "#DDF3EE", "#FFFFFF", "#E2F5F0",
+    "#FFFFFF", "#E2F5F0", "#FFFFFF", "#9FD4CB", "#C4EAE2",
+    "#06302B", "#2F6B62", "#5C8A82",
+    "#0F766E", "#115E59", "#CCFBF1", "#2DD4BF",
+    "#16A34A", "#0284C7", "#D97706", "#DC2626", "#7C3AED", "#EDE9FE",
+    "#0F766E", "#0284C7", "#A5F3FC",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#5C8A82", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#5C8A82", "#0284C7",
+)
+_LT_VIOLET = _mk(
+    "Light · Violet Cloud", "#F5F0FF", "#EADFFC", "#FFFFFF", "#F0E8FE",
+    "#FFFFFF", "#F0E8FE", "#FFFFFF", "#C4B5FD", "#DDD0FA",
+    "#2A1245", "#6D28D9", "#8B7BC7",
+    "#7C3AED", "#5B21B6", "#EDE9FE", "#A78BFA",
+    "#16A34A", "#0284C7", "#D97706", "#DC2626", "#DB2777", "#FCE7F3",
+    "#DB2777", "#7C3AED", "#DDD6FE",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#8B7BC7", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#8B7BC7", "#7C3AED",
+)
+_LT_ROSE = _mk(
+    "Light · Rose Blush", "#FFF5F7", "#FFE3E9", "#FFFFFF", "#FFEDF1",
+    "#FFFFFF", "#FFEDF1", "#FFFFFF", "#F3B8C6", "#FBD3DC",
+    "#4A0E24", "#9D2449", "#B87A8F",
+    "#E11D48", "#9F1239", "#FFE4E6", "#FB7185",
+        "#16A34A", "#0284C7", "#D97706", "#DC2626", "#9333EA", "#F3E8FF",
+    "#E11D48", "#9333EA", "#FECDD3",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#B87A8F", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#B87A8F", "#E11D48",
+)
+_LT_BLUE = _mk(
+    "Light · Sky Day", "#EFF6FF", "#DBEAFE", "#FFFFFF", "#EAF3FF",
+    "#FFFFFF", "#EAF3FF", "#FFFFFF", "#93C5FD", "#BFDBFE",
+    "#172554", "#1D4ED8", "#64748B",
+    "#2563EB", "#1D4ED8", "#DBEAFE", "#60A5FA",
+    "#16A34A", "#0891B2", "#D97706", "#DC2626", "#7C3AED", "#EDE9FE",
+    "#2563EB", "#7C3AED", "#BFDBFE",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#64748B", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#64748B", "#2563EB",
+)
+_LT_GREEN = _mk(
+    "Light · Mint Meadow", "#F0FDF4", "#DCFCE7", "#FFFFFF", "#E9FBEF",
+    "#FFFFFF", "#E9FBEF", "#FFFFFF", "#86EFAC", "#BBF7D0",
+    "#052E16", "#166534", "#5F8F6E",
+    "#15803D", "#14532D", "#DCFCE7", "#4ADE80",
+    "#16A34A", "#0F766E", "#CA8A04", "#DC2626", "#D97706", "#FEF3C7",
+    "#16A34A", "#D97706", "#BBF7D0",
+    "#FFFFFF", "#FFFFFF", "#FFFFFF", "#FFFFFF",
+    "#FFFFFF", "#5F8F6E", "#FEF2F2", "#FECACA", "#7F1D1D",
+    "#15803D", "#B45309", "#C2410C", "#5F8F6E", "#16A34A",
+)
 
 PALETTES = {
-    "studio": _DARK,
-    "dark": _DARK,
-    "light": _LIGHT,
-    "cyan": {
-        **_DARK,
-        "name": "Midnight cyan",
-        "background": "#0B1220",
-        "sidebar": "#111C30",
-        "panel": "#16243C",
-        "panel_alt": "#1E2F4D",
-        "card": "#16243C",
-        "card_hover": "#1E2F4D",
-        "elevated": "#1E2F4D",
-        "border": "#2E4A6B",
-        "border_soft": "#23405E",
-        "accent": "#38BDF8",
-        "accent_soft": "#0F2F3D",
-        "accent_dim": "#0369A1",
-        "assistant": "#38BDF8",
-        "user": "#38BDF8",
-        "selection": "#173A52",
-    },
-    "blue": {
-        **_DARK,
-        "name": "Electric blue",
-        "background": "#0D1526",
-        "sidebar": "#141F38",
-        "panel": "#1B2947",
-        "panel_alt": "#24365C",
-        "card": "#1B2947",
-        "card_hover": "#24365C",
-        "elevated": "#24365C",
-        "border": "#35507C",
-        "border_soft": "#2A4066",
-        "accent": "#60A5FA",
-        "accent_soft": "#1E2A4A",
-        "accent_dim": "#2563EB",
-        "assistant": "#60A5FA",
-        "user": "#60A5FA",
-        "selection": "#1B2B58",
-    },
+    "studio": _DARK_GOLD,
+    "dark": _DARK_GOLD,
+    "dark_teal": _DARK_TEAL,
+    "dark_violet": _DARK_VIOLET,
+    "dark_rose": _DARK_ROSE,
+    "blue": _DARK_BLUE,
+    "dark_green": _DARK_GREEN,
+    "light": _LT_GOLD,
+    "light_teal": _LT_TEAL,
+    "light_violet": _LT_VIOLET,
+    "light_rose": _LT_ROSE,
+    "light_blue": _LT_BLUE,
+    "light_green": _LT_GREEN,
+    "cyan": _DARK_TEAL,
 }
 
 THEMES = tuple(PALETTES)
-
-# Derived code colours keep syntax highlighting readable in both themes.
-_CODE_KEYWORD = {
-    "studio": "#7ee787",
-    "light": "#15803d",
-    "cyan": "#7ee787",
-    "blue": "#9ee7a8",
-}
-_CODE_STRING = {
-    "studio": "#f2c94c",
-    "light": "#b45309",
-    "cyan": "#f4bc55",
-    "blue": "#f4bc55",
-}
-_CODE_NUMBER = {
-    "studio": "#ff9f68",
-    "light": "#c2410c",
-    "cyan": "#ff9f68",
-    "blue": "#ffb86b",
-}
-_CODE_COMMENT = {
-    "studio": "#8b8796",
-    "light": "#66788d",
-    "cyan": "#6f8ba8",
-    "blue": "#7f92b8",
-}
+# Dark/light groups for the Settings lists.
+DARK_THEMES = ("studio", "dark_teal", "dark_violet", "dark_rose", "blue", "dark_green")
+LIGHT_THEMES = ("light", "light_teal", "light_violet", "light_rose", "light_blue", "light_green")
 
 
 def palette(name="studio"):
     """Return a copy of a named palette, or the studio dark default."""
 
     return dict(PALETTES.get(name, PALETTES["studio"]))
+
+
+def palette_group(name="studio"):
+    """Return "dark" or "light" for a palette key."""
+    return "light" if name in LIGHT_THEMES else "dark"
 
 
 def _family():

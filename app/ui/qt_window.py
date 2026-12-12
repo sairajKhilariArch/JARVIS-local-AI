@@ -701,8 +701,8 @@ class QtJarvisWindow(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setMinimumWidth(68)
-        self.sidebar.setMaximumWidth(340)
+        self.sidebar.setMinimumWidth(64)
+        self.sidebar.setMaximumWidth(260)
         body.addWidget(self.sidebar)
 
         self.center = QFrame()
@@ -711,14 +711,14 @@ class QtJarvisWindow(QMainWindow):
 
         self.activity_panel = QFrame()
         self.activity_panel.setObjectName("activityPanel")
-        self.activity_panel.setMinimumWidth(240)
-        self.activity_panel.setMaximumWidth(420)
+        self.activity_panel.setMinimumWidth(220)
+        self.activity_panel.setMaximumWidth(300)
         body.addWidget(self.activity_panel)
 
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
         body.setStretchFactor(2, 0)
-        body.setSizes([282, 760, 292])
+        body.setSizes([240, 760, 256])
         self._body_splitter = body
 
         self._build_sidebar()
@@ -728,7 +728,7 @@ class QtJarvisWindow(QMainWindow):
 
         if not self.prefs.get("sidebar", True):
             self._sidebar_collapsed = True
-            self._apply_sidebar_width()
+        self._apply_sidebar_width()
         self._right_panel_visible = bool(self.prefs.get("right_panel", True))
         if not self._right_panel_visible:
             self.activity_panel.setVisible(False)
@@ -741,46 +741,38 @@ class QtJarvisWindow(QMainWindow):
         fonts = self.fonts
         sidebar = self.sidebar
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 14, 14, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(10, 10, 10, 8)
+        layout.setSpacing(6)
 
-        # ---- Top: identity (both modes) ----
+        # ---- Top: one slim row (both modes) ----
         header = QWidget()
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
-        header_layout.setSpacing(8)
+        header_layout.setSpacing(6)
 
         logo = QFrame()
-        logo.setFixedSize(42, 42)
+        logo.setFixedSize(28, 28)
         logo.setObjectName("logo")
         logo_layout = QVBoxLayout(logo)
         logo_layout.setContentsMargins(0, 0, 0, 0)
         logo_label = QLabel("J")
         logo_label.setAlignment(Qt.AlignCenter)
-        logo_label.setFont(self.fonts["brand"])
+        logo_label.setFont(fonts["bold"])
         logo_label.setStyleSheet(
             f"color:{colors.get('on_accent', colors['text'])}; background:transparent;"
         )
         logo_layout.addWidget(logo_label)
         header_layout.addWidget(logo)
+        self.sidebar_logo = logo
 
-        names = QWidget()
-        names_layout = QVBoxLayout(names)
-        names_layout.setContentsMargins(0, 0, 0, 0)
-        names_layout.setSpacing(0)
         title = QLabel("JARVIS")
-        title.setFont(fonts["brand"])
-        subtitle = QLabel("Personal assistant")
-        subtitle.setFont(fonts["tiny"])
-        subtitle.setStyleSheet(f"color:{colors['muted']};")
-        names_layout.addWidget(title)
-        names_layout.addWidget(subtitle)
-        header_layout.addWidget(names, 1)
-        self._sidebar_names = names
+        title.setFont(fonts["bold"])
+        header_layout.addWidget(title, 1)
+        self._sidebar_names = title
 
         collapse = QPushButton("‹")
         collapse.setObjectName("sidebarCollapse")
-        collapse.setFixedSize(28, 28)
+        collapse.setFixedSize(26, 26)
         collapse.setToolTip("Collapse sidebar")
         collapse.clicked.connect(self.toggle_sidebar)
         self.sidebar_collapse_btn = collapse
@@ -815,9 +807,9 @@ class QtJarvisWindow(QMainWindow):
         self.search.textChanged.connect(lambda _text: self._refresh_history())
         chat_layout.addWidget(self.search)
 
+        # No heading: the list is the content. Kept hidden for old code.
         recent = QLabel("CONVERSATIONS")
-        recent.setFont(fonts["tiny"])
-        recent.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
+        recent.setVisible(False)
         chat_layout.addWidget(recent)
         self._sidebar_conversations_label = recent
 
@@ -865,11 +857,14 @@ class QtJarvisWindow(QMainWindow):
         self.sidebar_project_label.setStyleSheet(
             f"color:{colors['text']}; padding:2px 4px 0 4px;"
         )
-        code_layout.addWidget(self.sidebar_project_label)
+        project_row = QWidget()
+        project_layout = QHBoxLayout(project_row)
+        project_layout.setContentsMargins(0, 0, 0, 0)
+        project_layout.setSpacing(4)
+        project_layout.addWidget(self.sidebar_project_label, 1)
+        code_layout.addWidget(project_row)
 
-        actions = QHBoxLayout()
-        actions.setContentsMargins(0, 0, 0, 0)
-        actions.setSpacing(4)
+        actions = project_layout
         new_file_btn = QPushButton()
         new_file_btn.setObjectName("iconButton")
         new_file_btn.setFixedSize(30, 30)
@@ -1364,8 +1359,8 @@ class QtJarvisWindow(QMainWindow):
         body = QWidget()
         body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(16, 16, 16, 14)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 12, 12, 10)
+        layout.setSpacing(6)
         scroll.setWidget(body)
         outer.addWidget(scroll)
         self.activity_body = body
@@ -1384,19 +1379,9 @@ class QtJarvisWindow(QMainWindow):
         header_layout.addWidget(close)
         layout.addWidget(header)
 
-        note = QLabel("Everything runs on this computer.")
-        note.setFont(fonts["tiny"])
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color:{colors['subtle']};")
-        layout.addWidget(note)
-
-        separator = QFrame()
-        separator.setFixedHeight(1)
-        separator.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
-        layout.addWidget(separator)
-
         self.status_labels = {}
         self.status_dots = {}
+        self._status_rows = []
 
         for key, label in (
             ("assistant", "Assistant"),
@@ -1423,10 +1408,11 @@ class QtJarvisWindow(QMainWindow):
             row_layout.addWidget(dot)
             row_layout.addWidget(name, 1)
             row_layout.addWidget(value)
-            layout.addWidget(row)
+            self._status_rows.append(row)
             self.status_labels[key] = value
             self.status_dots[key] = dot
 
+        # Status rows sit directly under NOW in one flat list. No boxes.
         now = QFrame()
         now.setObjectName("section")
         now_layout = QVBoxLayout(now)
@@ -1440,10 +1426,19 @@ class QtJarvisWindow(QMainWindow):
         self.activity_var.setWordWrap(True)
         self.activity_var.setObjectName("activityNow")
         now_layout.addWidget(self.activity_var)
+        for _row in getattr(self, "_status_rows", []):
+            now_layout.addWidget(_row)
         layout.addWidget(now)
+
+        self._more_button = QPushButton("More details  \u2304")
+        self._more_button.setObjectName("ghost")
+        self._more_button.setToolTip("Show model, run log and facts")
+        self._more_button.clicked.connect(self._toggle_more_details)
+        layout.addWidget(self._more_button)
 
         details = QFrame()
         details.setObjectName("section")
+        self._details_card = details
         details_layout = QVBoxLayout(details)
         details_layout.setContentsMargins(12, 10, 12, 12)
         details_layout.setSpacing(7)
@@ -1484,9 +1479,11 @@ class QtJarvisWindow(QMainWindow):
         self.last_action.setStyleSheet(f"color:{colors['muted']};")
         details_layout.addWidget(self.last_action)
 
+        details.setVisible(False)
         layout.addWidget(details)
 
         run = QFrame()
+        self._run_card = run
         run.setObjectName("section")
         run_layout = QVBoxLayout(run)
         run_layout.setContentsMargins(12, 10, 12, 11)
@@ -1516,6 +1513,7 @@ class QtJarvisWindow(QMainWindow):
         self.run_checks.setSpacing(3)
         run_layout.addLayout(self.run_checks)
 
+        run.setVisible(False)
         layout.addWidget(run)
 
         voice_controls = QFrame()
@@ -1569,6 +1567,7 @@ class QtJarvisWindow(QMainWindow):
             "JARVIS can read your screen only when you ask. "
             "Pictures are deleted after the text is read."
         )
+        footer.setVisible(False)
         footer.setFont(fonts["tiny"])
         footer.setWordWrap(True)
         footer.setStyleSheet(f"color:{colors['subtle']};")
@@ -3118,22 +3117,24 @@ class QtJarvisWindow(QMainWindow):
         splitter = getattr(self, "_body_splitter", None)
 
         if collapsed:
-            self.sidebar.setMinimumWidth(68)
-            self.sidebar.setMaximumWidth(68)
-            width = 68
+            self.sidebar.setMinimumWidth(56)
+            self.sidebar.setMaximumWidth(56)
+            width = 56
             if hasattr(self, "sidebar_collapse_btn"):
                 self.sidebar_collapse_btn.setText("›")
                 self.sidebar_collapse_btn.setToolTip("Expand sidebar")
         else:
-            self.sidebar.setMinimumWidth(220)
-            self.sidebar.setMaximumWidth(340)
-            width = 282
+            self.sidebar.setMinimumWidth(200)
+            self.sidebar.setMaximumWidth(260)
+            width = 240
             if hasattr(self, "sidebar_collapse_btn"):
                 self.sidebar_collapse_btn.setText("‹")
                 self.sidebar_collapse_btn.setToolTip("Collapse sidebar")
 
         if hasattr(self, "_sidebar_names"):
             self._sidebar_names.setVisible(not collapsed)
+        if hasattr(self, "sidebar_logo"):
+            self.sidebar_logo.setVisible(not collapsed)
         for label in getattr(self, "_nav_labels", {}).values():
             label.setVisible(not collapsed)
         for heading in getattr(self, "_nav_headings", []):
@@ -3162,6 +3163,29 @@ class QtJarvisWindow(QMainWindow):
             if len(sizes) >= 1:
                 sizes[0] = width
                 splitter.setSizes(sizes)
+
+    def _toggle_more_details(self):
+        details = getattr(self, "_details_card", None)
+        run = getattr(self, "_run_card", None)
+        tabs = getattr(self, "_context_tabs_card", None)
+        show = False
+        if details is not None:
+            show = not details.isVisible()
+            details.setVisible(show)
+        if run is not None:
+            run.setVisible(show)
+        if tabs is not None:
+            tabs.setVisible(show)
+        if hasattr(self, "_more_button"):
+            self._more_button.setText(
+                "Less details  \u2303" if show else "More details  \u2304"
+            )
+
+    def _show_more_details(self):
+        """Open the More details area. Used when a detail tab is opened."""
+        details = getattr(self, "_details_card", None)
+        if details is not None and not details.isVisible():
+            self._toggle_more_details()
 
     def toggle_right_panel(self):
         visible = bool(
@@ -3345,6 +3369,7 @@ class QtJarvisWindow(QMainWindow):
     def _open_context_tab(self, key):
         if not bool(getattr(self, "_right_panel_visible", self.activity_panel.isVisible())):
             self.toggle_right_panel()
+        self._show_more_details()
         tabs = getattr(self, "context_tabs_widget", None)
         if tabs is not None:
             index = tabs.indexOf(self._context_tabs[key])
@@ -3617,26 +3642,30 @@ class QtJarvisWindow(QMainWindow):
         head = QWidget()
         head_layout = QHBoxLayout(head)
         head_layout.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("Code Studio")
-        title.setFont(self.fonts["heading"])
-        head_layout.addWidget(title)
+        head_layout.setSpacing(6)
+        # Kept for old code/tests, but hidden: the page is already called
+        # Code Studio and the project name is in the left bar.
         self.code_project_label = QLabel("Project: this folder")
-        self.code_project_label.setFont(self.fonts["tiny"])
-        self.code_project_label.setStyleSheet(f"color:{self.colors['subtle']};")
+        self.code_project_label.setVisible(False)
         head_layout.addWidget(self.code_project_label)
-        head_layout.addStretch(1)
+        # New file / folder / refresh live in the left bar (Code mode).
+        # These stay hidden so old code keeps working.
         self.code_new_file = QPushButton("New file")
+        self.code_new_file.setVisible(False)
         self.code_new_file.setIcon(ds_icon("plus", self.colors, 16))
         self.code_new_file.clicked.connect(self._code_new_file)
         head_layout.addWidget(self.code_new_file)
         self.code_new_folder = QPushButton("New folder")
+        self.code_new_folder.setVisible(False)
         self.code_new_folder.setIcon(ds_icon("folder", self.colors, 16))
         self.code_new_folder.clicked.connect(self._code_new_folder)
         head_layout.addWidget(self.code_new_folder)
         self.code_refresh_btn = QPushButton("Refresh")
+        self.code_refresh_btn.setVisible(False)
         self.code_refresh_btn.setIcon(ds_icon("refresh", self.colors, 16))
         self.code_refresh_btn.clicked.connect(self._refresh_file_tree)
         head_layout.addWidget(self.code_refresh_btn)
+        head_layout.addStretch(1)
         root.addWidget(head)
 
         # Files live in the left sidebar (Code mode). This page holds
@@ -3654,6 +3683,9 @@ class QtJarvisWindow(QMainWindow):
         self.code_save_all_btn = QPushButton("Save all")
         self.code_save_all_btn.setToolTip("Save every open file with changes")
         self.code_save_all_btn.clicked.connect(self._code_save_all)
+        # Save stays with the file name row below. Save all stays hidden
+        # here; it is one click away in the file row menu (Ctrl+S saves one).
+        self.code_save_all_btn.setVisible(False)
         head_layout.addWidget(self.code_save_all_btn)
 
         find_row = QWidget()
@@ -3678,13 +3710,21 @@ class QtJarvisWindow(QMainWindow):
         self.code_replace_all_btn = QPushButton("Replace all")
         self.code_replace_all_btn.clicked.connect(self._code_replace_all)
         find_layout.addWidget(self.code_replace_all_btn)
+        find_row.setVisible(False)
+        self._code_find_row = find_row
         right_layout.addWidget(find_row)
 
-        # One editor. The open file name is shown above it.
+        # One editor. The open file name is shown above it, Save at right.
+        file_row = QWidget()
+        file_layout = QHBoxLayout(file_row)
+        file_layout.setContentsMargins(0, 0, 0, 0)
+        file_layout.setSpacing(6)
         self.code_file_label = QLabel("No file open. Pick a file in the sidebar.")
         self.code_file_label.setFont(self.fonts["small"])
         self.code_file_label.setStyleSheet(f"color:{self.colors['muted']};")
-        right_layout.addWidget(self.code_file_label)
+        file_layout.addWidget(self.code_file_label, 1)
+        file_layout.addWidget(self.code_save_btn)
+        right_layout.addWidget(file_row)
 
         self.code_editor = CodeEditor()
         self.code_editor.setObjectName("codeEditor")
@@ -3694,6 +3734,12 @@ class QtJarvisWindow(QMainWindow):
         right_layout.addWidget(self.code_editor, 3)
         # Backwards-compatible name: some code/tests look for code_tabs.
         self.code_tabs = self.code_editor
+
+        self._code_terminal_box = QWidget()
+        _term_box_layout = QVBoxLayout(self._code_terminal_box)
+        _term_box_layout.setContentsMargins(0, 0, 0, 0)
+        _term_box_layout.setSpacing(6)
+        right_layout.addWidget(self._code_terminal_box)
 
         term_head = QWidget()
         term_layout = QHBoxLayout(term_head)
@@ -3713,14 +3759,14 @@ class QtJarvisWindow(QMainWindow):
         self.term_clear_btn = QPushButton("Clear")
         self.term_clear_btn.clicked.connect(self._terminal_clear_current)
         term_layout.addWidget(self.term_clear_btn)
-        right_layout.addWidget(term_head)
+        _term_box_layout.addWidget(term_head)
 
         self.terminal_tabs = QTabWidget()
         self.terminal_tabs.setObjectName("terminalTabs")
         self.terminal_tabs.setMinimumHeight(90)
         self.terminal_tabs.setTabsClosable(True)
         self.terminal_tabs.tabCloseRequested.connect(self._terminal_close_tab)
-        right_layout.addWidget(self.terminal_tabs, 2)
+        _term_box_layout.addWidget(self.terminal_tabs, 2)
 
         term_input_row = QWidget()
         input_layout = QHBoxLayout(term_input_row)
@@ -3738,21 +3784,49 @@ class QtJarvisWindow(QMainWindow):
         self.terminal_run_btn = QPushButton("Run")
         self.terminal_run_btn.clicked.connect(self._terminal_run_input)
         input_layout.addWidget(self.terminal_run_btn)
-        right_layout.addWidget(term_input_row)
+        _term_box_layout.addWidget(term_input_row)
 
         self.code_status = QLabel("Project tree ready.")
         self.code_status.setFont(self.fonts["tiny"])
         self.code_status.setStyleSheet(f"color:{self.colors['subtle']};")
+        self.code_status.setVisible(False)
         right_layout.addWidget(self.code_status)
 
+        self._code_terminal_box.setVisible(False)
+
         root.addWidget(right, 1)
+
+        tools_row = QWidget()
+        tools_row_layout = QHBoxLayout(tools_row)
+        tools_row_layout.setContentsMargins(0, 0, 0, 0)
+        tools_row_layout.setSpacing(6)
+        self._code_find_btn = QPushButton("Find")
+        self._code_find_btn.setToolTip("Show find and replace")
+        self._code_find_btn.clicked.connect(self._toggle_code_find)
+        tools_row_layout.addWidget(self._code_find_btn)
+        self._code_terminal_btn = QPushButton("Terminal")
+        self._code_terminal_btn.setToolTip("Show the terminal")
+        self._code_terminal_btn.clicked.connect(self._toggle_code_terminal)
+        tools_row_layout.addWidget(self._code_terminal_btn)
+        self._code_tools_btn = QPushButton("Tools")
+        self._code_tools_btn.setToolTip("Show git tools and Ask JARVIS")
+        self._code_tools_btn.clicked.connect(self._toggle_code_tools)
+        tools_row_layout.addWidget(self._code_tools_btn)
+        tools_row_layout.addStretch(1)
+        root.addWidget(tools_row)
+
+        tools_box = QWidget()
+        self._code_tools_box = tools_box
+        tools_layout = QVBoxLayout(tools_box)
+        tools_layout.setContentsMargins(0, 0, 0, 0)
+        tools_layout.setSpacing(6)
 
         self.git_status_label = QPlainTextEdit()
         self.git_status_label.setObjectName("gitStatus")
         self.git_status_label.setReadOnly(True)
         self.git_status_label.setMaximumHeight(70)
         self.git_status_label.setPlainText("Git: not checked yet.")
-        root.addWidget(self.git_status_label)
+        tools_layout.addWidget(self.git_status_label)
 
         git_row = QWidget()
         git_layout = QHBoxLayout(git_row)
@@ -3780,7 +3854,7 @@ class QtJarvisWindow(QMainWindow):
         self.git_pull_btn.clicked.connect(lambda: self._git_push_pull(False))
         git_layout.addWidget(self.git_pull_btn)
         git_layout.addStretch(1)
-        root.addWidget(git_row)
+        tools_layout.addWidget(git_row)
 
         ai_row = QWidget()
         ai_layout = QHBoxLayout(ai_row)
@@ -3811,7 +3885,7 @@ class QtJarvisWindow(QMainWindow):
         )
         self.code_ai_apply_btn.clicked.connect(self._code_ai_apply)
         ai_layout.addWidget(self.code_ai_apply_btn)
-        root.addWidget(ai_row)
+        tools_layout.addWidget(ai_row)
 
         self.code_ai_reply = QPlainTextEdit()
         self.code_ai_reply.setObjectName("codeAiReply")
@@ -3820,7 +3894,9 @@ class QtJarvisWindow(QMainWindow):
         self.code_ai_reply.setPlaceholderText(
             "JARVIS code replies appear here."
         )
-        root.addWidget(self.code_ai_reply)
+        tools_layout.addWidget(self.code_ai_reply)
+        tools_box.setVisible(False)
+        root.addWidget(tools_box)
 
         QShortcut(QKeySequence("Ctrl+S"), self).activated.connect(self._code_save_active)
 
@@ -4002,6 +4078,25 @@ class QtJarvisWindow(QMainWindow):
         self._set_activity(f"Deleted {target.name}")
 
     # ---------- editor tabs ----------
+
+    def _toggle_code_find(self):
+        row = getattr(self, "_code_find_row", None)
+        if row is not None:
+            row.setVisible(not row.isVisible())
+            if row.isVisible() and hasattr(self, "code_find"):
+                self.code_find.setFocus()
+
+    def _toggle_code_terminal(self):
+        box = getattr(self, "_code_terminal_box", None)
+        if box is not None:
+            box.setVisible(not box.isVisible())
+            if box.isVisible() and hasattr(self, "terminal_input"):
+                self.terminal_input.setFocus()
+
+    def _toggle_code_tools(self):
+        box = getattr(self, "_code_tools_box", None)
+        if box is not None:
+            box.setVisible(not box.isVisible())
 
     def _flush_code_editor(self):
         """Save the editor text into memory when switching files."""
@@ -4462,9 +4557,18 @@ class QtJarvisWindow(QMainWindow):
             setattr(self, f"context_{key}_detail", body_label)
         self.context_tabs_widget = tabs
         tabs.currentChanged.connect(self._context_tab_selected)
-        panel_layout = self.activity_panel.layout()
-        if panel_layout is not None:
-            panel_layout.insertWidget(0, tabs, 1)
+        tabs.setVisible(False)
+        self._context_tabs_card = tabs
+        # Tabs live in the scroll body, just below the More details
+        # button, so they open downward under it (never on top).
+        body_layout = getattr(self.activity_body, "layout", lambda: None)()
+        if body_layout is not None:
+            idx = body_layout.indexOf(self._more_button)
+            body_layout.insertWidget(idx + 1, tabs, 1)
+        else:
+            panel_layout = self.activity_panel.layout()
+            if panel_layout is not None:
+                panel_layout.addWidget(tabs, 1)
         saved = self.prefs.get("context_tab", "task")
         if saved in self._context_tabs:
             tabs.setCurrentWidget(self._context_tabs[saved])

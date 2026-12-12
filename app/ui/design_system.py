@@ -81,17 +81,45 @@ _FOCUS = "#38BDF8"
 # Registered track colours for every palette name. Light theme keeps a
 # visible grey track on white panels.
 _TRACKS = {
-    "Studio dark": ("#3A465E", "#42536C", "#F5C842", "#FFFFFF", "#E6EDF5", "#38BDF8"),
-    "Midnight cyan": ("#1E2F4D", "#2E4A6B", "#38BDF8", "#FFFFFF", "#D7E6F5", "#38BDF8"),
-    "Electric blue": ("#24365C", "#35507C", "#60A5FA", "#FFFFFF", "#D7E6F5", "#60A5FA"),
-    "Light": ("#CBD5E1", "#94A3B8", "#B78A12", "#FFFFFF", "#F8FAFC", "#0284C7"),
+    "Dark · Gold Navy": ("#3A465E", "#42536C", "#F5C842", "#FFFFFF", "#E6EDF5", "#38BDF8"),
+    "Dark · Teal Night": ("#1B424A", "#23525A", "#2DD4BF", "#FFFFFF", "#E6FFF9", "#22D3EE"),
+    "Dark · Violet Storm": ("#3A3170", "#4C3F85", "#A78BFA", "#FFFFFF", "#F3EFFF", "#60A5FA"),
+    "Dark · Rose Ember": ("#552A40", "#6B354E", "#FB7185", "#FFFFFF", "#FFF1F2", "#38BDF8"),
+    "Dark · Electric Blue": ("#24365C", "#35507C", "#60A5FA", "#FFFFFF", "#D7E6F5", "#22D3EE"),
+    "Dark · Forest Mint": ("#274C36", "#2F5C40", "#4ADE80", "#052E16", "#ECFDF5", "#2DD4BF"),
+    "Light · Gold Paper": ("#EADFC6", "#D8C9A3", "#B78A12", "#FFFFFF", "#FFFFFF", "#0284C7"),
+    "Light · Teal Mist": ("#C4EAE2", "#9FD4CB", "#0F766E", "#FFFFFF", "#FFFFFF", "#0284C7"),
+    "Light · Violet Cloud": ("#DDD0FA", "#C4B5FD", "#7C3AED", "#FFFFFF", "#FFFFFF", "#7C3AED"),
+    "Light · Rose Blush": ("#FBD3DC", "#F3B8C6", "#E11D48", "#FFFFFF", "#FFFFFF", "#E11D48"),
+    "Light · Sky Day": ("#BFDBFE", "#93C5FD", "#2563EB", "#FFFFFF", "#FFFFFF", "#2563EB"),
+    "Light · Mint Meadow": ("#BBF7D0", "#86EFAC", "#16A34A", "#FFFFFF", "#FFFFFF", "#16A34A"),
 }
 
 
 def apply_switch_theme(colors):
     """Set the track/thumb colours from a palette dict (name-matched)."""
     global _TRACK_OFF, _TRACK_OFF_BORDER, _TRACK_ON, _THUMB_ON, _THUMB_OFF, _FOCUS
-    track = _TRACKS.get(str(colors.get("name", "")), _TRACKS["Studio dark"])
+    track = _TRACKS.get(str(colors.get("name", "")))
+    if track is None:
+        # Old saved names (Studio dark / Midnight cyan / Electric blue / Light)
+        # and any future palette: derive from the palette itself.
+        try:
+            from app.ui import qt_theme as _qt
+            for _pal in _qt.PALETTES.values():
+                if _pal.get("name") == str(colors.get("name", "")):
+                    track = _TRACKS.get(_pal["name"])
+                    break
+        except Exception:
+            track = None
+    if track is None:
+        track = (
+            str(colors.get("border_soft", "#33445E")),
+            str(colors.get("border", "#42536C")),
+            str(colors.get("accent", "#F5C842")),
+            str(colors.get("on_accent", "#FFFFFF")),
+            "#FFFFFF",
+            str(colors.get("focus", colors.get("accent", "#38BDF8"))),
+        )
     (_TRACK_OFF, _TRACK_OFF_BORDER, _TRACK_ON, _THUMB_ON, _THUMB_OFF, _FOCUS) = track
 
 
