@@ -698,9 +698,10 @@ QPushButton#fileBadge:hover {
 QPushButton#iconButton {
     background: transparent;
     border: 1px solid transparent;
+    border-radius: 8px;
     color: $muted;
     font-weight: bold;
-    padding: 4px 8px;
+    padding: 0px;
 }
 QPushButton#iconButton:hover {
     background: $panel_alt;

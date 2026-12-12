@@ -1008,13 +1008,16 @@ class QtJarvisWindow(QMainWindow):
         header_layout.setContentsMargins(18, 12, 18, 12)
         header_layout.setSpacing(8)
 
-        menu = QPushButton("☰")
+        menu = QPushButton()
         menu.setObjectName("iconButton")
-        menu.setFixedSize(32, 32)
+        menu.setFixedSize(34, 34)
         menu.setToolTip("Expand or collapse sidebar")
-        menu.setIcon(ds_icon("menu", self.colors, 18))
+        menu.setIcon(ds_icon("menu", self.colors, 19))
+        menu.setIconSize(QSize(19, 19))
+        menu.setCursor(Qt.PointingHandCursor)
         menu.clicked.connect(self.toggle_sidebar)
         header_layout.addWidget(menu)
+        self.sidebar_expand_btn = menu
 
         self.workspace_title = QLabel("Chat")
         self.workspace_title.setFont(fonts["bold"])
@@ -1091,13 +1094,16 @@ class QtJarvisWindow(QMainWindow):
         self.activity_toggle.toggled.connect(self._activity_switch_toggled)
         header_layout.addWidget(self.activity_toggle)
 
-        settings_button = QPushButton("⚙")
+        settings_button = QPushButton()
         settings_button.setObjectName("iconButton")
-        settings_button.setFixedSize(32, 32)
-        settings_button.setIcon(ds_icon("settings", self.colors, 18))
+        settings_button.setFixedSize(34, 34)
+        settings_button.setIcon(ds_icon("settings", self.colors, 19))
+        settings_button.setIconSize(QSize(19, 19))
+        settings_button.setCursor(Qt.PointingHandCursor)
         settings_button.setToolTip("Settings")
         settings_button.clicked.connect(lambda: self.open_settings("general"))
         header_layout.addWidget(settings_button)
+        self.header_settings_btn = settings_button
 
         layout.addWidget(header)
 
