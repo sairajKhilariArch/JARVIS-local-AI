@@ -701,6 +701,7 @@ class QtWindowTests(unittest.TestCase):
     def test_voice_and_responses_page(self):
         dialog = QtSettingsDialog(self.window)
         dialog.show()
+        dialog._show_page("voice")
         QApplication.processEvents()
         texts = [dialog.nav.item(i).text() for i in range(dialog.nav.count())]
         self.assertIn("Voice & Responses", texts)
@@ -725,6 +726,7 @@ class QtWindowTests(unittest.TestCase):
         dialog.close()
 
     def test_response_language_applies_and_persists(self):
+        # (page built below via _show_page on the dialog)
         old_auto = Settings.LANGUAGE_AUTO_DETECT
         old_default = Settings.DEFAULT_REPLY_LANGUAGE
         self.addCleanup(
@@ -734,6 +736,7 @@ class QtWindowTests(unittest.TestCase):
             )
         )
         dialog = QtSettingsDialog(self.window)
+        dialog._show_page("voice")
         dialog.response_language_box.setCurrentText("Hindi")
         QApplication.processEvents()
         self.assertEqual(self.prefs.get("language"), "hi")
@@ -762,6 +765,7 @@ class QtWindowTests(unittest.TestCase):
 
     def test_voice_preview_does_not_change_saved_choice(self):
         dialog = QtSettingsDialog(self.window)
+        dialog._show_page("voice")
         en_box = dialog.voice_boxes["en"]
         before = en_box.itemData(en_box.currentIndex())
         # pick a different installed voice if one exists, else current
@@ -788,6 +792,10 @@ class QtWindowTests(unittest.TestCase):
     def test_settings_switches_show_on_off(self):
         dialog = QtSettingsDialog(self.window)
         dialog.show()
+        # Pages build on first show now; open each one like a user would.
+        for key in ("general", "ai", "voice", "computer", "access", "about"):
+            dialog._show_page(key)
+        dialog._show_page("general")
         QApplication.processEvents()
         from app.ui.design_system import Switch
 

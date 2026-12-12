@@ -3216,19 +3216,32 @@ class QtJarvisWindow(QMainWindow):
         self._mark_onboarding("settings")
         from app.ui.qt_settings import QtSettingsDialog
 
-        if self.settings_dialog is not None:
-            self.settings_dialog.close()
+        # Reuse one dialog. Building a new 370-widget dialog on every
+        # open caused the slow first paint. Pages build on first use.
+        dialog = getattr(self, "settings_dialog", None)
+        if dialog is None:
+            dialog = QtSettingsDialog(
+                self,
+                access_store=getattr(self.service, "folder_access", None),
+                page=page,
+            )
+            self.settings_dialog = dialog
+        else:
+            dialog._show_page(page if page in dialog._page_builders else "general")
 
-        dialog = QtSettingsDialog(
-            self,
-            access_store=getattr(self.service, "folder_access", None),
-            page=page,
-        )
-        self.settings_dialog = dialog
-        dialog.exec()
-
-        if self.settings_dialog is dialog:
-            self.settings_dialog = None
+        # Pause heavy background timers while the modal dialog is open.
+        # The 80 ms poll and the metric subprocesses starved first paint.
+        for timer_name in ("_poll_timer", "_status_timer", "_metrics_timer"):
+            timer = getattr(self, timer_name, None)
+            if timer is not None:
+                timer.stop()
+        try:
+            dialog.exec()
+        finally:
+            for timer_name in ("_poll_timer", "_status_timer", "_metrics_timer"):
+                timer = getattr(self, timer_name, None)
+                if timer is not None and not getattr(self, "_closed", False):
+                    timer.start()
 
     # ==================================================================
     # Studio: left activity rail

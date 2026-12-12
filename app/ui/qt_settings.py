@@ -153,27 +153,25 @@ class QtSettingsDialog(QDialog):
         self._pages = {}
         self._nav_buttons = {}
         self._closed = False
+        self._built_pages = set()
 
         self._build()
 
-        page_builders = (
-            ("general", "General", "Appearance, language and startup.", self._build_general),
-            ("ai", "AI", "The local model and its connection.", self._build_ai),
-            ("voice", "Voice & Responses", "Voices, spoken replies and reply language.", self._build_voice),
-            (
-                "computer",
-                "Computer",
-                "Mouse, keyboard, screen and risky actions.",
-                self._build_computer,
-            ),
-            ("access", "Access", "Folder grants and permissions.", self._build_access),
-            ("about", "About", "Version, privacy and shortcuts.", self._build_about),
-        )
-        for key, title, description, builder in page_builders:
-            layout = self._page(key, title, description)
-            builder(layout)
+        # Build pages on first use only. Building all 6 pages (about
+        # 370 widgets) at open made the first open slow on a real screen.
+        self._page_builders = {
+            "general": ("General", "Appearance, language and startup.", self._build_general),
+            "ai": ("AI", "The local model and its connection.", self._build_ai),
+            "voice": ("Voice & Responses", "Voices, spoken replies and reply language.", self._build_voice),
+            "computer": ("Computer", "Mouse, keyboard, screen and risky actions.", self._build_computer),
+            "access": ("Access", "Folder grants and permissions.", self._build_access),
+            "about": ("About", "Version, privacy and shortcuts.", self._build_about),
+        }
+        # Create empty page shells so nav order and stack exist at once.
+        for key, (title, description, _builder) in self._page_builders.items():
+            self._page(key, title, description)
 
-        self._show_page(page if page in self._pages else "general")
+        self._show_page(page if page in self._page_builders else "general")
 
         QShortcut(QKeySequence("Escape"), self).activated.connect(self.reject)
 
@@ -1210,6 +1208,20 @@ class QtSettingsDialog(QDialog):
         close.clicked.connect(self.accept)
         layout.addWidget(close)
 
+    def showEvent(self, event):
+        # A reused dialog must accept worker results again.
+        self._closed = False
+        super().showEvent(event)
+        # Refresh the visible page so saved values are current.
+        try:
+            current = self.stack.currentWidget()
+            for key, (scroll, _layout, _t, _d) in self._pages.items():
+                if scroll is current:
+                    self._ensure_page_built(key)
+                    break
+        except Exception:
+            pass
+
     def done(self, result):
         self._closed = True
         super().done(result)
@@ -1221,6 +1233,15 @@ class QtSettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # callbacks
     # ------------------------------------------------------------------
+
+    def _ensure_page_built(self, key):
+        """Build one settings page the first time it is shown."""
+        if key in self._built_pages or key not in self._page_builders:
+            return
+        self._built_pages.add(key)
+        _title, _desc, builder = self._page_builders[key]
+        layout = self._pages[key][1]
+        builder(layout)
 
     def _show_page(self, current, previous=None):
         if isinstance(current, str):
@@ -1234,7 +1255,17 @@ class QtSettingsDialog(QDialog):
         if key is None or key not in self._pages:
             return
 
+        was_built = key in self._built_pages
+        self._ensure_page_built(key)
         self.stack.setCurrentWidget(self._pages[key][0])
+        if was_built:
+            # Reused dialog: refresh live lists on this page only.
+            if key == "ai" and hasattr(self, "refresh_models"):
+                self.refresh_models()
+            elif key == "voice" and hasattr(self, "load_microphones"):
+                self.load_microphones()
+            elif key == "access" and hasattr(self, "_refresh_access"):
+                self._refresh_access()
 
         if isinstance(current, str) and hasattr(self, "nav"):
             for row in range(self.nav.count()):
