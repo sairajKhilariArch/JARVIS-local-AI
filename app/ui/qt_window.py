@@ -1040,6 +1040,22 @@ class QtJarvisWindow(QMainWindow):
             header_layout.addWidget(btn)
             self._workspace_buttons[mode] = btn
 
+        # Third top option: Details. Opens the whole More-details section
+        # (tabs, LIVE DATA facts, RUN LOG) as a centre page.
+        self.details_workspace_btn = QPushButton("Details")
+        self.details_workspace_btn.setObjectName("workspaceButton")
+        self.details_workspace_btn.setCheckable(True)
+        self.details_workspace_btn.setIcon(ds_icon("activity", self.colors, 16))
+        self.details_workspace_btn.setToolTip(
+            "Show task, context, changes, review, memory, agents and facts"
+        )
+        self.details_workspace_btn.setCursor(Qt.PointingHandCursor)
+        self.details_workspace_btn.clicked.connect(self._toggle_details_page)
+        ws_group.addButton(self.details_workspace_btn)
+        header_layout.addWidget(self.details_workspace_btn)
+        self._workspace_buttons["Details"] = self.details_workspace_btn
+        self._details_group = ws_group
+
         titles = QWidget()
         titles_layout = QVBoxLayout(titles)
         titles_layout.setContentsMargins(0, 0, 0, 0)
@@ -1166,6 +1182,21 @@ class QtJarvisWindow(QMainWindow):
         self._build_queue_card(chat_layout)
         self.pages.addWidget(self.chat_page)
         self._build_code_studio(self.pages)
+
+        # Details page (index 2). The tab widget is built later by
+        # _build_context_panel and reparented here; facts and run log
+        # are reparented here too. See _place_details_widgets().
+        self.details_page = QWidget()
+        self.details_page.setObjectName("detailsPage")
+        self._details_layout = QVBoxLayout(self.details_page)
+        self._details_layout.setContentsMargins(14, 12, 14, 12)
+        self._details_layout.setSpacing(8)
+        details_intro = QLabel("Task, context, changes, review, memory, agents, facts and run log.")
+        details_intro.setFont(fonts["small"])
+        details_intro.setWordWrap(True)
+        details_intro.setStyleSheet(f"color:{colors['muted']};")
+        self._details_layout.addWidget(details_intro)
+        self.pages.addWidget(self.details_page)
         layout.addWidget(self.pages, 1)
         self._build_input()
         self.hint = QLabel(HINT)
@@ -1430,10 +1461,12 @@ class QtJarvisWindow(QMainWindow):
             now_layout.addWidget(_row)
         layout.addWidget(now)
 
+        # Hidden: the section moved to the top-bar Details page.
         self._more_button = QPushButton("More details  \u2304")
         self._more_button.setObjectName("ghost")
         self._more_button.setToolTip("Show model, run log and facts")
         self._more_button.clicked.connect(self._toggle_more_details)
+        self._more_button.setVisible(False)
         layout.addWidget(self._more_button)
 
         details = QFrame()
@@ -1479,7 +1512,6 @@ class QtJarvisWindow(QMainWindow):
         self.last_action.setStyleSheet(f"color:{colors['muted']};")
         details_layout.addWidget(self.last_action)
 
-        details.setVisible(False)
         layout.addWidget(details)
 
         run = QFrame()
@@ -1513,7 +1545,6 @@ class QtJarvisWindow(QMainWindow):
         self.run_checks.setSpacing(3)
         run_layout.addLayout(self.run_checks)
 
-        run.setVisible(False)
         layout.addWidget(run)
 
         voice_controls = QFrame()
@@ -1593,6 +1624,9 @@ class QtJarvisWindow(QMainWindow):
         )
 
     def _set_workspace_mode(self, mode, save=True):
+        if mode == "Details":
+            self._open_details_page()
+            return
         mode = mode if mode in WORKSPACE_MODES else "Chat"
         self._workspace_mode = mode
         if hasattr(self, "pages"):
@@ -3164,28 +3198,62 @@ class QtJarvisWindow(QMainWindow):
                 sizes[0] = width
                 splitter.setSizes(sizes)
 
+    def _open_details_page(self):
+        """Show the Details page (top-bar third option)."""
+        if not hasattr(self, "pages") or not hasattr(self, "details_page"):
+            return
+        self._details_return_mode = getattr(self, "_workspace_mode", "Chat")
+        self.pages.setCurrentIndex(2)
+        if hasattr(self, "workspace_title"):
+            self.workspace_title.setText("Details")
+        for name, btn in getattr(self, "_workspace_buttons", {}).items():
+            btn.setChecked(name == "Details")
+        self._set_activity("Details")
+        self._refresh_context_tabs()
+
+    def _close_details_page(self):
+        """Back to the Chat/Code page that was open before Details."""
+        mode = getattr(self, "_details_return_mode", "Chat")
+        if mode not in WORKSPACE_MODES:
+            mode = "Chat"
+        self._set_workspace_mode(mode, save=False)
+
+    def _toggle_details_page(self, _checked=False):
+        # Clicking Details again returns to the previous Chat/Code page.
+        if getattr(self, "pages", None) is not None and self.pages.currentIndex() == 2:
+            self._close_details_page()
+        else:
+            self._open_details_page()
+
+    def _place_details_widgets(self):
+        """Move tabs + LIVE DATA + RUN LOG from the right bar to Details page.
+
+        The widgets keep every object name and signal, so all refreshers
+        (status labels, run log, context tabs) keep working unchanged.
+        """
+        layout = getattr(self, "_details_layout", None)
+        if layout is None:
+            return
+        for attr in ("_context_tabs_card", "_details_card", "_run_card"):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                lay = widget.layout()
+                _ = lay  # cards keep their own inner layout
+                widget.setParent(self.details_page)
+                layout.addWidget(widget, 1 if attr == "_context_tabs_card" else 0)
+                widget.setVisible(True)
+        # Right bar keeps only NOW + VOICE. Hide old More button there.
+        more = getattr(self, "_more_button", None)
+        if more is not None:
+            more.setVisible(False)
+
     def _toggle_more_details(self):
-        details = getattr(self, "_details_card", None)
-        run = getattr(self, "_run_card", None)
-        tabs = getattr(self, "_context_tabs_card", None)
-        show = False
-        if details is not None:
-            show = not details.isVisible()
-            details.setVisible(show)
-        if run is not None:
-            run.setVisible(show)
-        if tabs is not None:
-            tabs.setVisible(show)
-        if hasattr(self, "_more_button"):
-            self._more_button.setText(
-                "Less details  \u2303" if show else "More details  \u2304"
-            )
+        # Legacy name. The section now lives on the Details page.
+        self._toggle_details_page()
 
     def _show_more_details(self):
-        """Open the More details area. Used when a detail tab is opened."""
-        details = getattr(self, "_details_card", None)
-        if details is not None and not details.isVisible():
-            self._toggle_more_details()
+        """Open the Details page. Used when a detail tab is opened."""
+        self._open_details_page()
 
     def toggle_right_panel(self):
         visible = bool(
@@ -3380,9 +3448,7 @@ class QtJarvisWindow(QMainWindow):
         self.open_settings("about")
 
     def _open_context_tab(self, key):
-        if not bool(getattr(self, "_right_panel_visible", self.activity_panel.isVisible())):
-            self.toggle_right_panel()
-        self._show_more_details()
+        self._open_details_page()
         tabs = getattr(self, "context_tabs_widget", None)
         if tabs is not None:
             index = tabs.indexOf(self._context_tabs[key])
@@ -4570,18 +4636,12 @@ class QtJarvisWindow(QMainWindow):
             setattr(self, f"context_{key}_detail", body_label)
         self.context_tabs_widget = tabs
         tabs.currentChanged.connect(self._context_tab_selected)
-        tabs.setVisible(False)
         self._context_tabs_card = tabs
-        # Tabs live in the scroll body, just below the More details
-        # button, so they open downward under it (never on top).
-        body_layout = getattr(self.activity_body, "layout", lambda: None)()
-        if body_layout is not None:
-            idx = body_layout.indexOf(self._more_button)
-            body_layout.insertWidget(idx + 1, tabs, 1)
-        else:
-            panel_layout = self.activity_panel.layout()
-            if panel_layout is not None:
-                panel_layout.addWidget(tabs, 1)
+        # The whole section now lives on the centre Details page.
+        layout = getattr(self, "_details_layout", None)
+        if layout is not None:
+            layout.insertWidget(1, tabs, 1)
+            self._place_details_widgets()
         saved = self.prefs.get("context_tab", "task")
         if saved in self._context_tabs:
             tabs.setCurrentWidget(self._context_tabs[saved])
