@@ -473,6 +473,13 @@ class VoiceService:
         self._speaking = False
         self._stop_event = threading.Event()
         self._finish_event = threading.Event()
+        # True once the recorder heard sound above its threshold. The
+        # recorder itself only returns a file or False, so this flag is
+        # set by the speech callback below when the recorder gives one.
+        self._speech_heard = False
+        # Last text sent onward, so the same words are not sent twice.
+        self._last_sent_text = ""
+        self._last_sent_at = 0.0
 
     # ------------------------------------------------------------------
 
@@ -519,17 +526,24 @@ class VoiceService:
 
     # ------------------------------------------------------------------
 
-    def start_recording(self):
-        """Start one recording. A second call while recording is refused."""
+    def start_recording(self, on_speech=None):
+        """Start one recording. A second call while recording is refused.
+
+        on_speech, when given, is called from the record worker the
+        first time the recorder reports that speech started. It tells
+        the interface a person is speaking, not just that the mic is on.
+        """
 
         with self._lock:
             if self._recording:
                 return False
 
             self._recording = True
+            self._speech_heard = False
             self._stop_event = threading.Event()
             self._finish_event = threading.Event()
 
+        self._on_speech = on_speech
         self.events.put({"type": "recording", "on": True})
         thread = threading.Thread(
             target=self._record_worker, daemon=True
@@ -566,13 +580,29 @@ class VoiceService:
 
     def _record_worker(self):
 
+        def _heard_speech():
+            with self._lock:
+                if self._speech_heard:
+                    return
+                self._speech_heard = True
+            self.events.put({"type": "speech_detected"})
+
         try:
             recorder = self._get_recorder()
-            saved = recorder.record(
-                self.recording_path,
-                stop_event=self._stop_event,
-                finish_event=self._finish_event,
-            )
+            try:
+                saved = recorder.record(
+                    self.recording_path,
+                    stop_event=self._stop_event,
+                    finish_event=self._finish_event,
+                    on_speech=_heard_speech,
+                )
+            except TypeError:
+                # A recorder without the speech callback still works.
+                saved = recorder.record(
+                    self.recording_path,
+                    stop_event=self._stop_event,
+                    finish_event=self._finish_event,
+                )
         except Exception as error:
             self._finish_recording()
             self.events.put({
@@ -615,6 +645,23 @@ class VoiceService:
                 "type": "voice_error",
                 "message": "I did not catch any words. Please try again.",
             })
+            return
+
+        # Do not send the same words twice in a row. A repeated line
+        # right after the last one is almost always the mic hearing
+        # the speaker, or a double trigger.
+        now = time.monotonic()
+        with self._lock:
+            duplicate = (
+                text == self._last_sent_text
+                and now - self._last_sent_at < 10.0
+            )
+            if not duplicate:
+                self._last_sent_text = text
+                self._last_sent_at = now
+
+        if duplicate:
+            self.events.put({"type": "speech_duplicate", "text": text})
             return
 
         self.events.put({
@@ -746,6 +793,19 @@ class VoiceService:
     def stop_all(self):
         self.stop_recording()
         self.stop_speaking()
+
+    def interrupt_speech(self):
+        """Stop speaking now and drop any queued speech claim.
+
+        The speaker stops at once. The speaking flag is cleared here so
+        a new recording or reply can start without waiting for the old
+        worker to notice. The old worker still posts speaking off.
+        """
+
+        was = self.stop_speaking()
+        with self._lock:
+            self._speaking = False
+        return was
 
     # ------------------------------------------------------------------
 

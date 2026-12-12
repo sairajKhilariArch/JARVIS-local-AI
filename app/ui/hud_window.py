@@ -5,9 +5,11 @@ One compact always-on-top window that uses the same DesktopService,
 VoiceService and conversation as the main window. It never creates a
 second backend. Closing the HUD only hides it; JARVIS keeps running.
 
-Text replies are not streamed token by token: the local backend returns
-one full answer. The HUD shows real activity (thinking, tool lines from
-the audit log, speaking) and then the full reply.
+Phase 7 voice: the HUD mic uses the main window's one VoiceService.
+Push-to-talk and hands-free mode both come from there, so there is
+never a second microphone or Whisper stream. HUD voice states come
+from real flags: recording, speaking, the listener state, or a real
+microphone error. The HUD never shows Listening unless the mic is on.
 """
 
 import threading
@@ -32,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import qt_theme
-from app.ui.design_system import icon as ds_icon
+from app.ui.design_system import Switch, icon as ds_icon
 from app.ui.services import tool_label
 
 
@@ -129,6 +131,12 @@ class JarvisHud(QWidget):
         self._hud_attachments = []
         self._hud_sending = False
         self._live_text = ""
+        # Phase 7 voice state (real facts only).
+        self._voice_muted = False
+        self._voice_error_text = ""
+        self._listener_state = ""
+        self._last_speech_text = ""
+        self._speech_heard_at = 0.0
 
         self._build()
         self.apply_prefs()
@@ -350,6 +358,52 @@ class JarvisHud(QWidget):
         self.attach_chips_box.setVisible(False)
         outer.addWidget(self.attach_chips_box)
 
+        # Phase 7 voice row: state word, mute, hands-free, stop speaking.
+        self.voice_row = QWidget(self.canvas)
+        voice_layout = QHBoxLayout(self.voice_row)
+        voice_layout.setContentsMargins(0, 0, 0, 0)
+        voice_layout.setSpacing(6)
+
+        self.voice_state_label = QLabel("Mic off", self.voice_row)
+        self.voice_state_label.setObjectName("hudVoiceState")
+        self.voice_state_label.setToolTip(
+            "Microphone state (real, from the one shared voice system)"
+        )
+        voice_layout.addWidget(self.voice_state_label)
+
+        self.mic_mute_btn = QPushButton("Mute mic", self.voice_row)
+        self.mic_mute_btn.setObjectName("hudOpenButton")
+        self.mic_mute_btn.setToolTip(
+            "Mute or unmute the microphone in the HUD"
+        )
+        self.mic_mute_btn.setCursor(Qt.PointingHandCursor)
+        self.mic_mute_btn.clicked.connect(self.toggle_mute)
+        voice_layout.addWidget(self.mic_mute_btn)
+
+        self.handsfree_label = QLabel("Hands-free", self.voice_row)
+        self.handsfree_label.setObjectName("hudFooter")
+        voice_layout.addWidget(self.handsfree_label)
+
+        self.handsfree_switch = Switch(parent=self.voice_row)
+        self.handsfree_switch.setAccessibleName("Hands-free listening")
+        self.handsfree_switch.setToolTip(
+            "Listen for commands without pressing the mic button. "
+            "JARVIS listens again after it finishes speaking."
+        )
+        self.handsfree_switch.toggled.connect(self._on_handsfree_toggled)
+        voice_layout.addWidget(self.handsfree_switch)
+
+        self.stop_speaking_btn = QPushButton("Stop speaking", self.voice_row)
+        self.stop_speaking_btn.setObjectName("hudOpenButton")
+        self.stop_speaking_btn.setToolTip("Stop JARVIS speaking now")
+        self.stop_speaking_btn.setCursor(Qt.PointingHandCursor)
+        self.stop_speaking_btn.clicked.connect(self.stop_speaking)
+        self.stop_speaking_btn.setVisible(False)
+        voice_layout.addWidget(self.stop_speaking_btn)
+
+        voice_layout.addStretch(1)
+        outer.addWidget(self.voice_row)
+
         self.composer = QWidget(self.canvas)
         composer_layout = QHBoxLayout(self.composer)
         composer_layout.setContentsMargins(0, 0, 0, 0)
@@ -385,7 +439,9 @@ class JarvisHud(QWidget):
         self.mic_btn.setObjectName("hudIconButton")
         self.mic_btn.setFixedSize(32, 32)
         self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
-        self.mic_btn.setToolTip("Speak to JARVIS")
+        self.mic_btn.setToolTip(
+            "Click to start listening. Click again to stop and send."
+        )
         self.mic_btn.setCursor(Qt.PointingHandCursor)
         self.mic_btn.clicked.connect(self.toggle_mic)
         composer_layout.addWidget(self.mic_btn)
@@ -456,7 +512,9 @@ class JarvisHud(QWidget):
             if self.approval_snapshot is None:
                 self.approval_box.setVisible(False)
             self.cancel_btn.setVisible(False)
-        self.mic_btn.setEnabled(bool(self.prefs.get("hud_voice", True)))
+        self.mic_btn.setEnabled(
+            bool(self.prefs.get("hud_voice", True)) and not self._voice_muted
+        )
         self._apply_collapse()
         self.refresh_footer()
         if self.isVisible():
@@ -728,7 +786,9 @@ class JarvisHud(QWidget):
         elif kind == "speech":
             text = " ".join(str(event.get("text", "")).split())
             if text:
+                self._last_speech_text = text
                 self._append_local("YOU", text)
+                self.set_status("Heard you — sending…")
         elif kind == "activity":
             self._refresh_activity()
         elif kind == "status":
@@ -742,8 +802,28 @@ class JarvisHud(QWidget):
             self._refresh_activity()
             self._refresh_dots()
         elif kind == "voice_state":
+            self._listener_state = str(event.get("state", "") or "")
+            if self._listener_state == "unavailable":
+                self._voice_error_text = str(event.get("text", "") or "Microphone unavailable")
+            elif self._listener_state in ("listening", "waiting", "wake"):
+                self._voice_error_text = ""
             self._refresh_activity()
             self._refresh_dots()
+            self._sync_voice_controls()
+        elif kind == "speech_detected":
+            self._speech_heard_at = time.monotonic()
+            self._refresh_activity()
+            self._sync_voice_controls()
+        elif kind == "speech_duplicate":
+            self.set_status("Same words again — ignored")
+        elif kind == "voice_error":
+            self._voice_error_text = str(event.get("message", "") or "Microphone error")
+            self.error_label.setText(self._voice_error_text)
+            self.error_label.setVisible(True)
+            self.set_status("Mic error")
+            self._refresh_activity()
+            self._refresh_dots()
+            self._sync_voice_controls()
         self._refresh_activity()
 
     def _approval_waiting(self):
@@ -757,6 +837,10 @@ class JarvisHud(QWidget):
         self._refresh_activity()
         try:
             self._sync_send_buttons()
+        except Exception:
+            pass
+        try:
+            self._sync_voice_controls()
         except Exception:
             pass
 
@@ -1168,21 +1252,40 @@ class JarvisHud(QWidget):
         )
         voice = data.get("voice") or {}
         voice_ok = bool(voice.get("whisper")) if voice else False
-        recording = bool(getattr(self.voice, "recording", False))
+        if getattr(self, "_voice_muted", False):
+            self.mic_dot.setStyleSheet(
+                f"color:{colors.get('muted', '#888')};"
+            )
+            self.mic_dot.setToolTip("Microphone muted")
+            return
+        recording = bool(getattr(self.voice, "recording", False)) or bool(
+            getattr(self.main, "_voice_listening", False)
+        )
         speaking = bool(getattr(self.voice, "speaking", False))
-        if recording or speaking:
+        handsfree = bool(getattr(self.main, "_continuous_active", False))
+        lstate = getattr(self, "_listener_state", "") or str(
+            getattr(self.main, "_voice_state", "") or ""
+        )
+        if lstate == "unavailable":
+            color = colors.get("error", "#888")
+            tip = "Microphone error"
+        elif recording:
             color = colors.get("accent", "#888")
+            tip = "Listening"
+        elif speaking:
+            color = colors.get("success", "#888")
+            tip = "Speaking"
+        elif handsfree:
+            color = colors.get("accent", "#888")
+            tip = "Hands-free on"
         elif voice_ok:
             color = colors.get("success", "#888")
+            tip = "Voice ready"
         else:
             color = colors.get("muted", "#888")
+            tip = "Voice status unknown"
         self.mic_dot.setStyleSheet(f"color:{color};")
-        self.mic_dot.setToolTip(
-            "Listening" if recording
-            else "Speaking" if speaking
-            else "Voice ready" if voice_ok
-            else "Voice status unknown"
-        )
+        self.mic_dot.setToolTip(tip)
 
     def refresh_footer(self):
         try:
@@ -1468,21 +1571,197 @@ class JarvisHud(QWidget):
             self._busy = False
             self.set_status("Ready")
 
+    # ------------------------------------------------------------------
+    # Phase 7 voice states and controls (all real, shared with main)
+    # ------------------------------------------------------------------
+
+    def voice_state_text(self):
+        """One truthful voice word from real flags only."""
+        main = self.main
+        if self._voice_muted:
+            return "Mic muted"
+        if getattr(self.voice, "speaking", False):
+            return "Speaking"
+        if getattr(main, "busy", False):
+            return "Thinking"
+        if getattr(self.voice, "recording", False) or getattr(
+            main, "_voice_listening", False
+        ):
+            if time.monotonic() - self._speech_heard_at < 30 and self._speech_heard_at:
+                return "Speech detected"
+            return "Listening"
+        listener = getattr(main, "voice_loop", None)
+        lstate = self._listener_state or str(
+            getattr(main, "_voice_state", "") or ""
+        )
+        if lstate == "unavailable" or getattr(main, "_voice_error", False):
+            return "Mic error"
+        if lstate == "processing":
+            return "Processing speech"
+        if lstate == "recovering":
+            return "Recovering mic"
+        if lstate == "loading":
+            return "Starting mic…"
+        if getattr(main, "_continuous_active", False):
+            return "Hands-free on"
+        if listener is not None and bool(getattr(listener, "running", False)):
+            return "Waiting for wake word"
+        if self._voice_error_text and "microphone" in self._voice_error_text.lower():
+            return "Mic error"
+        return "Mic off"
+
+    def _sync_voice_controls(self):
+        """Sync HUD voice widgets from real state. Called on poll."""
+        try:
+            text = self.voice_state_text()
+        except Exception:
+            text = "Mic off"
+        try:
+            self.voice_state_label.setText(text)
+        except Exception:
+            pass
+        colors = self.colors
+        if text in ("Listening", "Speech detected"):
+            colour = colors.get("accent", "#888")
+        elif text == "Speaking":
+            colour = colors.get("success", "#888")
+        elif text in ("Mic error", "Recovering mic"):
+            colour = colors.get("error", "#888")
+        elif text == "Thinking":
+            colour = colors.get("accent", "#888")
+        elif text == "Mic muted" or text == "Mic off":
+            colour = colors.get("muted", "#888")
+        else:
+            colour = colors.get("success", "#888")
+        try:
+            self.voice_state_label.setStyleSheet(f"color:{colour};")
+        except Exception:
+            pass
+        speaking = bool(getattr(self.voice, "speaking", False))
+        try:
+            self.stop_speaking_btn.setVisible(speaking)
+        except Exception:
+            pass
+        try:
+            self.mic_mute_btn.setText(
+                "Unmute mic" if self._voice_muted else "Mute mic"
+            )
+        except Exception:
+            pass
+        # Mic button: on while recording, accent dot handled in _refresh_dots.
+        recording = bool(getattr(self.voice, "recording", False)) or bool(
+            getattr(self.main, "_voice_listening", False)
+        )
+        try:
+            self.mic_btn.setChecked(False)
+            self.mic_btn.setText("")
+            self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
+        except Exception:
+            pass
+        try:
+            self.mic_btn.setToolTip(
+                "Recording — click to stop and send"
+                if recording
+                else "Click to start listening. Click again to stop and send."
+            )
+        except Exception:
+            pass
+        # Hands-free switch mirrors the main window's continuous state.
+        on = bool(getattr(self.main, "_continuous_active", False))
+        try:
+            if bool(self.handsfree_switch.isChecked()) != on:
+                self.handsfree_switch.blockSignals(True)
+                self.handsfree_switch.setChecked(on)
+                self.handsfree_switch.blockSignals(False)
+        except Exception:
+            pass
+
+    def toggle_mute(self):
+        """Mute or unmute the HUD microphone button."""
+        self._voice_muted = not self._voice_muted
+        if self._voice_muted:
+            # Stop a HUD-started recording at once; never record muted.
+            try:
+                if getattr(self.voice, "recording", False):
+                    self.voice.stop_recording()
+            except Exception:
+                pass
+            self.set_status("Mic muted")
+        else:
+            self.set_status("Ready")
+        self._sync_voice_controls()
+        self._refresh_dots()
+
+    def stop_speaking(self):
+        """Stop JARVIS speaking now (interrupt)."""
+        try:
+            if hasattr(self.voice, "interrupt_speech"):
+                self.voice.interrupt_speech()
+            else:
+                self.voice.stop_speaking()
+        except Exception:
+            pass
+        try:
+            if hasattr(self.main, "_set_speaking_ui"):
+                self.main._set_speaking_ui(False)
+        except Exception:
+            pass
+        self.set_status("Ready")
+        self._refresh_activity()
+        self._sync_voice_controls()
+
+    def _on_handsfree_toggled(self, on):
+        """Explicit consent only: mirror the main window switch."""
+        if not bool(self.prefs.get("hud_voice", True)):
+            self.set_status("Voice is off in HUD settings")
+            self._sync_voice_controls()
+            return
+        if self._voice_muted:
+            self.set_status("Mic muted — unmute first")
+            self._sync_voice_controls()
+            return
+        main = self.main
+        if bool(on) == bool(getattr(main, "_continuous_active", False)):
+            return
+        if hasattr(main, "toggle_continuous"):
+            main.toggle_continuous()
+        elif hasattr(main, "_set_continuous"):
+            main._set_continuous(bool(on))
+        self._sync_voice_controls()
+
     def toggle_mic(self):
         if not bool(self.prefs.get("hud_voice", True)):
             self.set_status("Voice is off in HUD settings")
             return
+        if self._voice_muted:
+            self.set_status("Mic muted — press Unmute mic")
+            return
         main = self.main
-        if bool(getattr(main, "busy", False)):
+        # Interrupt: talking while JARVIS speaks stops the old speech
+        # and takes the new input (main toggle_recording handles it).
+        if getattr(self.voice, "speaking", False) and not getattr(
+            main, "busy", False
+        ):
+            self.stop_speaking()
+            self.set_status("Ready — press the mic and speak")
+            return
+        if bool(getattr(main, "busy", False)) and not getattr(
+            self.voice, "recording", False
+        ):
             self.set_status("Please wait for the current answer")
             return
         # Delegate to the main window so one mic stream exists at a time.
+        # First click starts, second click stops and sends.
         if hasattr(main, "toggle_recording"):
             main.toggle_recording()
-            self.set_status(
-                "Listening…" if getattr(main, "_voice_listening", False)
-                or getattr(self.voice, "recording", False) else "Ready"
-            )
+            if getattr(self.voice, "recording", False) or getattr(
+                main, "_voice_listening", False
+            ):
+                self.set_status("Listening…")
+            else:
+                self.set_status("Ready")
+            self._sync_voice_controls()
+            self._refresh_dots()
 
     # ------------------------------------------------------------------
     # screen awareness (explicit action only, honest about vision)

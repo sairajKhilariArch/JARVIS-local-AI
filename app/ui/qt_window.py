@@ -1389,6 +1389,9 @@ class QtJarvisWindow(QMainWindow):
         row_layout.setSpacing(6)
 
         self.mic_button = QPushButton("Speak")
+        self.mic_button.setToolTip(
+            "Click to start listening. Click again to stop and send."
+        )
         self.attach_button = QPushButton("Attach")
         self.attach_button.setToolTip(
             "Attach text, code or picture files as context in your next "
@@ -2277,7 +2280,9 @@ class QtJarvisWindow(QMainWindow):
             return
 
         if self.voice.recording:
-            self.voice.stop_recording()
+            # Second click: finish here and send the words. The old
+            # behaviour cancelled the recording, which lost the message.
+            self.send_voice()
             return
 
         self.send_voice_button.setVisible(False)
@@ -2556,8 +2561,13 @@ class QtJarvisWindow(QMainWindow):
             self.voice_loop.after_reply()
 
     def stop_speaking(self):
-        if self.voice.stop_speaking():
+        try:
+            stopped = self.voice.interrupt_speech()
+        except Exception:
+            stopped = self.voice.stop_speaking()
+        if stopped:
             self._set_activity("Voice stopped")
+            self._set_speaking_ui(False)
 
     def _voice_switch_toggled(self, on):
         self.prefs.set("voice_mode", "text_voice" if on else "text")
@@ -2893,6 +2903,13 @@ class QtJarvisWindow(QMainWindow):
             self._set_recording_ui(False)
             self._update_voice_controls()
             self._resume_voice_loop()
+        elif kind == "speech_detected":
+            if self.voice.recording or self._voice_listening:
+                self._set_activity("Speech detected")
+                self._set_header("Listening…")
+        elif kind == "speech_duplicate":
+            self._set_activity("Same words heard again — ignored")
+            self._resume_voice_loop()
         elif kind == "voice_state":
             self._on_voice_state(event)
         elif kind == "voice_command":
@@ -3190,6 +3207,15 @@ class QtJarvisWindow(QMainWindow):
         if not text:
             self.voice_loop.after_reply()
             return
+
+        if self.voice.speaking:
+            # The user is talking over JARVIS. Stop the old speech at
+            # once so its tail is never played, then take the new input.
+            try:
+                self.voice.interrupt_speech()
+            except Exception:
+                self.voice.stop_speaking()
+            self._set_speaking_ui(False)
 
         if self.busy:
             self._set_activity("Still working — please wait")

@@ -420,13 +420,26 @@ class ContinuousVoiceListener:
         )
 
         try:
-            recorded = self._get_recorder().record_from_stream(
-                microphone,
-                self.recording_path,
-                stop_event=self._record_stop,
-                finish_event=self._finish_event,
-                read_size=Settings.WAKE_CHUNK_SIZE,
-            )
+            def _heard():
+                self.events.put({"type": "speech_detected"})
+
+            try:
+                recorded = self._get_recorder().record_from_stream(
+                    microphone,
+                    self.recording_path,
+                    stop_event=self._record_stop,
+                    finish_event=self._finish_event,
+                    read_size=Settings.WAKE_CHUNK_SIZE,
+                    on_speech=_heard,
+                )
+            except TypeError:
+                recorded = self._get_recorder().record_from_stream(
+                    microphone,
+                    self.recording_path,
+                    stop_event=self._record_stop,
+                    finish_event=self._finish_event,
+                    read_size=Settings.WAKE_CHUNK_SIZE,
+                )
         except Exception as error:
             raise RuntimeError(
                 f"I could not record from the microphone. {error}"
