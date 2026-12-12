@@ -28,6 +28,7 @@ DEFAULTS = {
     "nav_section": "chat",
     "context_tab": "task",
     "prompt_mode": "Build",
+    "workspace_page": "Chat",
     "onboard_message": False,
     "onboard_voice": False,
     "onboard_settings": False,
@@ -69,6 +70,50 @@ class Preferences:
 
         if self.values.get("voice_mode") not in VOICE_MODES:
             self.values["voice_mode"] = DEFAULTS["voice_mode"]
+
+        # Clean bad saved values. The app must still start after a
+        # hand-edited or damaged file. Unknown keys are dropped on save.
+        theme = self.values.get("theme")
+        if not isinstance(theme, str) or not theme.strip():
+            self.values["theme"] = DEFAULTS["theme"]
+
+        if not isinstance(self.values.get("voice_choices"), dict):
+            self.values["voice_choices"] = {}
+
+        for key in ("animations", "sidebar", "right_panel", "wake_word"):
+            if not isinstance(self.values.get(key), bool):
+                self.values[key] = DEFAULTS[key]
+
+        if self.values.get("workspace_mode") not in ("Chat", "Code"):
+            self.values["workspace_mode"] = DEFAULTS["workspace_mode"]
+
+        if self.values.get("workspace_page") not in ("Chat", "Code", "Details"):
+            self.values["workspace_page"] = self.values["workspace_mode"]
+
+        if self.values.get("prompt_mode") not in (
+            "Build", "Plan", "Mission", "Skills",
+        ):
+            self.values["prompt_mode"] = DEFAULTS["prompt_mode"]
+
+        temperature = self.values.get("temperature")
+        if temperature is not None and not isinstance(
+            temperature, (int, float)
+        ):
+            self.values["temperature"] = None
+
+        max_tokens = self.values.get("max_tokens")
+        if max_tokens is not None and (
+            not isinstance(max_tokens, int) or isinstance(max_tokens, bool)
+        ):
+            self.values["max_tokens"] = None
+
+        microphone = self.values.get("microphone")
+        if microphone is not None and (
+            not isinstance(microphone, int)
+            or isinstance(microphone, bool)
+            or microphone < 0
+        ):
+            self.values["microphone"] = None
 
     def save(self):
 

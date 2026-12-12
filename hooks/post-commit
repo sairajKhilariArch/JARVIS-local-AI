@@ -1,0 +1,10 @@
+#!/bin/sh
+# JARVIS: after each commit, raise the patch version by one.
+# The bump stays uncommitted in version.txt. The next commit carries it.
+# Git LFS post-commit still runs first when available.
+
+command -v git-lfs >/dev/null 2>&1 && git lfs post-commit "$@"
+
+if [ -f scripts/bump_version.py ]; then
+  python3 scripts/bump_version.py >/dev/null 2>&1 || python scripts/bump_version.py >/dev/null 2>&1 || true
+fi

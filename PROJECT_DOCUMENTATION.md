@@ -2004,7 +2004,7 @@ When changing a status, include evidence from the implementation or a test. Keep
 
 **Project principle:** Build a reliable assistant one verified capability at a time.
 
-## Premium AI Agent Desktop Studio (version 2.0 interface)
+## Premium AI Agent Desktop Studio (version 2.0.0 interface)
 
 JARVIS now opens as a unified desktop studio in the **Studio dark** theme
 (warm yellow accent on charcoal). Light and the older cyan/blue themes remain

@@ -73,7 +73,7 @@ from speech.continuous_listener import ContinuousVoiceListener
 
 
 APP_TITLE = "JARVIS"
-APP_VERSION = "2.0.0"
+from app.ui._version import APP_VERSION  # noqa: E402,F401
 PLACEHOLDER = "Ask JARVIS anything…"
 HINT = "Enter to send  ·  Shift + Enter for a new line"
 
@@ -521,7 +521,11 @@ class QtJarvisWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
 
-        self.colors = qt_theme.palette(self.prefs.get("theme", "studio"))
+        _theme = self.prefs.get("theme", "studio")
+        if _theme not in qt_theme.PALETTES:
+            _theme = "studio"
+            self.prefs.set("theme", _theme, save=False)
+        self.colors = qt_theme.palette(_theme)
         self.fonts = qt_theme.fonts()
 
         self.events = queue.Queue()
@@ -721,6 +725,8 @@ class QtJarvisWindow(QMainWindow):
         body.setSizes([240, 760, 256])
         self._body_splitter = body
 
+        self._right_panel_visible = bool(self.prefs.get("right_panel", True))
+
         self._build_sidebar()
         self._build_center()
         self._build_activity()
@@ -730,8 +736,11 @@ class QtJarvisWindow(QMainWindow):
             self._sidebar_collapsed = True
         self._apply_sidebar_width()
         self._right_panel_visible = bool(self.prefs.get("right_panel", True))
-        if not self._right_panel_visible:
-            self.activity_panel.setVisible(False)
+        self.activity_panel.setVisible(self._right_panel_visible)
+        if hasattr(self, "activity_toggle"):
+            self.activity_toggle.blockSignals(True)
+            self.activity_toggle.setChecked(self._right_panel_visible)
+            self.activity_toggle.blockSignals(False)
 
         qt_theme.apply(QApplication.instance(), self.colors)
         self.setStyleSheet(qt_theme.stylesheet(self.colors))
@@ -934,8 +943,8 @@ class QtJarvisWindow(QMainWindow):
 
         # ---- Bottom: Settings, fixed in both modes ----
         sep = QFrame()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
+        sep.setFixedHeight(8)
+        sep.setStyleSheet("background: transparent; border: none;")
         sep.setObjectName("navSeparator")
         layout.addWidget(sep)
         self._sidebar_separator = sep
@@ -961,6 +970,7 @@ class QtJarvisWindow(QMainWindow):
     def _apply_sidebar_for_workspace(self, mode):
         mode = mode if mode in WORKSPACE_MODES else "Chat"
         self._workspace_mode = mode
+        self.prefs.set("workspace_page", mode, save=False)
         if hasattr(self, "sidebar_stack"):
             index = 1 if mode == "Code" else 0
             if self.sidebar_stack.currentIndex() != index:
@@ -1085,14 +1095,34 @@ class QtJarvisWindow(QMainWindow):
         pill_layout.addWidget(self.header_status)
         header_layout.addWidget(self.status_pill)
 
-        self.activity_label = QLabel("Activity")
-        self.activity_label.setObjectName("settingTitle")
-        header_layout.addWidget(self.activity_label)
+        # One compact control: label + pill switch in a single widget.
+        # Click anywhere on it toggles the right bar.
         self.activity_toggle = Switch()
         self.activity_toggle.setAccessibleName("Activity panel")
         self.activity_toggle.setToolTip("Show or hide the activity panel")
         self.activity_toggle.toggled.connect(self._activity_switch_toggled)
-        header_layout.addWidget(self.activity_toggle)
+        activity_box = QWidget()
+        activity_box.setObjectName("activityToggleBox")
+        activity_box.setCursor(Qt.PointingHandCursor)
+        activity_box.setToolTip("Show or hide the activity panel")
+        activity_layout = QHBoxLayout(activity_box)
+        activity_layout.setContentsMargins(0, 0, 0, 0)
+        activity_layout.setSpacing(6)
+        self.activity_label = QLabel("Activity")
+        self.activity_label.setObjectName("settingTitle")
+        activity_layout.addWidget(self.activity_label)
+        activity_layout.addWidget(self.activity_toggle, 0, Qt.AlignVCenter)
+        activity_box.mousePressEvent = self._activity_box_pressed
+        activity_box.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        activity_layout.setSizeConstraint(QHBoxLayout.SetFixedSize)
+        self.activity_label.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Preferred
+        )
+        self.activity_box = activity_box
+        self.activity_toggle.setChecked(
+            bool(getattr(self, "_right_panel_visible", True))
+        )
+        header_layout.addWidget(self.activity_box)
 
         settings_button = QPushButton()
         settings_button.setObjectName("iconButton")
@@ -1108,8 +1138,8 @@ class QtJarvisWindow(QMainWindow):
         layout.addWidget(header)
 
         separator = QFrame()
-        separator.setFixedHeight(1)
-        separator.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
+        separator.setFixedHeight(8)
+        separator.setStyleSheet("background: transparent; border: none;")
         layout.addWidget(separator)
 
         self.pages = QStackedWidget()
@@ -1519,6 +1549,9 @@ class QtJarvisWindow(QMainWindow):
             prompt if prompt in PROMPT_MODES else "Build",
             save=False,
         )
+        page = self.prefs.get("workspace_page", workspace)
+        if page == "Details" and hasattr(self, "pages"):
+            self._open_details_page()
 
     def _set_workspace_mode(self, mode, save=True):
         if mode == "Details":
@@ -1555,6 +1588,7 @@ class QtJarvisWindow(QMainWindow):
                     self._refresh_git(prefer_diff=False)
         if save:
             self.prefs.set("workspace_mode", mode)
+            self.prefs.set("workspace_page", mode)
             self.prefs.set("nav_section", "code" if mode == "Code" else "chat")
             self._set_activity(f"{mode} workspace")
 
@@ -2311,9 +2345,16 @@ class QtJarvisWindow(QMainWindow):
         if hasattr(self, "voice_toggle"):
             self.voice_toggle.setChecked(bool(self.prefs.allows_voice_output()))
         if hasattr(self, "activity_toggle"):
-            self.activity_toggle.setChecked(
-                bool(getattr(self, "_right_panel_visible", self.prefs.get("right_panel", True)))
+            shown = bool(
+                getattr(
+                    self,
+                    "_right_panel_visible",
+                    self.prefs.get("right_panel", True),
+                )
             )
+            self.activity_toggle.blockSignals(True)
+            self.activity_toggle.setChecked(shown)
+            self.activity_toggle.blockSignals(False)
 
         self._refresh_details()
 
@@ -2375,6 +2416,12 @@ class QtJarvisWindow(QMainWindow):
             self._start_wake()
         else:
             self._stop_wake()
+
+    def _activity_box_pressed(self, event):
+        # Click on the label or box toggles the same switch.
+        self.activity_toggle.setChecked(not self.activity_toggle.isChecked())
+        if event is not None and hasattr(event, "accept"):
+            event.accept()
 
     def _activity_switch_toggled(self, on):
         current = bool(
@@ -2443,14 +2490,16 @@ class QtJarvisWindow(QMainWindow):
     def _update_voice_controls(self):
         running = bool(self.voice_loop.running)
 
-        if hasattr(self, "voice_on_button"):
-            self.voice_on_button.setChecked(running)
-
-        if hasattr(self, "continuous_button"):
-            self.continuous_button.setChecked(bool(self._continuous_active))
-
-        if hasattr(self, "continuous_quick"):
-            self.continuous_quick.setChecked(bool(self._continuous_active))
+        for _name, _value in (
+            ("voice_on_button", running),
+            ("continuous_button", bool(self._continuous_active)),
+            ("continuous_quick", bool(self._continuous_active)),
+        ):
+            _switch = getattr(self, _name, None)
+            if _switch is not None:
+                _switch.blockSignals(True)
+                _switch.setChecked(_value)
+                _switch.blockSignals(False)
 
         if hasattr(self, "status_labels"):
             if self._voice_state == "unavailable":
@@ -3100,6 +3149,7 @@ class QtJarvisWindow(QMainWindow):
         if not hasattr(self, "pages") or not hasattr(self, "details_page"):
             return
         self._details_return_mode = getattr(self, "_workspace_mode", "Chat")
+        self.prefs.set("workspace_page", "Details")
         self.pages.setCurrentIndex(2)
         if hasattr(self, "workspace_title"):
             self.workspace_title.setText("Details")
@@ -3113,6 +3163,7 @@ class QtJarvisWindow(QMainWindow):
         mode = getattr(self, "_details_return_mode", "Chat")
         if mode not in WORKSPACE_MODES:
             mode = "Chat"
+        self.prefs.set("workspace_page", mode)
         self._set_workspace_mode(mode, save=False)
 
     def _toggle_details_page(self, _checked=False):
@@ -3241,7 +3292,9 @@ class QtJarvisWindow(QMainWindow):
         self._right_panel_visible = not visible
         self.activity_panel.setVisible(self._right_panel_visible)
         if hasattr(self, "activity_toggle"):
+            self.activity_toggle.blockSignals(True)
             self.activity_toggle.setChecked(self._right_panel_visible)
+            self.activity_toggle.blockSignals(False)
         self.prefs.set("right_panel", self._right_panel_visible)
 
     def set_theme(self, name):

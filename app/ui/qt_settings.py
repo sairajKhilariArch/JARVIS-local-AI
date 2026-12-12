@@ -43,6 +43,7 @@ from pathlib import Path
 from app.ui import qt_theme
 from app.ui.design_system import PAGE_ICONS, Switch, SwitchRow, icon
 from app.ui.prefs import VOICE_MODES
+from app.ui._version import APP_VERSION
 from app.ui.services import probe_lmstudio
 from computer_control.folder_access import FolderAccessError
 from config.settings import Settings
@@ -1162,7 +1163,7 @@ class QtSettingsDialog(QDialog):
     def _build_about(self, layout):
         page = self._section(layout, "JARVIS")
         version = QLabel(
-            f"Version 2.0\n\nA local personal assistant for Windows. It can "
+            f"Version {APP_VERSION}\n\nA local personal assistant for Windows. It can "
             "talk, listen, control applications and help with code, using a "
             "model that runs on this computer."
         )
@@ -1218,6 +1219,8 @@ class QtSettingsDialog(QDialog):
             for key, (scroll, _layout, _t, _d) in self._pages.items():
                 if scroll is current:
                     self._ensure_page_built(key)
+                    if key in self._built_pages:
+                        self._refresh_saved_values(key)
                     break
         except Exception:
             pass
@@ -1243,6 +1246,150 @@ class QtSettingsDialog(QDialog):
         layout = self._pages[key][1]
         builder(layout)
 
+    def _set_checked(self, widget, value):
+        if widget is None:
+            return
+        widget.blockSignals(True)
+        widget.setChecked(bool(value))
+        widget.blockSignals(False)
+
+    def _set_box_index(self, box, index):
+        if box is None or index is None or index < 0:
+            return
+        box.blockSignals(True)
+        box.setCurrentIndex(index)
+        box.blockSignals(False)
+
+    def _set_box_text(self, box, text):
+        if box is None:
+            return
+        box.blockSignals(True)
+        box.setCurrentText(text)
+        box.blockSignals(False)
+
+    def _refresh_saved_values(self, key):
+        """Show saved values again on a reused dialog.
+
+        Pages build once. A later open must not show old values.
+        All widgets use blocked signals here: refresh never saves
+        and never restarts voice or changes the model.
+        """
+        prefs = self.app.prefs
+
+        if key == "general":
+            current = prefs.get("theme", "studio")
+            if current not in qt_theme.PALETTES:
+                current = "studio"
+            if hasattr(self, "_dark_theme_keys") and hasattr(self, "theme_dark_box"):
+                if current in self._dark_theme_keys:
+                    self._set_box_index(
+                        self.theme_dark_box,
+                        self._dark_theme_keys.index(current),
+                    )
+            if hasattr(self, "_light_theme_keys") and hasattr(self, "theme_light_box"):
+                if current in self._light_theme_keys:
+                    self._set_box_index(
+                        self.theme_light_box,
+                        self._light_theme_keys.index(current),
+                    )
+            self._set_checked(
+                getattr(self, "animation_var", None),
+                prefs.get("animations", True),
+            )
+            self._set_checked(
+                getattr(self, "sidebar_var", None),
+                prefs.get("sidebar", True),
+            )
+            self._set_checked(
+                getattr(self, "panel_var", None),
+                prefs.get("right_panel", True),
+            )
+            self._set_box_text(
+                getattr(self, "language_box", None),
+                LANGUAGES.get(self._response_code(), LANGUAGES["auto"]),
+            )
+
+        elif key == "ai":
+            model = prefs.get("model") or str(Settings.LLM_MODEL or "")
+            box = getattr(self, "model_box", None)
+            if box is not None and model:
+                index = box.findText(model)
+                if index >= 0:
+                    self._set_box_index(box, index)
+                else:
+                    box.blockSignals(True)
+                    box.clear()
+                    box.addItem(model)
+                    box.setCurrentIndex(0)
+                    box.blockSignals(False)
+            spin = getattr(self, "temperature_spin", None)
+            if spin is not None:
+                saved = prefs.get("temperature")
+                value = (
+                    float(saved)
+                    if isinstance(saved, (int, float))
+                    else float(Settings.LLM_TEMPERATURE)
+                )
+                spin.blockSignals(True)
+                spin.setValue(max(0.0, min(2.0, value)))
+                spin.blockSignals(False)
+            spin = getattr(self, "tokens_spin", None)
+            if spin is not None:
+                saved = prefs.get("max_tokens")
+                value = (
+                    int(saved)
+                    if isinstance(saved, int)
+                    else int(Settings.LLM_MAX_TOKENS or 0)
+                )
+                spin.blockSignals(True)
+                spin.setValue(max(0, value))
+                spin.blockSignals(False)
+
+        elif key == "voice":
+            self._set_box_text(
+                getattr(self, "mode_box", None),
+                VOICE_MODES[prefs.voice_mode],
+            )
+            self._set_box_text(
+                getattr(self, "response_language_box", None),
+                LANGUAGES.get(self._response_code(), LANGUAGES["auto"]),
+            )
+            self._set_checked(
+                getattr(self, "wake_var", None),
+                prefs.get("wake_word", False),
+            )
+            choices = prefs.get("voice_choices") or {}
+            for code, box in getattr(self, "voice_boxes", {}).items():
+                voice_id = choices.get(code)
+                if not voice_id:
+                    continue
+                for index in range(box.count()):
+                    if box.itemData(index) == voice_id:
+                        self._set_box_index(box, index)
+                        break
+            self._refresh_voice_labels()
+
+        elif key == "computer":
+            control = prefs.get("computer_control")
+            self._set_checked(
+                getattr(self, "control_var", None),
+                Settings.COMPUTER_CONTROL_ENABLED
+                if control is None
+                else control,
+            )
+            screen = prefs.get("screen_capture")
+            self._set_checked(
+                getattr(self, "screen_var", None),
+                Settings.SCREEN_CAPTURE_ENABLED if screen is None else screen,
+            )
+            confirm = prefs.get("confirm_destructive")
+            self._set_checked(
+                getattr(self, "confirm_var", None),
+                Settings.TOOL_CONFIRM_DESTRUCTIVE
+                if confirm is None
+                else confirm,
+            )
+
     def _show_page(self, current, previous=None):
         if isinstance(current, str):
             key = current
@@ -1259,7 +1406,8 @@ class QtSettingsDialog(QDialog):
         self._ensure_page_built(key)
         self.stack.setCurrentWidget(self._pages[key][0])
         if was_built:
-            # Reused dialog: refresh live lists on this page only.
+            # Reused dialog: show saved values, then refresh live lists.
+            self._refresh_saved_values(key)
             if key == "ai" and hasattr(self, "refresh_models"):
                 self.refresh_models()
             elif key == "voice" and hasattr(self, "load_microphones"):

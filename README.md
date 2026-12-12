@@ -400,7 +400,7 @@ Add your chosen open-source license here before publishing the repository.
 
 </div>
 
-## Premium AI Agent Desktop Studio (version 2.0 interface)
+## Premium AI Agent Desktop Studio (version 2.0.0 interface)
 
 JARVIS now opens as a unified desktop studio in the **Studio dark** theme
 (warm yellow accent on charcoal). Light and the older cyan/blue themes remain

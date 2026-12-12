@@ -321,7 +321,7 @@ QFrame#activityPanel {
     border: none;
 }
 QFrame#sidebar {
-    border-right: 1px solid $border_soft;
+    border: none;
 }
 QPushButton#navButton, QPushButton#navLabel {
     background: transparent;
@@ -366,22 +366,22 @@ QPushButton#sidebarCollapse:hover {
 QFrame#statusBar {
     background: $sidebar;
     border: none;
-    border-top: 1px solid $border_soft;
+    border: none;
 }
 QFrame#queueCard {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
 }
 QLineEdit#contextSearch {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 8px;
     padding: 6px 10px;
 }
 QTreeWidget#fileTree {
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 8px;
     alternate-background-color: $panel_alt;
     outline: none;
@@ -396,7 +396,7 @@ QTreeWidget#fileTree::item:selected {
 }
 QPlainTextEdit#codeEditor {
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 8px;
     padding: 8px 10px;
     selection-background-color: $selection;
@@ -404,7 +404,7 @@ QPlainTextEdit#codeEditor {
 }
 QPlainTextEdit#gitStatus, QPlainTextEdit#codeAiReply {
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 8px;
     padding: 6px 8px;
     selection-background-color: $selection;
@@ -419,7 +419,7 @@ QWidget#lineNumberArea {
 }
 QPlainTextEdit#terminalView {
     background: $background;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 8px;
     padding: 8px 10px;
     selection-background-color: $selection;
@@ -438,16 +438,16 @@ QFrame#center {
 QFrame#headerBar {
     background: $background;
     border: none;
-    border-bottom: 1px solid $border_soft;
+    border: none;
 }
 QFrame#searchShell {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 9px;
 }
 QFrame#statusPill {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
 }
 QLabel#statusPillText {
@@ -462,7 +462,7 @@ QFrame#logoLarge {
 }
 QFrame#section {
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
 }
 QFrame#row {
@@ -471,7 +471,7 @@ QFrame#row {
 }
 QFrame#inputCard {
     background: $card;
-    border: 1px solid $border;
+    border: none;
     border-radius: 14px;
 }
 QFrame#recordingBar {
@@ -480,27 +480,27 @@ QFrame#recordingBar {
 }
 QFrame#welcomeCard {
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 16px;
 }
 QFrame#runCard {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
 }
 QFrame#bubbleUser {
     background: $selection;
-    border: 1px solid $accent_dim;
+    border: none;
     border-radius: 16px;
 }
 QFrame#bubbleAssistant {
     background: $card;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 16px;
 }
 QFrame#bubbleError {
     background: $error_bg;
-    border: 1px solid $error_border;
+    border: none;
     border-radius: 16px;
 }
 QLabel#chatUser {
@@ -543,7 +543,7 @@ QLabel#thinking {
 QLabel#statusPill {
     color: $muted;
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
     padding: 4px 10px;
 }
@@ -554,7 +554,7 @@ QLabel#activityNow {
 QPushButton {
     background: $elevated;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     border-radius: 8px;
     padding: 7px 12px;
 }
@@ -571,7 +571,7 @@ QPushButton:focus {
 QPushButton:disabled {
     color: $subtle;
     background: $panel;
-    border: 1px solid $border_soft;
+    border: none;
 }
 QPushButton#primary {
     background: $accent;
@@ -590,7 +590,7 @@ QPushButton#primary:pressed {
 QPushButton#secondary {
     background: $secondary;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     font-weight: bold;
 }
 QPushButton#secondary:hover {
@@ -637,12 +637,12 @@ QPushButton#ghost {
 }
 QPushButton#ghost:hover {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     color: $text;
 }
 QFrame#modeSwitch {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 9px;
 }
 QPushButton#modeSegment {
@@ -662,29 +662,29 @@ QPushButton#modeSegment:checked {
 }
 QPushButton#promptChip {
     background: transparent;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 7px;
     color: $muted;
     padding: 2px 9px;
 }
 QPushButton#promptChip:hover {
     color: $text;
-    border: 1px solid $border;
+    border: none;
 }
 QPushButton#promptChip:checked {
     background: $accent_soft;
-    border: 1px solid $accent_dim;
+    border: none;
     color: $accent;
 }
 QComboBox#modelCombo {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 7px;
     padding: 3px 8px;
 }
 QPushButton#fileBadge {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 7px;
     color: $accent;
     padding: 3px 7px;
@@ -693,7 +693,7 @@ QPushButton#fileBadge {
 }
 QPushButton#fileBadge:hover {
     background: $card_hover;
-    border: 1px solid $accent_dim;
+    border: none;
 }
 QPushButton#iconButton {
     background: transparent;
@@ -705,7 +705,7 @@ QPushButton#iconButton {
 }
 QPushButton#iconButton:hover {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     color: $text;
 }
 QPushButton#copyButton {
@@ -717,13 +717,13 @@ QPushButton#copyButton {
 }
 QPushButton#copyButton:hover {
     background: $panel_alt;
-    border: 1px solid $border_soft;
+    border: none;
     color: $text;
 }
 QLineEdit, QPlainTextEdit {
     background: $panel;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     border-radius: 9px;
     padding: 8px 10px;
     selection-background-color: $selection;
@@ -741,7 +741,7 @@ QLineEdit:disabled, QPlainTextEdit:disabled {
 }
 QPlainTextEdit#input {
     background: $card;
-    border: 1px solid $border;
+    border: none;
     border-radius: 10px;
     padding: 10px 12px;
 }
@@ -801,7 +801,7 @@ QCheckBox::indicator {
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    border: 1px solid $border;
+    border: none;
     background: $panel;
 }
 QCheckBox::indicator:checked {
@@ -846,7 +846,7 @@ QLabel#settingNote {
 QComboBox {
     background: $panel;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     border-radius: 7px;
     padding: 6px 8px;
     min-width: 140px;
@@ -866,7 +866,7 @@ QComboBox QAbstractItemView::item:selected {
 QComboBox QAbstractItemView {
     background: $panel;
     color: $text;
-    border: 1px solid $border;
+    border: none;
     selection-background-color: $selection;
     selection-color: $text;
     outline: none;
@@ -875,7 +875,7 @@ QTableWidget {
     background: $panel;
     alternate-background-color: $panel_alt;
     gridline-color: $border_soft;
-    border: 1px solid $border;
+    border: none;
     border-radius: 8px;
     selection-background-color: $selection;
 }
@@ -891,7 +891,7 @@ QHeaderView::section {
     font-weight: bold;
 }
 QTabWidget::pane {
-    border: 1px solid $border_soft;
+    border: none;
     border-radius: 10px;
     top: -1px;
 }
@@ -910,7 +910,7 @@ QTabBar::tab:selected {
 QToolTip {
     background: $panel_alt;
     color: $text;
-    border: 1px solid $border;
+    border: none;
 }
 """
 )

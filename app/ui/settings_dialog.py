@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from app.ui import theme
 from app.ui.prefs import VOICE_MODES
+from app.ui._version import APP_VERSION
 from app.ui.services import probe_lmstudio
 from computer_control.folder_access import FolderAccessError
 from config.settings import Settings
@@ -1112,7 +1113,7 @@ class SettingsDialog(tk.Toplevel):
 
         tk.Label(
             section,
-            text=f"Version 2.0",
+            text=f"Version {APP_VERSION}",
             background=colors["panel"],
             foreground=colors["muted"],
             font=fonts["small"],
