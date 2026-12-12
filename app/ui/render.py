@@ -191,7 +191,7 @@ class MarkdownRenderer:
             background=colors["card"],
             foreground=colors["muted"],
             activebackground=colors["accent_dim"],
-            activeforeground=colors["text"],
+            activeforeground=colors.get("primary_text", colors["text"]),
             relief="flat",
             borderwidth=0,
             font=fonts["tiny"],

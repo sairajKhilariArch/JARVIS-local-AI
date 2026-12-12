@@ -355,7 +355,7 @@ class JarvisWindow:
             text="\uff0b   New conversation",
             command=self.new_conversation,
             background=colors["accent_dim"],
-            foreground=colors["text"],
+            foreground=colors.get("primary_text", colors["text"]),
             hover=colors["accent"],
             font=fonts["bold"],
             padx=14,
@@ -448,7 +448,7 @@ class JarvisWindow:
             background=colors["panel_alt"],
             foreground=colors["text"],
             activebackground=colors["accent_dim"],
-            activeforeground=colors["text"],
+            activeforeground=colors.get("primary_text", colors["text"]),
             borderwidth=0,
         )
         self.history_menu.add_command(
@@ -772,7 +772,7 @@ class JarvisWindow:
             text="Stop",
             command=self.toggle_recording,
             background=colors["error"],
-            foreground=colors["background"],
+            foreground=colors.get("on_accent", colors["text"]),
             hover=colors["warning"],
             font=fonts["small"],
             padx=10,
@@ -848,7 +848,7 @@ class JarvisWindow:
             text="\u25a0  Stop",
             command=self.stop_current,
             background=colors["error"],
-            foreground=colors["background"],
+            foreground=colors.get("on_accent", colors["text"]),
             hover=colors["warning"],
             font=fonts["bold"],
             padx=16,
@@ -860,7 +860,7 @@ class JarvisWindow:
             text="Send  \u27a4",
             command=self.send_text,
             background=colors["accent_dim"],
-            foreground=colors["text"],
+            foreground=colors.get("primary_text", colors["text"]),
             hover=colors["accent"],
             font=fonts["bold"],
             padx=16,
@@ -1428,7 +1428,7 @@ class JarvisWindow:
             self.mic_button.configure(
                 text="\u25a0  Stop",
                 background=colors["error"],
-                foreground=colors["background"],
+                foreground=colors.get("on_accent", colors["text"]),
             )
             self._set_activity("Listening")
             self._set_header("Listening\u2026", STATUS_OK)
@@ -1545,7 +1545,7 @@ class JarvisWindow:
         if self.voice.recording and self.prefs.get("animations", True):
             self._mic_pulse = not self._mic_pulse
             self.recording_dot.configure(
-                foreground=self.colors["background"] if self._mic_pulse
+                foreground=self.colors.get("on_accent", self.colors["text"]) if self._mic_pulse
                 else self.colors["error"]
             )
 

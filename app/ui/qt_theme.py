@@ -2,7 +2,8 @@
 Qt theme for the PySide6 desktop application.
 
 The Tk theme file still powers the legacy window. This module holds the same
-two palettes plus the stylesheet and font helpers used by the Qt UI.
+palettes (light by default) plus the stylesheet and font helpers used by the
+Qt UI.
 """
 
 from string import Template
@@ -13,6 +14,38 @@ from PySide6.QtWidgets import QApplication
 
 
 PALETTES = {
+    "light": {
+        "name": "Light",
+        "background": "#f6f7f9",
+        "sidebar": "#edf0f4",
+        "panel": "#ffffff",
+        "panel_alt": "#edf0f4",
+        "card": "#ffffff",
+        "card_hover": "#e6edf3",
+        "border": "#c3cedb",
+        "border_soft": "#dbe2ea",
+        "text": "#172231",
+        "muted": "#4f6076",
+        "subtle": "#66788d",
+        "accent": "#086a8c",
+        "accent_soft": "#d9e9f2",
+        "accent_dim": "#0b7fa5",
+        "user": "#1d4ed8",
+        "assistant": "#086a8c",
+        "success": "#15803d",
+        "warning": "#b45309",
+        "error": "#b91c1c",
+        "selection": "#d3e4f4",
+        "on_accent": "#ffffff",
+        "primary_text": "#ffffff",
+        "error_bg": "#fdecec",
+        "error_border": "#f0b4b4",
+        "error_text": "#7f1d1d",
+        "code_keyword": "#15803d",
+        "code_string": "#b45309",
+        "code_number": "#c2410c",
+        "code_comment": "#66788d",
+    },
     "cyan": {
         "name": "Midnight cyan",
         "background": "#04070e",
@@ -35,6 +68,15 @@ PALETTES = {
         "warning": "#f4bc55",
         "error": "#ff7186",
         "selection": "#173a52",
+        "on_accent": "#04070e",
+        "primary_text": "#eaf2ff",
+        "error_bg": "#2a1118",
+        "error_border": "#5a2230",
+        "error_text": "#ffdde4",
+        "code_keyword": "#7ee787",
+        "code_string": "#f4bc55",
+        "code_number": "#ff9f68",
+        "code_comment": "#6f8ba8",
     },
     "blue": {
         "name": "Electric blue",
@@ -58,6 +100,15 @@ PALETTES = {
         "warning": "#f4bc55",
         "error": "#ff7186",
         "selection": "#1b2b58",
+        "on_accent": "#04060d",
+        "primary_text": "#eaf0ff",
+        "error_bg": "#2a1118",
+        "error_border": "#5a2230",
+        "error_text": "#ffdde4",
+        "code_keyword": "#9ee7a8",
+        "code_string": "#f4bc55",
+        "code_number": "#ffb86b",
+        "code_comment": "#7f92b8",
     },
 }
 
@@ -65,27 +116,31 @@ THEMES = tuple(PALETTES)
 
 # Derived code colours keep syntax highlighting readable in both themes.
 _CODE_KEYWORD = {
+    "light": "#15803d",
     "cyan": "#7ee787",
     "blue": "#9ee7a8",
 }
 _CODE_STRING = {
+    "light": "#b45309",
     "cyan": "#f4bc55",
     "blue": "#f4bc55",
 }
 _CODE_NUMBER = {
+    "light": "#c2410c",
     "cyan": "#ff9f68",
     "blue": "#ffb86b",
 }
 _CODE_COMMENT = {
+    "light": "#66788d",
     "cyan": "#6f8ba8",
     "blue": "#7f92b8",
 }
 
 
-def palette(name="cyan"):
-    """Return a copy of a named palette, or the cyan default."""
+def palette(name="light"):
+    """Return a copy of a named palette, or the light default."""
 
-    return dict(PALETTES.get(name, PALETTES["cyan"]))
+    return dict(PALETTES.get(name, PALETTES["light"]))
 
 
 def _family():
@@ -267,8 +322,8 @@ QFrame#bubbleAssistant {
     border-radius: 16px;
 }
 QFrame#bubbleError {
-    background: #2a1118;
-    border: 1px solid #5a2230;
+    background: $error_bg;
+    border: 1px solid $error_border;
     border-radius: 16px;
 }
 QLabel#chatUser {
@@ -302,7 +357,7 @@ QLabel#bubbleTextAssistant {
     color: $text;
 }
 QLabel#bubbleTextError {
-    color: #ffdde4;
+    color: $error_text;
 }
 QLabel#thinking {
     color: $accent;
@@ -340,7 +395,7 @@ QPushButton:disabled {
 }
 QPushButton#primary {
     background: $accent_dim;
-    color: $text;
+    color: $primary_text;
     border: 1px solid $accent_dim;
     font-weight: bold;
 }
@@ -350,7 +405,7 @@ QPushButton#primary:hover {
 }
 QPushButton#danger {
     background: $error;
-    color: $background;
+    color: $on_accent;
     border: 1px solid $error;
     font-weight: bold;
 }
@@ -363,16 +418,6 @@ QPushButton#ghost:hover {
     background: $panel_alt;
     border: 1px solid $border_soft;
     color: $text;
-}
-QFrame#projectRow {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 8px;
-}
-QFrame#projectRowActive {
-    background: $panel_alt;
-    border: 1px solid $border_soft;
-    border-radius: 8px;
 }
 QFrame#modeSwitch {
     background: $panel_alt;
@@ -459,7 +504,8 @@ QLineEdit, QPlainTextEdit {
     border: 1px solid $border;
     border-radius: 9px;
     padding: 8px 10px;
-    selection-background-color: $accent_dim;
+    selection-background-color: $selection;
+    selection-color: $text;
 }
 QLineEdit:focus, QPlainTextEdit:focus {
     border: 1px solid $accent;
@@ -603,10 +649,13 @@ QToolTip {
 
 
 def stylesheet(colors):
-    """Return the full dark stylesheet for a palette."""
+    """Return the full stylesheet for a palette."""
 
-    # The template only needs the keys it references; extra keys are ignored.
-    return _STYLESHEET.substitute(colors)
+    # Fill any missing keys from the cyan palette so a partial colour dict
+    # can never leave a raw $placeholder in the stylesheet.
+    merged = dict(PALETTES["cyan"])
+    merged.update(colors)
+    return _STYLESHEET.substitute(merged)
 
 
 def apply(app, colors):

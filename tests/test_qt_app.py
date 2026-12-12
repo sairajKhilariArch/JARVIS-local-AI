@@ -269,15 +269,18 @@ class QtWindowTests(unittest.TestCase):
         self.assertIsNotNone(user_bubble)
         self.assertIsNotNone(assistant_bubble)
 
-        self.assertGreater(
-            user_bubble.x(), assistant_bubble.x() + 100
+        # Full width: every bubble spans the whole chat row.
+        self.assertAlmostEqual(
+            user_bubble.width(), user_row.width(), delta=2
         )
-        self.assertGreaterEqual(
-            user_bubble.x() + user_bubble.width(),
-            user_row.x() + user_row.width() - 40,
+        self.assertAlmostEqual(
+            assistant_bubble.width(), assistant_row.width(), delta=2
         )
         self.assertLessEqual(
             assistant_bubble.x(), user_row.x() + 40
+        )
+        self.assertAlmostEqual(
+            user_bubble.x(), assistant_bubble.x(), delta=2
         )
         self.assertAlmostEqual(
             rows[0].y(),
@@ -331,6 +334,22 @@ class QtWindowTests(unittest.TestCase):
             self.window._onboarding_rows["settings"].text().startswith("✓")
         )
         self.assertIn("/4", self.window.onboarding_count.text())
+
+    def test_light_theme_is_the_default(self):
+        self.assertEqual(self.window.colors["name"], "Light")
+        self.assertEqual(self.window.colors["background"], "#f6f7f9")
+        self.assertFalse(hasattr(self.window, "_project_buttons"))
+
+        from PySide6.QtWidgets import QLabel
+
+        texts = [
+            label.text()
+            for label in self.window.sidebar.findChildren(QLabel)
+        ]
+        joined = " ".join(texts)
+        self.assertNotIn("PROJECTS", joined)
+        self.assertNotIn("Saarthi-Studio", joined)
+        self.assertNotIn("YTDL-TUI", joined)
 
     def test_theme_and_panel_toggles(self):
         self.window.set_theme("blue")

@@ -232,3 +232,11 @@ memory/folder_access.db
 memory/folder_access.db-wal
 memory/folder_access.db-shm
 memory/folder_access.db-journal
+
+# JARVIS local data (voice notes and AI-made data stay off git)
+voice_notes/
+memory/*.db
+memory/*.db-*
+memory/conversations.json
+memory/ui_preferences.json
+*.wav

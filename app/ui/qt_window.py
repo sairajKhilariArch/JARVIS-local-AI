@@ -69,7 +69,6 @@ SUGGESTIONS = (
 STATUS_OK = "ok"
 STATUS_BAD = "bad"
 
-PROJECTS = ("JARVIS-local-AI", "Saarthi-Studio", "YTDL-TUI")
 WORKSPACE_MODES = ("Code", "Chat")
 PROMPT_MODES = ("Build", "Plan", "Mission", "Skills")
 FILE_PATTERN = re.compile(
@@ -158,7 +157,6 @@ class ChatView(QScrollArea):
         html_text,
         bubble_object,
         align_right=False,
-        max_width=900,
         raw_text=None,
         copyable=False,
     ):
@@ -170,8 +168,12 @@ class ChatView(QScrollArea):
 
         bubble = QFrame()
         bubble.setObjectName(bubble_object)
+        # Full width: the bubble spans the whole row, like width:100% in
+        # CSS. No maximum width, so short and long messages both stretch
+        # across the chat area. Qt includes padding in the widget width,
+        # so there is no extra overflow to guard against.
         bubble.setMinimumWidth(0)
-        bubble.setMaximumWidth(max_width)
+        bubble.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         bubble_layout = QVBoxLayout(bubble)
         bubble_layout.setContentsMargins(14, 12, 14, 13)
         bubble_layout.setSpacing(5)
@@ -208,12 +210,9 @@ class ChatView(QScrollArea):
         bubble_layout.addWidget(header)
         bubble_layout.addWidget(text_label)
 
-        if align_right:
-            row_layout.addStretch(1)
-            row_layout.addWidget(bubble, 0, Qt.AlignTop)
-        else:
-            row_layout.addWidget(bubble, 0, Qt.AlignTop)
-            row_layout.addStretch(1)
+        # Stretch the bubble to the full row width. align_right is kept
+        # in the signature for callers; both replies now span the chat.
+        row_layout.addWidget(bubble, 1, Qt.AlignTop)
 
         self.layout.addWidget(row)
         return row
@@ -227,7 +226,6 @@ class ChatView(QScrollArea):
             text,
             "bubbleUser",
             align_right=True,
-            max_width=620,
         )
 
     def add_assistant(self, text):
@@ -244,7 +242,6 @@ class ChatView(QScrollArea):
             html_text,
             "bubbleAssistant",
             align_right=False,
-            max_width=940,
             raw_text=text,
             copyable=True,
         )
@@ -257,7 +254,6 @@ class ChatView(QScrollArea):
             str(text).strip(),
             "bubbleError",
             align_right=False,
-            max_width=900,
         )
 
     def add_tool(self, tool, status, message):
@@ -307,11 +303,11 @@ class ChatView(QScrollArea):
             ok = "false"
 
         color = (
-            "#3cdb95"
+            self.colors["success"]
             if status == "ok"
-            else "#ff7186"
+            else self.colors["error"]
             if status == "error"
-            else "#f4bc55"
+            else self.colors["warning"]
         )
         label = QLabel(
             f"<div style='padding:3px 2px;'>"
@@ -328,7 +324,7 @@ class ChatView(QScrollArea):
         self._end_run()
         label = QLabel(_escape(str(text)))
         label.setWordWrap(True)
-        label.setStyleSheet("color:#5f7189;")
+        label.setStyleSheet(f"color:{self.colors['subtle']};")
         label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.layout.addWidget(label)
 
@@ -385,7 +381,7 @@ class QtJarvisWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
 
-        self.colors = qt_theme.palette(self.prefs.get("theme", "cyan"))
+        self.colors = qt_theme.palette(self.prefs.get("theme", "light"))
         self.fonts = qt_theme.fonts()
 
         self.events = queue.Queue()
@@ -424,7 +420,6 @@ class QtJarvisWindow(QMainWindow):
         self._loading_history = False
         self.settings_dialog = None
         self._session_started = time.monotonic()
-        self._project_buttons = {}
         self._workspace_buttons = {}
         self._prompt_buttons = {}
         self._model_names = []
@@ -578,7 +573,7 @@ class QtJarvisWindow(QMainWindow):
         logo_label.setAlignment(Qt.AlignCenter)
         logo_label.setFont(self.fonts["brand"])
         logo_label.setStyleSheet(
-            f"color:{colors['background']}; background:transparent;"
+            f"color:{colors.get('on_accent', colors['text'])}; background:transparent;"
         )
         logo_layout.addWidget(logo_label)
         header_layout.addWidget(logo)
@@ -603,38 +598,6 @@ class QtJarvisWindow(QMainWindow):
         header_layout.addWidget(collapse)
 
         layout.addWidget(header)
-
-        projects = QLabel("PROJECTS")
-        projects.setFont(fonts["tiny"])
-        projects.setStyleSheet(
-            f"color:{colors['subtle']}; padding:4px 4px 0 4px;"
-        )
-        layout.addWidget(projects)
-
-        for index, name in enumerate(PROJECTS):
-            row = QFrame()
-            row.setObjectName("projectRowActive" if index == 0 else "projectRow")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(8, 5, 8, 5)
-            row_layout.setSpacing(7)
-            icon = QLabel("▣")
-            icon.setStyleSheet(
-                f"color:{colors['accent'] if index == 0 else colors['subtle']};"
-            )
-            label = QLabel(name)
-            label.setFont(fonts["small"])
-            label.setStyleSheet(
-                f"color:{colors['text'] if index == 0 else colors['muted']};"
-            )
-            row_layout.addWidget(icon)
-            row_layout.addWidget(label, 1)
-            row.setToolTip(
-                "This workspace is open."
-                if index == 0
-                else "Local repository. JARVIS is working in JARVIS-local-AI."
-            )
-            layout.addWidget(row)
-            self._project_buttons[name] = row
 
         new_button = QPushButton("＋   New task")
         new_button.setObjectName("primary")
@@ -868,7 +831,7 @@ class QtJarvisWindow(QMainWindow):
         logo_label.setAlignment(Qt.AlignCenter)
         logo_label.setFont(fonts["brand"])
         logo_label.setStyleSheet(
-            f"color:{colors['background']}; background:transparent;"
+            f"color:{colors.get('on_accent', colors['text'])}; background:transparent;"
         )
         logo_layout.addWidget(logo_label)
         welcome_layout.addWidget(logo, 0, Qt.AlignHCenter)
@@ -2238,7 +2201,7 @@ class QtJarvisWindow(QMainWindow):
         ):
             self._mic_pulse = not self._mic_pulse
             color = (
-                self.colors["background"]
+                self.colors.get("on_accent", self.colors["text"])
                 if self._mic_pulse
                 else self.colors["error"]
             )

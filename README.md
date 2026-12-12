@@ -157,7 +157,7 @@ The desktop application puts text and voice in one window.
   hear its own voice. One audio worker owns the microphone; the Speak button
   pauses it before it opens a stream.
 - Text and voice use the same assistant, the same history and the same tools.
-- The left column lists local projects and task threads. Use it to search,
+- The left column lists your task threads. Use it to search,
   rename, delete, clear or start tasks. Right-click a task to pin it to the
   top. Pinned tasks show a star. A tooltip shows the message count and the
   last update time.

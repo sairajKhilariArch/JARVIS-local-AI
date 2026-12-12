@@ -354,7 +354,7 @@ class SettingsDialog(tk.Toplevel):
             style="JARVIS.TCombobox",
             width=22,
         )
-        current = self.app.prefs.get("theme", "cyan")
+        current = self.app.prefs.get("theme", "light")
         self.theme_box.current(names.index(current) if current in names else 0)
         self.theme_box.bind("<<ComboboxSelected>>", self._theme_changed)
         self.theme_box.pack(side="right")
@@ -486,9 +486,9 @@ class SettingsDialog(tk.Toplevel):
             text="Refresh models",
             command=self.refresh_models,
             background=colors["accent_dim"],
-            foreground=colors["text"],
+            foreground=colors.get("primary_text", colors["text"]),
             activebackground=colors["accent"],
-            activeforeground=colors["background"],
+            activeforeground=colors.get("on_accent", colors["text"]),
             relief="flat",
             borderwidth=0,
             padx=14,
@@ -816,9 +816,9 @@ class SettingsDialog(tk.Toplevel):
             text="Add folder",
             command=self._add_folder,
             background=colors["accent_dim"],
-            foreground=colors["text"],
+            foreground=colors.get("primary_text", colors["text"]),
             activebackground=colors["accent"],
-            activeforeground=colors["background"],
+            activeforeground=colors.get("on_accent", colors["text"]),
             relief="flat",
             borderwidth=0,
             padx=16,
@@ -1188,7 +1188,7 @@ class SettingsDialog(tk.Toplevel):
             background=self.colors["accent_dim"],
             foreground=self.colors["text"],
             activebackground=self.colors["accent"],
-            activeforeground=self.colors["background"],
+            activeforeground=colors.get("on_accent", colors["text"]),
             relief="flat",
             borderwidth=0,
             padx=16,

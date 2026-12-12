@@ -1,7 +1,8 @@
 """
-Dark interface theme for the JARVIS desktop application.
+Light interface theme for the JARVIS desktop application.
 
-Colours and fonts only. No assistant logic lives here.
+Colours and fonts only. No assistant logic lives here. The light palette is
+the default; the two dark palettes stay available in Settings.
 """
 
 import tkinter as tk
@@ -9,6 +10,38 @@ from tkinter import font as tkfont
 
 
 PALETTES = {
+    "light": {
+        "name": "Light",
+        "background": "#f6f7f9",
+        "sidebar": "#edf0f4",
+        "panel": "#ffffff",
+        "panel_alt": "#edf0f4",
+        "card": "#ffffff",
+        "card_hover": "#e6edf3",
+        "border": "#c3cedb",
+        "border_soft": "#dbe2ea",
+        "text": "#172231",
+        "muted": "#4f6076",
+        "subtle": "#66788d",
+        "accent": "#086a8c",
+        "accent_soft": "#d9e9f2",
+        "accent_dim": "#0b7fa5",
+        "user": "#1d4ed8",
+        "assistant": "#086a8c",
+        "success": "#15803d",
+        "warning": "#b45309",
+        "error": "#b91c1c",
+        "selection": "#d3e4f4",
+        "on_accent": "#ffffff",
+        "primary_text": "#ffffff",
+        "error_bg": "#fdecec",
+        "error_border": "#f0b4b4",
+        "error_text": "#7f1d1d",
+        "code_keyword": "#15803d",
+        "code_string": "#b45309",
+        "code_number": "#c2410c",
+        "code_comment": "#66788d",
+    },
     "cyan": {
         "name": "Midnight cyan",
         "background": "#04070e",
@@ -31,6 +64,15 @@ PALETTES = {
         "warning": "#f4bc55",
         "error": "#ff7186",
         "selection": "#173a52",
+        "on_accent": "#04070e",
+        "primary_text": "#eaf2ff",
+        "error_bg": "#2a1118",
+        "error_border": "#5a2230",
+        "error_text": "#ffdde4",
+        "code_keyword": "#7ee787",
+        "code_string": "#f4bc55",
+        "code_number": "#ff9f68",
+        "code_comment": "#6f8ba8",
     },
     "blue": {
         "name": "Electric blue",
@@ -54,14 +96,23 @@ PALETTES = {
         "warning": "#f4bc55",
         "error": "#ff7186",
         "selection": "#1b2b58",
+        "on_accent": "#04060d",
+        "primary_text": "#eaf0ff",
+        "error_bg": "#2a1118",
+        "error_border": "#5a2230",
+        "error_text": "#ffdde4",
+        "code_keyword": "#9ee7a8",
+        "code_string": "#f4bc55",
+        "code_number": "#ffb86b",
+        "code_comment": "#7f92b8",
     },
 }
 
 THEMES = tuple(PALETTES)
 
 
-def palette(theme="cyan"):
-    return dict(PALETTES.get(theme, PALETTES["cyan"]))
+def palette(theme="light"):
+    return dict(PALETTES.get(theme, PALETTES["light"]))
 
 
 def _family(root, wanted, fallback):
@@ -145,7 +196,7 @@ def apply_ttk_style(root, colors):
     style.configure(
         "JARVIS.Accent.TButton",
         background=colors["accent_dim"],
-        foreground=colors["text"],
+        foreground=colors.get("primary_text", colors["text"]),
         bordercolor=colors["accent"],
         padding=6,
     )

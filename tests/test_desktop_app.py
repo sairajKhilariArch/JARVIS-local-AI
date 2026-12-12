@@ -29,6 +29,7 @@ from app.ui.services import (
     tool_label,
 )
 from app.ui.store import ConversationStore, title_from_text
+from config.settings import Settings as _Settings
 
 
 class FakeLLM:
@@ -569,7 +570,7 @@ class PreferenceTests(unittest.TestCase):
     def test_defaults(self):
         prefs = Preferences(path=self.path)
 
-        self.assertEqual(prefs.get("theme"), "cyan")
+        self.assertEqual(prefs.get("theme"), "light")
         self.assertEqual(prefs.voice_mode, "text_voice")
         self.assertFalse(prefs.get("wake_word"))
         self.assertTrue(prefs.speaks("text"))
@@ -597,6 +598,20 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(again.get("model"), "saved-model")
         self.assertEqual(again.get("temperature"), 0.4)
         self.assertEqual(again.get("max_tokens"), 2048)
+
+    def test_voice_notes_live_in_ignored_folder(self):
+        # New voice notes must go to voice_notes/, so git never commits them.
+        self.assertEqual(_Settings.VOICE_NOTES_DIR.name, "voice_notes")
+        self.assertEqual(
+            _Settings.RECORDING_PATH.parent, _Settings.VOICE_NOTES_DIR
+        )
+        self.assertEqual(
+            _Settings.TTS_OUTPUT_PATH.parent, _Settings.VOICE_NOTES_DIR
+        )
+        self.assertEqual(_Settings.RECORDING_PATH.name, "jarvis_command.wav")
+        self.assertEqual(
+            _Settings.TTS_OUTPUT_PATH.name, "jarvis_response.wav"
+        )
 
     def test_voice_modes(self):
         self.assertEqual(set(VOICE_MODES), {"text", "text_voice", "voice"})

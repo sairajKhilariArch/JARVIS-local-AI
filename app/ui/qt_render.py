@@ -90,10 +90,10 @@ def _highlight_code(code, language, colors):
 
     language = LANGUAGE_ALIASES.get(str(language or "").lower(), "")
     keywords = KEYWORDS.get(language, set())
-    keyword_color = "#7ee787" if colors.get("_theme", "cyan") == "cyan" else "#9ee7a8"
-    string_color = colors["warning"]
-    number_color = colors["error"]
-    comment_color = colors["subtle"]
+    keyword_color = colors.get("code_keyword") or "#7ee787"
+    string_color = colors.get("code_string") or colors["warning"]
+    number_color = colors.get("code_number") or colors["error"]
+    comment_color = colors.get("code_comment") or colors["subtle"]
 
     out = []
     position = 0

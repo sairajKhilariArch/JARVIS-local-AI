@@ -104,7 +104,11 @@ class Settings:
         "mr": ("hi", "en"),
     }
 
-    TTS_OUTPUT_PATH = PROJECT_ROOT / "jarvis_response.wav"
+    # Voice notes are made by JARVIS while it runs. They stay in the
+    # ignored voice_notes/ folder, never in git.
+    VOICE_NOTES_DIR = PROJECT_ROOT / "voice_notes"
+
+    TTS_OUTPUT_PATH = VOICE_NOTES_DIR / "jarvis_response.wav"
 
 
     # ==========================================
@@ -136,7 +140,7 @@ class Settings:
     # VOICE RECORDING
     # ==========================================
 
-    RECORDING_PATH = PROJECT_ROOT / "jarvis_command.wav"
+    RECORDING_PATH = VOICE_NOTES_DIR / "jarvis_command.wav"
 
     RECORDING_CHUNK_SIZE = 1600
     RECORDING_SILENCE_DURATION = 1.2

@@ -518,7 +518,7 @@ The desktop package is `app/ui/`:
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
 | `qt_window.py`   | PySide6 main window: sidebar history, chat, input row, activity panel, event loop                    |
 | `qt_settings.py` | PySide6 settings: General, AI, Voice, Computer, Access and About pages                               |
-| `qt_theme.py`    | Dark palettes, fonts and the Qt stylesheet                                                           |
+| `qt_theme.py`    | Palettes (light by default), fonts and the Qt stylesheet                                                |
 | `qt_render.py`   | Markdown and code-block rendering for chat bubbles                                                   |
 | `services.py`    | `DesktopService` (one assistant, one store), `VoiceService`, status probes                            |
 | `store.py`       | `ConversationStore`, JSON persistence in `memory/conversations.json`                                 |
