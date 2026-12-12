@@ -59,7 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import qt_theme, qt_render
-from app.ui.design_system import NAV_ICONS, icon as ds_icon
+from app.ui.design_system import NAV_ICONS, Switch, apply_switch_theme, icon as ds_icon, refresh_switches
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
@@ -727,7 +727,8 @@ class QtJarvisWindow(QMainWindow):
         if not self.prefs.get("sidebar", True):
             self._sidebar_collapsed = True
             self._apply_sidebar_width()
-        if not self.prefs.get("right_panel", True):
+        self._right_panel_visible = bool(self.prefs.get("right_panel", True))
+        if not self._right_panel_visible:
             self.activity_panel.setVisible(False)
 
         qt_theme.apply(QApplication.instance(), self.colors)
@@ -738,9 +739,10 @@ class QtJarvisWindow(QMainWindow):
         fonts = self.fonts
         sidebar = self.sidebar
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 16, 14, 12)
+        layout.setContentsMargins(14, 14, 14, 10)
         layout.setSpacing(8)
 
+        # ---- Top: identity (both modes) ----
         header = QWidget()
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -781,36 +783,41 @@ class QtJarvisWindow(QMainWindow):
         collapse.clicked.connect(self.toggle_sidebar)
         self.sidebar_collapse_btn = collapse
         header_layout.addWidget(collapse)
-
         layout.addWidget(header)
 
-        new_button = QPushButton("＋   New Conversation")
+        # ---- Middle: two panels, one visible at a time ----
+        self.sidebar_stack = QStackedWidget()
+        self.sidebar_stack.setObjectName("sidebarStack")
+        layout.addWidget(self.sidebar_stack, 1)
+
+        # Chat panel: New Chat + Search + conversation list only.
+        self.chat_sidebar_panel = QWidget()
+        chat_layout = QVBoxLayout(self.chat_sidebar_panel)
+        chat_layout.setContentsMargins(0, 0, 0, 0)
+        chat_layout.setSpacing(6)
+
+        new_button = QPushButton("New Chat")
         new_button.setObjectName("primary")
         new_button.setMinimumHeight(40)
         new_button.setToolTip("Start a new conversation")
         new_button.setIcon(ds_icon("plus", self.colors, 18))
         new_button.clicked.connect(self.new_conversation)
-        layout.addWidget(new_button)
+        chat_layout.addWidget(new_button)
         self.new_conversation_btn = new_button
 
-        self._build_nav(layout)
-
-        search_shell = QFrame()
-        search_shell.setObjectName("searchShell")
-        search_layout = QVBoxLayout(search_shell)
-        search_layout.setContentsMargins(0, 0, 0, 0)
-        search_layout.setSpacing(0)
         self.search = QLineEdit(placeholderText="Search conversations")
+        self.search.setObjectName("searchShell")
         self.search.setFixedHeight(34)
         self.search.setClearButtonEnabled(True)
+        self.search.setToolTip("Search conversations")
         self.search.textChanged.connect(lambda _text: self._refresh_history())
-        search_layout.addWidget(self.search)
-        layout.addWidget(search_shell)
+        chat_layout.addWidget(self.search)
 
         recent = QLabel("CONVERSATIONS")
         recent.setFont(fonts["tiny"])
         recent.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
-        layout.addWidget(recent)
+        chat_layout.addWidget(recent)
+        self._sidebar_conversations_label = recent
 
         history_area = QWidget()
         history_layout = QVBoxLayout(history_area)
@@ -832,65 +839,111 @@ class QtJarvisWindow(QMainWindow):
         history_layout.addWidget(self.history, 1)
 
         self.no_history = QLabel(
-            "No conversations yet.\nStart one with New conversation."
+            "No conversations yet.\nStart one with New Chat."
         )
         self.no_history.setAlignment(Qt.AlignCenter)
         self.no_history.setFont(fonts["small"])
         self.no_history.setWordWrap(True)
         self.no_history.setStyleSheet(f"color:{colors['subtle']};")
         history_layout.addWidget(self.no_history, 1)
+        chat_layout.addWidget(history_area, 1)
+        self.sidebar_stack.addWidget(self.chat_sidebar_panel)
 
-        layout.addWidget(history_area, 1)
+        # Code panel: project name + file search + open files + the ONE
+        # file tree (created here, reused by Code Studio; never duplicated).
+        self.code_sidebar_panel = QWidget()
+        code_layout = QVBoxLayout(self.code_sidebar_panel)
+        code_layout.setContentsMargins(0, 0, 0, 0)
+        code_layout.setSpacing(6)
 
-        footer = QWidget()
-        footer_layout = QVBoxLayout(footer)
-        footer_layout.setContentsMargins(0, 0, 0, 0)
-        footer_layout.setSpacing(6)
-
-        usage = QFrame()
-        usage.setObjectName("section")
-        usage_layout = QVBoxLayout(usage)
-        usage_layout.setContentsMargins(10, 8, 10, 9)
-        usage_layout.setSpacing(4)
-
-        session_row = QWidget()
-        session_layout = QHBoxLayout(session_row)
-        session_layout.setContentsMargins(0, 0, 0, 0)
-        session_label = QLabel("SESSION LEFT")
-        session_label.setFont(fonts["tiny"])
-        session_label.setStyleSheet(f"color:{colors['subtle']};")
-        self.session_left = QLabel("Unlimited")
-        self.session_left.setFont(fonts["small"])
-        session_layout.addWidget(session_label)
-        session_layout.addStretch(1)
-        session_layout.addWidget(self.session_left)
-        usage_layout.addWidget(session_row)
-
-        self.session_timer = QLabel("Local session 00:00")
-        self.session_timer.setFont(fonts["tiny"])
-        self.session_timer.setStyleSheet(f"color:{colors['muted']};")
-        usage_layout.addWidget(self.session_timer)
-
-        line = QFrame()
-        line.setFixedHeight(1)
-        line.setStyleSheet(
-            f"background:{colors['border_soft']}; border:none;"
+        root = self._project_root()
+        self.sidebar_project_label = QLabel(root.name or str(root))
+        self.sidebar_project_label.setFont(fonts["bold"])
+        self.sidebar_project_label.setToolTip(str(root))
+        self.sidebar_project_label.setStyleSheet(
+            f"color:{colors['text']}; padding:2px 4px 0 4px;"
         )
-        usage_layout.addWidget(line)
+        code_layout.addWidget(self.sidebar_project_label)
 
-        onboard_row = QWidget()
-        onboard_layout = QHBoxLayout(onboard_row)
-        onboard_layout.setContentsMargins(0, 0, 0, 0)
-        onboard = QLabel("GET STARTED")
-        onboard.setFont(fonts["tiny"])
-        onboard.setStyleSheet(f"color:{colors['subtle']};")
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(4)
+        new_file_btn = QPushButton()
+        new_file_btn.setObjectName("iconButton")
+        new_file_btn.setFixedSize(30, 30)
+        new_file_btn.setToolTip("New file")
+        new_file_btn.setIcon(ds_icon("plus", self.colors, 16))
+        new_file_btn.clicked.connect(self._code_new_file)
+        actions.addWidget(new_file_btn)
+        new_folder_btn = QPushButton()
+        new_folder_btn.setObjectName("iconButton")
+        new_folder_btn.setFixedSize(30, 30)
+        new_folder_btn.setToolTip("New folder")
+        new_folder_btn.setIcon(ds_icon("folder", self.colors, 16))
+        new_folder_btn.clicked.connect(self._code_new_folder)
+        actions.addWidget(new_folder_btn)
+        refresh_btn = QPushButton()
+        refresh_btn.setObjectName("iconButton")
+        refresh_btn.setFixedSize(30, 30)
+        refresh_btn.setToolTip("Refresh files")
+        refresh_btn.setIcon(ds_icon("refresh", self.colors, 16))
+        refresh_btn.clicked.connect(self._refresh_file_tree)
+        actions.addWidget(refresh_btn)
+        actions.addStretch(1)
+        self.sidebar_code_actions = (new_file_btn, new_folder_btn, refresh_btn)
+        code_layout.addLayout(actions)
+
+        self._sidebar_code_search = QLineEdit()
+        self.code_search = self._sidebar_code_search
+        self.code_search.setObjectName("contextSearch")
+        self.code_search.setPlaceholderText("Search files…")
+        self.code_search.setToolTip("Search files in this project")
+        self.code_search.setClearButtonEnabled(True)
+        self.code_search.setFixedHeight(32)
+        self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
+        code_layout.addWidget(self.code_search)
+
+        open_label = QLabel("OPEN FILES")
+        open_label.setFont(fonts["tiny"])
+        open_label.setStyleSheet(f"color:{colors['subtle']}; padding:4px 4px 0 4px;")
+        code_layout.addWidget(open_label)
+        self.sidebar_open_files_label = open_label
+
+        self.sidebar_open_files = QListWidget()
+        self.sidebar_open_files.setObjectName("openFiles")
+        self.sidebar_open_files.setMaximumHeight(92)
+        self.sidebar_open_files.setWordWrap(False)
+        self.sidebar_open_files.setTextElideMode(Qt.ElideRight)
+        self.sidebar_open_files.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.sidebar_open_files.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.sidebar_open_files.setSpacing(1)
+        self.sidebar_open_files.setUniformItemSizes(True)
+        self.sidebar_open_files.currentItemChanged.connect(self._sidebar_open_selected)
+        self.sidebar_open_files.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.sidebar_open_files.customContextMenuRequested.connect(self._sidebar_open_menu)
+        code_layout.addWidget(self.sidebar_open_files)
+
+        self.file_tree = QTreeWidget()
+        self.file_tree.setObjectName("fileTree")
+        self.file_tree.setHeaderHidden(True)
+        self.file_tree.setAlternatingRowColors(True)
+        self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
+        self.file_tree.itemClicked.connect(self._code_tree_clicked)
+        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
+        code_layout.addWidget(self.file_tree, 1)
+        self.sidebar_stack.addWidget(self.code_sidebar_panel)
+
+        # Hidden onboarding/session widgets that other code updates.
+        # They stay out of sight; the behaviour is unchanged.
+        self.session_left = QLabel("Unlimited")
+        self.session_timer = QLabel("Local session 00:00")
         self.onboarding_count = QLabel("0/4")
-        self.onboarding_count.setFont(fonts["small"])
-        onboard_layout.addWidget(onboard)
-        onboard_layout.addStretch(1)
-        onboard_layout.addWidget(self.onboarding_count)
-        usage_layout.addWidget(onboard_row)
-
+        self.connection_summary = QLabel("Checking connection…")
+        for hidden in (self.session_left, self.session_timer,
+                       self.onboarding_count, self.connection_summary):
+            hidden.setVisible(False)
+            layout.addWidget(hidden)
         for key, label in (
             ("message", "Send a message"),
             ("voice", "Try voice input"),
@@ -898,27 +951,102 @@ class QtJarvisWindow(QMainWindow):
             ("pin", "Pin a task"),
         ):
             step = QLabel(f"◻  {label}")
-            step.setFont(fonts["tiny"])
-            step.setStyleSheet(f"color:{colors['subtle']};")
-            usage_layout.addWidget(step)
+            step.setVisible(False)
+            layout.addWidget(step)
             self._onboarding_rows[key] = step
 
-        footer_layout.addWidget(usage)
-
+        # ---- Bottom: Settings, fixed in both modes ----
         sep = QFrame()
         sep.setFixedHeight(1)
         sep.setStyleSheet(f"background:{colors['border_soft']}; border:none;")
         sep.setObjectName("navSeparator")
-        self._nav_headings.append(sep)
-        footer_layout.addWidget(sep)
+        layout.addWidget(sep)
+        self._sidebar_separator = sep
 
-        self.connection_summary = QLabel("Checking connection…")
-        self.connection_summary.setFont(fonts["tiny"])
-        self.connection_summary.setStyleSheet(f"color:{colors['muted']};")
-        self.connection_summary.setWordWrap(True)
-        footer_layout.addWidget(self.connection_summary)
+        settings_btn = QPushButton("Settings")
+        settings_btn.setObjectName("navLabel")
+        settings_btn.setMinimumHeight(36)
+        settings_btn.setToolTip("Settings")
+        settings_btn.setIcon(ds_icon("settings", self.colors, 18))
+        settings_btn.setCursor(Qt.PointingHandCursor)
+        settings_btn.clicked.connect(lambda: self.open_settings("general"))
+        layout.addWidget(settings_btn)
+        self.sidebar_settings_btn = settings_btn
+        self._nav_buttons["settings"] = settings_btn
+        self._nav_labels["settings"] = settings_btn
 
-        layout.addWidget(footer)
+        # Legacy nav dicts kept for older code/tests. These buttons are
+        # hidden; workspace switching now lives in the centre header.
+        self._apply_sidebar_for_workspace(
+            self.prefs.get("workspace_mode", "Chat")
+        )
+
+    def _apply_sidebar_for_workspace(self, mode):
+        mode = mode if mode in WORKSPACE_MODES else "Chat"
+        self._workspace_mode = mode
+        if hasattr(self, "sidebar_stack"):
+            index = 1 if mode == "Code" else 0
+            if self.sidebar_stack.currentIndex() != index:
+                self.sidebar_stack.setCurrentIndex(index)
+        collapsed = bool(getattr(self, "_sidebar_collapsed", False))
+        if hasattr(self, "chat_sidebar_panel"):
+            self.chat_sidebar_panel.setVisible(not collapsed and mode == "Chat")
+        if hasattr(self, "code_sidebar_panel"):
+            self.code_sidebar_panel.setVisible(not collapsed and mode == "Code")
+        if hasattr(self, "sidebar_settings_btn"):
+            self.sidebar_settings_btn.setVisible(True)
+
+    def _refresh_sidebar_open_files(self):
+        if not hasattr(self, "sidebar_open_files"):
+            return
+        self.sidebar_open_files.blockSignals(True)
+        self.sidebar_open_files.clear()
+        for path in getattr(self, "_code_open", []):
+            item = QListWidgetItem(Path(path).name)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(path)
+            self.sidebar_open_files.addItem(item)
+        active = getattr(self, "_code_active", None)
+        if active and active in getattr(self, "_code_open", []):
+            self.sidebar_open_files.setCurrentRow(
+                self._code_open.index(active)
+            )
+        self.sidebar_open_files.blockSignals(False)
+
+    def _sidebar_open_selected(self, current, _previous):
+        if current is None:
+            return
+        path = current.data(Qt.ItemDataRole.UserRole)
+        if path and path in getattr(self, "_code_open", []):
+            if hasattr(self, "code_tabs"):
+                self.code_tabs.setCurrentIndex(self._code_open.index(path))
+
+    def _sidebar_open_menu(self, position):
+        item = self.sidebar_open_files.itemAt(position)
+        if item is None:
+            return
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if not path:
+            return
+        menu = QMenu(self)
+        menu.addAction("Close file", lambda p=path: self._sidebar_close_open(p))
+        menu.exec(self.sidebar_open_files.mapToGlobal(position))
+
+    def _sidebar_close_open(self, path):
+        if path in getattr(self, "_code_open", []):
+            self._code_close_tab(self._code_open.index(path))
+
+    def _code_tree_clicked(self, item, _column):
+        # One click opens a file. Folders toggle on click too, so the
+        # tree is usable without double-click. Double-click still works.
+        path = item.data(0, Qt.UserRole)
+        if not path:
+            return
+        target = Path(str(path))
+        if target.is_dir():
+            item.setExpanded(not item.isExpanded())
+            return
+        self._code_open_file(target)
 
     def _build_center(self):
         colors = self.colors
@@ -946,6 +1074,26 @@ class QtJarvisWindow(QMainWindow):
         self.workspace_title.setFont(fonts["bold"])
         header_layout.addWidget(self.workspace_title)
 
+        self._workspace_buttons = {}
+        ws_group = QButtonGroup(self)
+        ws_group.setExclusive(True)
+        for mode, label, icon_name in (
+            ("Chat", "Chat", "message-square"),
+            ("Code", "Code", "code"),
+        ):
+            btn = QPushButton(label)
+            btn.setObjectName("workspaceButton")
+            btn.setCheckable(True)
+            btn.setIcon(ds_icon(icon_name, self.colors, 16))
+            btn.setToolTip(f"{label} workspace")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _checked=False, m=mode: self._set_workspace_mode(m)
+            )
+            ws_group.addButton(btn)
+            header_layout.addWidget(btn)
+            self._workspace_buttons[mode] = btn
+
         titles = QWidget()
         titles_layout = QVBoxLayout(titles)
         titles_layout.setContentsMargins(0, 0, 0, 0)
@@ -972,9 +1120,13 @@ class QtJarvisWindow(QMainWindow):
         pill_layout.addWidget(self.header_status)
         header_layout.addWidget(self.status_pill)
 
-        self.activity_toggle = QPushButton("◫   Activity")
-        self.activity_toggle.setObjectName("ghost")
-        self.activity_toggle.clicked.connect(self.toggle_right_panel)
+        self.activity_label = QLabel("Activity")
+        self.activity_label.setObjectName("settingTitle")
+        header_layout.addWidget(self.activity_label)
+        self.activity_toggle = Switch()
+        self.activity_toggle.setAccessibleName("Activity panel")
+        self.activity_toggle.setToolTip("Show or hide the activity panel")
+        self.activity_toggle.toggled.connect(self._activity_switch_toggled)
         header_layout.addWidget(self.activity_toggle)
 
         settings_button = QPushButton("⚙")
@@ -1170,18 +1322,27 @@ class QtJarvisWindow(QMainWindow):
 
         row_layout.addStretch(1)
 
-        self.continuous_quick = QPushButton("Continuous")
+        self.continuous_quick_label = QLabel("Continuous")
+        self.continuous_quick_label.setFont(fonts["small"])
+        row_layout.addWidget(self.continuous_quick_label)
+        self.continuous_quick = Switch()
+        self.continuous_quick.setAccessibleName("Continuous listening")
         self.continuous_quick.setToolTip(
             "Listen for follow-up commands without the wake word"
         )
-        self.continuous_quick.clicked.connect(self.toggle_continuous)
+        self.continuous_quick.toggled.connect(self._continuous_switch_toggled)
         row_layout.addWidget(self.continuous_quick)
 
-        self.voice_toggle = QPushButton("Voice on")
         self.attach_button.setIcon(ds_icon("paperclip", self.colors, 16))
         self.mic_button.setIcon(ds_icon("mic", self.colors, 16))
-        self.voice_toggle.setIcon(ds_icon("volume", self.colors, 16))
-        self.voice_toggle.clicked.connect(self.toggle_voice_output)
+
+        self.voice_toggle_label = QLabel("Voice output")
+        self.voice_toggle_label.setFont(fonts["small"])
+        row_layout.addWidget(self.voice_toggle_label)
+        self.voice_toggle = Switch()
+        self.voice_toggle.setAccessibleName("Voice output")
+        self.voice_toggle.setToolTip("On\u002fOff: speak replies aloud")
+        self.voice_toggle.toggled.connect(self._voice_switch_toggled)
         row_layout.addWidget(self.voice_toggle)
 
         self.stop_button = QPushButton("Stop")
@@ -1417,19 +1578,34 @@ class QtJarvisWindow(QMainWindow):
         voice_label.setStyleSheet(f"color:{colors['subtle']};")
         voice_layout.addWidget(voice_label)
 
-        self.voice_on_button = QPushButton("Start voice")
+        def _voice_row(text):
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+            lab = QLabel(text)
+            lab.setFont(fonts["small"])
+            row_layout.addWidget(lab, 1)
+            voice_layout.addWidget(row)
+            return row_layout
+
+        _r = _voice_row("Voice listening")
+        self.voice_on_button = Switch()
+        self.voice_on_button.setAccessibleName("Voice listening")
         self.voice_on_button.setToolTip(
             "Listen for the wake word. Text chat always keeps working."
         )
-        self.voice_on_button.clicked.connect(self.toggle_voice_listening)
-        voice_layout.addWidget(self.voice_on_button)
+        self.voice_on_button.toggled.connect(self._voice_listening_switch_toggled)
+        _r.addWidget(self.voice_on_button, 0, Qt.AlignVCenter)
 
-        self.continuous_button = QPushButton("Continuous: off")
+        _r = _voice_row("Continuous listening")
+        self.continuous_button = Switch()
+        self.continuous_button.setAccessibleName("Continuous listening")
         self.continuous_button.setToolTip(
             "Keep listening for follow-up commands without the wake word."
         )
-        self.continuous_button.clicked.connect(self.toggle_continuous)
-        voice_layout.addWidget(self.continuous_button)
+        self.continuous_button.toggled.connect(self._continuous_switch_toggled)
+        _r.addWidget(self.continuous_button, 0, Qt.AlignVCenter)
 
         layout.addWidget(voice_controls)
 
@@ -1468,6 +1644,7 @@ class QtJarvisWindow(QMainWindow):
 
     def _set_workspace_mode(self, mode, save=True):
         mode = mode if mode in WORKSPACE_MODES else "Chat"
+        self._workspace_mode = mode
         if hasattr(self, "pages"):
             index = 1 if mode == "Code" else 0
             was_code = self.pages.currentIndex() == 1
@@ -1476,12 +1653,28 @@ class QtJarvisWindow(QMainWindow):
                 self.workspace_title.setText(
                     "Code Studio" if mode == "Code" else "Chat"
                 )
+            for name, btn in getattr(self, "_workspace_buttons", {}).items():
+                btn.setChecked(name == mode)
+            # Keep the old nav section in sync for any saved-state code.
+            key = "code" if mode == "Code" else "chat"
+            self._nav_section = key
+            self._set_nav_checked(key)
+            self._apply_sidebar_for_workspace(mode)
             if mode == "Code" and not was_code:
                 self._refresh_file_tree()
+                if hasattr(self, "code_project_label"):
+                    root = self._project_root()
+                    self.code_project_label.setText(
+                        f"Project: {root.name or root}"
+                    )
+                if hasattr(self, "sidebar_project_label"):
+                    root = self._project_root()
+                    self.sidebar_project_label.setText(root.name or str(root))
                 if hasattr(self, "git_status_label"):
                     self._refresh_git(prefer_diff=False)
         if save:
             self.prefs.set("workspace_mode", mode)
+            self.prefs.set("nav_section", "code" if mode == "Code" else "chat")
             self._set_activity(f"{mode} workspace")
 
     def _set_prompt_mode(self, mode, save=True):
@@ -1764,9 +1957,26 @@ class QtJarvisWindow(QMainWindow):
         )
         menu.addSeparator()
         menu.addAction("Rename", self.rename_conversation)
+        menu.addAction("Close conversation", self.close_conversation_view)
         menu.addAction("Delete", self.delete_conversation)
         menu.addAction("Clear", self.clear_conversation)
         menu.exec(self.history.mapToGlobal(position))
+
+    def close_conversation_view(self):
+        """Stop showing this conversation. Its data is kept."""
+        conversation_id = self._target_history_id()
+        if conversation_id is None:
+            return
+        rows = self.service.store.all()
+        if len(rows) <= 1:
+            self._set_activity("Keep the only conversation open")
+            return
+        if conversation_id == self.service.current_id:
+            other = next(r for r in rows if r["id"] != conversation_id)
+            self.service.switch(other["id"])
+        self._render_current()
+        self._refresh_history()
+        self._set_activity("Conversation closed")
 
     def toggle_pin_conversation(self):
         conversation_id = self._target_history_id()
@@ -2205,19 +2415,24 @@ class QtJarvisWindow(QMainWindow):
         if self.voice.stop_speaking():
             self._set_activity("Voice stopped")
 
-    def toggle_voice_output(self):
-        if self.prefs.allows_voice_output():
-            self.prefs.set("voice_mode", "text")
-        else:
-            self.prefs.set("voice_mode", "text_voice")
+    def _voice_switch_toggled(self, on):
+        self.prefs.set("voice_mode", "text_voice" if on else "text")
+        self._update_voice_toggle()
 
+    def toggle_voice_output(self):
+        self.prefs.set(
+            "voice_mode",
+            "text" if self.prefs.allows_voice_output() else "text_voice",
+        )
         self._update_voice_toggle()
 
     def _update_voice_toggle(self):
-        if self.prefs.allows_voice_output():
-            self.voice_toggle.setText("Voice on")
-        else:
-            self.voice_toggle.setText("Voice off")
+        if hasattr(self, "voice_toggle"):
+            self.voice_toggle.setChecked(bool(self.prefs.allows_voice_output()))
+        if hasattr(self, "activity_toggle"):
+            self.activity_toggle.setChecked(
+                bool(getattr(self, "_right_panel_visible", self.prefs.get("right_panel", True)))
+            )
 
         self._refresh_details()
 
@@ -2267,9 +2482,31 @@ class QtJarvisWindow(QMainWindow):
         else:
             self._start_wake()
 
+    def _continuous_switch_toggled(self, on):
+        if bool(on) == bool(self._continuous_active):
+            return
+        self.toggle_continuous()
+
+    def _voice_listening_switch_toggled(self, on):
+        if bool(on) == bool(self.voice_loop.running):
+            return
+        if on:
+            self._start_wake()
+        else:
+            self._stop_wake()
+
+    def _activity_switch_toggled(self, on):
+        current = bool(
+            getattr(self, "_right_panel_visible", self.activity_panel.isVisible())
+        )
+        if bool(on) == current:
+            return
+        self.toggle_right_panel()
+
     def toggle_continuous(self):
         if self.busy:
             self._set_activity("Please wait for the current answer")
+            self._update_voice_controls()
             return
 
         if self._continuous_active:
@@ -2326,23 +2563,13 @@ class QtJarvisWindow(QMainWindow):
         running = bool(self.voice_loop.running)
 
         if hasattr(self, "voice_on_button"):
-            self.voice_on_button.setText(
-                "■  Stop voice" if running else "●  Start voice"
-            )
+            self.voice_on_button.setChecked(running)
 
         if hasattr(self, "continuous_button"):
-            self.continuous_button.setText(
-                "End continuous"
-                if self._continuous_active
-                else "Continuous: off"
-            )
+            self.continuous_button.setChecked(bool(self._continuous_active))
 
         if hasattr(self, "continuous_quick"):
-            self.continuous_quick.setText(
-                "End continuous"
-                if self._continuous_active
-                else "Continuous"
-            )
+            self.continuous_quick.setChecked(bool(self._continuous_active))
 
         if hasattr(self, "status_labels"):
             if self._voice_state == "unavailable":
@@ -2960,10 +3187,24 @@ class QtJarvisWindow(QMainWindow):
             label.setVisible(not collapsed)
         for heading in getattr(self, "_nav_headings", []):
             heading.setVisible(not collapsed)
-        for widget_name in ("search", "history", "no_history", "new_conversation_btn", "connection_summary"):
+        for widget_name in ("connection_summary",):
             widget = getattr(self, widget_name, None)
             if widget is not None:
                 widget.setVisible(not collapsed)
+        if hasattr(self, "sidebar_stack"):
+            self.sidebar_stack.setVisible(not collapsed)
+        for attr in ("chat_sidebar_panel", "code_sidebar_panel", "sidebar_settings_btn", "sidebar_project_label", "sidebar_open_files", "sidebar_code_search"):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                # Panels respect workspace; collapse hides them in the rail.
+                if attr == "chat_sidebar_panel":
+                    widget.setVisible(not collapsed and getattr(self, "_workspace_mode", "Chat") == "Chat")
+                elif attr == "code_sidebar_panel":
+                    widget.setVisible(not collapsed and getattr(self, "_workspace_mode", "Chat") == "Code")
+                else:
+                    widget.setVisible(not collapsed)
+        if collapsed and hasattr(self, "sidebar_settings_btn"):
+            self.sidebar_settings_btn.setVisible(True)
 
         if splitter is not None:
             sizes = splitter.sizes()
@@ -2972,12 +3213,14 @@ class QtJarvisWindow(QMainWindow):
                 splitter.setSizes(sizes)
 
     def toggle_right_panel(self):
-        visible = self.activity_panel.isVisible()
-        self.activity_panel.setVisible(not visible)
-        self.activity_toggle.setText(
-            "✕   Activity" if not visible else "◫   Activity"
+        visible = bool(
+            getattr(self, "_right_panel_visible", self.activity_panel.isVisible())
         )
-        self.prefs.set("right_panel", not visible)
+        self._right_panel_visible = not visible
+        self.activity_panel.setVisible(self._right_panel_visible)
+        if hasattr(self, "activity_toggle"):
+            self.activity_toggle.setChecked(self._right_panel_visible)
+        self.prefs.set("right_panel", self._right_panel_visible)
 
     def set_theme(self, name):
         if name not in qt_theme.PALETTES:
@@ -2986,6 +3229,8 @@ class QtJarvisWindow(QMainWindow):
         self.prefs.set("theme", name)
         self.colors = qt_theme.palette(name)
         self.fonts = qt_theme.fonts()
+        apply_switch_theme(self.colors)
+        refresh_switches(self)
         self.chat_view.set_theme(self.colors, self.fonts)
         qt_theme.apply(QApplication.instance(), self.colors)
         self.setStyleSheet(qt_theme.stylesheet(self.colors))
@@ -3084,65 +3329,70 @@ class QtJarvisWindow(QMainWindow):
             btn.setChecked(name == key)
 
     def _activate_nav(self, key, save=True):
+        """Legacy entry point. Routes to the workspace, then restores it."""
         self._nav_section = key
         self._set_nav_checked(key)
 
-        # During _build the sidebar is created before the center widgets.
-        # Only mark the active button now; sections are applied later.
         if not hasattr(self, "input"):
+            if save and key in ("chat", "code"):
+                self.prefs.set(
+                    "nav_section", "code" if key == "code" else "chat"
+                )
+            return
+
+        previous = getattr(self, "_workspace_mode", "Chat")
+        if key in ("home", "chat"):
+            self._set_workspace_mode("Chat", save=False)
+            if key == "chat":
+                self.input.setFocus()
+            self._set_activity("Chat")
+            self._nav_section = key
             if save:
                 self.prefs.set("nav_section", key)
             return
-
-        if key == "home":
-            self._set_workspace_mode("Chat", save=False)
-            self.chat_view.scroll_to_top()
-            self._set_activity("Chat")
-        elif key == "chat":
-            self._set_workspace_mode("Chat", save=False)
-            self.input.setFocus()
-            self._set_activity("Chat")
-        elif key == "code":
+        if key in ("code", "terminal"):
             self._set_workspace_mode("Code", save=False)
             self._refresh_file_tree()
-            self._set_activity("Code Studio")
-        elif key == "terminal":
-            self._set_workspace_mode("Code", save=False)
-            self._refresh_file_tree()
-            if hasattr(self, "terminal_input"):
+            if key == "terminal" and hasattr(self, "terminal_input"):
                 self.terminal_input.setFocus()
-            self._set_activity("Terminal")
-        elif key == "computer":
+            self._set_activity("Code Studio" if key == "code" else "Terminal")
+            self._nav_section = key
+            if save:
+                self.prefs.set("nav_section", key)
+            return
+        if key in ("computer", "tasks", "memory", "tools"):
             self._set_workspace_mode("Chat", save=False)
-            self._open_context_tab("task")
-            self._set_activity("Computer Control")
-        elif key == "tasks":
-            self._set_workspace_mode("Chat", save=False)
-            self._open_context_tab("task")
-            self._refresh_context_tabs()
-            self._set_activity("Tasks")
-        elif key == "memory":
-            self._set_workspace_mode("Chat", save=False)
-            self._open_context_tab("memory")
-            self._set_activity("Memory")
-        elif key == "tools":
-            self._set_workspace_mode("Chat", save=False)
-            self._open_context_tab("agents")
-            self._refresh_context_tabs()
-            self._set_activity("Tools & Skills")
-        elif key == "settings":
+            tab = {"computer": "task", "tasks": "task",
+                   "memory": "memory", "tools": "agents"}[key]
+            self._open_context_tab(tab)
+            if key in ("tasks", "tools"):
+                self._refresh_context_tabs()
+            self._set_activity(
+                {"computer": "Computer Control", "tasks": "Tasks",
+                 "memory": "Memory", "tools": "Tools & Skills"}[key]
+            )
+            self._set_workspace_mode(previous, save=False)
+            self._nav_section = key
+            return
+        if key == "settings":
             self.open_settings("general")
-        elif key == "help":
+            self._set_workspace_mode(previous, save=False)
+            self._nav_section = previous.lower() if previous == "Code" else "chat"
+            self._set_nav_checked(self._nav_section)
+            return
+        if key == "help":
             self.open_settings("about")
-
-        if save:
-            self.prefs.set("nav_section", key)
+            self._set_workspace_mode(previous, save=False)
+            self._nav_section = previous.lower() if previous == "Code" else "chat"
+            self._set_nav_checked(self._nav_section)
+            return
+        self._set_workspace_mode(previous, save=False)
 
     def show_help(self):
         self.open_settings("about")
 
     def _open_context_tab(self, key):
-        if not self.activity_panel.isVisible():
+        if not bool(getattr(self, "_right_panel_visible", self.activity_panel.isVisible())):
             self.toggle_right_panel()
         tabs = getattr(self, "context_tabs_widget", None)
         if tabs is not None:
@@ -3442,30 +3692,18 @@ class QtJarvisWindow(QMainWindow):
         split.setChildrenCollapsible(False)
         split.setHandleWidth(6)
 
+        # The file tree lives in the left sidebar (Code mode). This pane
+        # only points there; there is no second tree.
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(6)
-
-        search_row = QWidget()
-        search_layout = QHBoxLayout(search_row)
-        search_layout.setContentsMargins(0, 0, 0, 0)
-        self.code_search = QLineEdit()
-        self.code_search.setObjectName("contextSearch")
-        self.code_search.setPlaceholderText("Search files…")
-        self.code_search.setClearButtonEnabled(True)
-        self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
-        search_layout.addWidget(self.code_search, 1)
-        left_layout.addWidget(search_row)
-
-        self.file_tree = QTreeWidget()
-        self.file_tree.setObjectName("fileTree")
-        self.file_tree.setHeaderHidden(True)
-        self.file_tree.setAlternatingRowColors(True)
-        self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
-        self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
-        left_layout.addWidget(self.file_tree, 1)
+        hint = QLabel("Files are in the sidebar.\nPick a file there to open it here.")
+        hint.setAlignment(Qt.AlignCenter)
+        hint.setWordWrap(True)
+        hint.setFont(self.fonts["small"])
+        hint.setStyleSheet(f"color:{self.colors['muted']};")
+        left_layout.addWidget(hint, 1)
         split.addWidget(left)
 
         right = QWidget()
@@ -3673,11 +3911,35 @@ class QtJarvisWindow(QMainWindow):
             pass
         root.setExpanded(True)
         self.file_tree.blockSignals(False)
+        self._highlight_active_tree_item()
         if hasattr(self, "code_status"):
             self.code_status.setText(
                 f"Files under {root_path}"
                 + (f" · filter: {query}" if query else "")
             )
+
+    def _highlight_active_tree_item(self):
+        if not hasattr(self, "file_tree"):
+            return
+        active = getattr(self, "_code_active", None)
+        if not active:
+            return
+        stack = []
+        root = self.file_tree.topLevelItem(0)
+        if root is not None:
+            stack.append(root)
+        while stack:
+            item = stack.pop()
+            if str(item.data(0, Qt.UserRole)) == str(active):
+                self.file_tree.setCurrentItem(item)
+                parent = item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                item.setExpanded(True)
+                return
+            for i in range(item.childCount()):
+                stack.append(item.child(i))
 
     def _fill_tree(self, parent, folder, query, depth):
         if depth > 4:
@@ -3834,6 +4096,7 @@ class QtJarvisWindow(QMainWindow):
         self._code_open.append(key)
         self.code_tabs.setCurrentIndex(index)
         self._code_active = key
+        self._refresh_sidebar_open_files()
         self._set_activity(f"Opened {target.name}")
 
     def _code_editor_changed(self, path):
@@ -3855,6 +4118,7 @@ class QtJarvisWindow(QMainWindow):
         if index < 0 or index >= len(self._code_open):
             return
         self._code_active = self._code_open[index]
+        self._refresh_sidebar_open_files()
 
     def _code_close_tab(self, index):
         if index < 0 or index >= len(self._code_open):
@@ -3878,6 +4142,7 @@ class QtJarvisWindow(QMainWindow):
             widget.deleteLater()
         if self._code_active == path:
             self._code_active = self._code_open[0] if self._code_open else None
+        self._refresh_sidebar_open_files()
 
     def _code_save_active(self):
         if not self._code_active:

@@ -620,6 +620,8 @@ class JARVIS:
 
         if Settings.LANGUAGE_AUTO_DETECT:
             self.language = detection.language
+        else:
+            self.language = default_language()
 
         # The system message is rebuilt for the new reply language; the
         # earlier messages stay exactly as they were.

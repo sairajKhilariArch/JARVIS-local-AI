@@ -779,30 +779,25 @@ QCheckBox::indicator:checked {
 QCheckBox#switch {
     spacing: 0px;
 }
+QCheckBox#switch {
+    background: transparent;
+    border: none;
+    spacing: 0px;
+}
 QCheckBox#switch::indicator {
-    width: 38px;
-    height: 20px;
-    border-radius: 10px;
-    border: 1px solid $border;
-    background: $secondary;
+    width: 0px;
+    height: 0px;
+    border: none;
+    background: transparent;
 }
-QCheckBox#switch::indicator:unchecked {
-    background: $secondary;
-    border: 1px solid $border;
+QCheckBox#switch:hover {
+    background: transparent;
 }
-QCheckBox#switch::indicator:checked {
-    background: $success;
-    border: 1px solid $success;
+QCheckBox#switch:focus {
+    outline: none;
 }
-QCheckBox#switch::indicator:hover {
-    border: 2px solid $info;
-}
-QCheckBox#switch::indicator:focus {
-    border: 2px solid $focus;
-}
-QCheckBox#switch::indicator:disabled {
-    background: $panel;
-    border: 1px solid $border_soft;
+QCheckBox#switch:disabled {
+    background: transparent;
 }
 QLabel#switchState {
     color: $muted;

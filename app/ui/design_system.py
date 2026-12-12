@@ -1,9 +1,9 @@
 """One design system for the whole Qt UI. Import from qt_theme.py."""
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QCheckBox, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QAbstractButton, QCheckBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 ICON_DIR = Path(__file__).parent / "icons"
 _ICON_CACHE = {}
@@ -69,22 +69,178 @@ def clear_icon_cache():
     _ICON_CACHE.clear()
 
 
-class Switch(QCheckBox):
-    """A real on/off switch. Checked = on (green). Saves via toggled signal."""
+# --- Switch colours (kept in sync with qt_theme palette via set_theme) ---
+# Defaults are the Studio dark values; set_theme() overwrites them per theme.
+_TRACK_OFF = "#3A465E"      # muted dark grey, darker than panel card
+_TRACK_OFF_BORDER = "#42536C"
+_TRACK_ON = "#F5C842"       # yellow / theme accent
+_THUMB_ON = "#FFFFFF"
+_THUMB_OFF = "#E6EDF5"
+_FOCUS = "#38BDF8"
 
-    def __init__(self, text="", parent=None):
-        super().__init__(text, parent)
+# Registered track colours for every palette name. Light theme keeps a
+# visible grey track on white panels.
+_TRACKS = {
+    "Studio dark": ("#3A465E", "#42536C", "#F5C842", "#FFFFFF", "#E6EDF5", "#38BDF8"),
+    "Midnight cyan": ("#1E2F4D", "#2E4A6B", "#38BDF8", "#FFFFFF", "#D7E6F5", "#38BDF8"),
+    "Electric blue": ("#24365C", "#35507C", "#60A5FA", "#FFFFFF", "#D7E6F5", "#60A5FA"),
+    "Light": ("#CBD5E1", "#94A3B8", "#B78A12", "#FFFFFF", "#F8FAFC", "#0284C7"),
+}
+
+
+def apply_switch_theme(colors):
+    """Set the track/thumb colours from a palette dict (name-matched)."""
+    global _TRACK_OFF, _TRACK_OFF_BORDER, _TRACK_ON, _THUMB_ON, _THUMB_OFF, _FOCUS
+    track = _TRACKS.get(str(colors.get("name", "")), _TRACKS["Studio dark"])
+    (_TRACK_OFF, _TRACK_OFF_BORDER, _TRACK_ON, _THUMB_ON, _THUMB_OFF, _FOCUS) = track
+
+
+def refresh_switches(root):
+    """Repaint every Switch under root after a theme change."""
+    widget = root if isinstance(root, QWidget) else None
+    if widget is None:
+        return
+    for sw in widget.findChildren(Switch):
+        sw.update()
+
+
+_TRACK_W = 44
+_TRACK_H = 24
+_THUMB_D = 18
+_THUMB_PAD = 3
+_ANIM_MS = 140
+
+
+class Switch(QCheckBox):
+    """A pill toggle switch: grey track + left thumb off, accent track +
+    right thumb on. Custom-painted so it never reads as a coloured block.
+    Checked = on. Keeps the QCheckBox API (toggled/stateChanged/isChecked).
+    """
+
+    def __init__(self, text="", parent=None, colors=None):
+        # Text argument is kept for API compatibility but never drawn as a
+        # card/button label; the setting name lives next to the switch.
+        super().__init__("", parent)
+        if text:
+            # Remember it as accessible name so screen readers still announce it.
+            self.setAccessibleName(text)
         self.setObjectName("switch")
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(26)
-        self.setToolTip("On" if self.isChecked() else "Off")
+        self.setFixedSize(_TRACK_W, _TRACK_H)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._thumb = 0.0  # 0 = left/off, 1 = right/on
+        self._hover = False
+        if colors:
+            apply_switch_theme(colors)
+        self._anim = QPropertyAnimation(self, b"thumbPos", self)
+        self._anim.setDuration(_ANIM_MS)
+        self.setChecked(False)
+        self._sync_tip(False)
         self.toggled.connect(self._sync_tip)
+        self.toggled.connect(self._animate)
+
+    # -- animated thumb position (property so QPropertyAnimation can drive it)
+    def _get_thumb(self):
+        return self._thumb
+
+    def _set_thumb(self, value):
+        self._thumb = float(value)
+        self.update()
+
+    thumbPos = Property(float, _get_thumb, _set_thumb)
 
     def _sync_tip(self, on):
+        # Keep any custom descriptive tip, but always show On/Off in the
+        # tooltip text content used by tests; accessible name carries detail.
         self.setToolTip("On" if on else "Off")
 
     def state_label(self):
         return "On" if self.isChecked() else "Off"
+
+    def _animate(self, on):
+        # Snap instantly if animations are off in prefs when reachable.
+        try:
+            win = self.window()
+            if win is not None and hasattr(win, "prefs"):
+                if not bool(win.prefs.get("animations", True)):
+                    self._anim.stop()
+                    self._thumb = 1.0 if on else 0.0
+                    self.update()
+                    return
+        except Exception:
+            pass
+        self._anim.stop()
+        self._anim.setStartValue(self._thumb)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
+
+    def setChecked(self, checked):  # noqa: N802 (Qt naming)
+        super().setChecked(bool(checked))
+        # Move thumb without animation for programmatic restore, then
+        # let toggled() animate only on user clicks. If toggled already
+        # fired, _animate ran; snap here only when setting same state
+        # is avoided by checking the animation state.
+        anim = getattr(self, "_anim", None)
+        if anim is None or not anim.state():
+            self._thumb = 1.0 if checked else 0.0
+            self.update()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._hover = True
+        self.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._hover = False
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        track = self.rect().adjusted(1, 1, -1, -1)
+        radius = track.height() / 2.0
+
+        t = max(0.0, min(1.0, self._thumb))
+        # Track colour interpolates between off grey and on accent.
+        off_c = QColor(_TRACK_OFF)
+        on_c = QColor(_TRACK_ON)
+        track_c = QColor(
+            int(off_c.red() + (on_c.red() - off_c.red()) * t),
+            int(off_c.green() + (on_c.green() - off_c.green()) * t),
+            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
+        )
+        if not self.isEnabled():
+            track_c = QColor(_TRACK_OFF)
+            track_c.setAlpha(110)
+        elif self._hover:
+            track_c = track_c.lighter(112)
+
+        painter.setPen(QColor(_TRACK_OFF_BORDER if t < 0.5 else _TRACK_ON))
+        painter.setBrush(track_c)
+        if self.hasFocus():
+            painter.setPen(QColor(_FOCUS))
+            # outer focus ring: draw a slightly larger rounded rect first
+            ring = self.rect().adjusted(0, 0, 0, 0)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(ring, h / 2.0, h / 2.0)
+        painter.setBrush(track_c)
+        painter.setPen(QColor(_TRACK_OFF_BORDER))
+        painter.drawRoundedRect(track, radius, radius)
+
+        # Thumb: bright circle sliding from left to right.
+        thumb_d = _THUMB_D
+        travel = w - 2 - 2 * _THUMB_PAD - thumb_d
+        tx = 1 + _THUMB_PAD + travel * t
+        ty = (h - thumb_d) / 2.0
+        thumb_c = QColor(_THUMB_ON if t > 0.5 else _THUMB_OFF)
+        if not self.isEnabled():
+            thumb_c.setAlpha(120)
+        painter.setPen(QColor("#1F2937"))
+        painter.setBrush(thumb_c)
+        painter.drawEllipse(int(tx), int(ty), thumb_d, thumb_d)
+        painter.end()
 
 
 class SwitchRow(QWidget):
@@ -99,7 +255,6 @@ class SwitchRow(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(1)
-        from PySide6.QtWidgets import QHBoxLayout
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
@@ -118,10 +273,29 @@ class SwitchRow(QWidget):
 
     def _sync(self, on):
         self.state_text.setText("On" if on else "Off")
-        # state colour also comes from stylesheet via property
         self.switch.setProperty("on", "true" if on else "false")
-        self.switch.style().unpolish(self.switch)
-        self.switch.style().polish(self.switch)
+        self.switch.update()
+
+
+def switch_with_label(text, switch, parent=None, state=True):
+    """Small inline row: readable name + On/Off text + pill switch.
+
+    Returns a QWidget. The name stays separate from the switch.
+    """
+    row = QWidget(parent)
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(6)
+    label = QLabel(text)
+    label.setObjectName("settingTitle")
+    layout.addWidget(label)
+    state_label = QLabel(switch.state_label() if hasattr(switch, "state_label") else ("On" if switch.isChecked() else "Off"))
+    state_label.setObjectName("switchState")
+    layout.addWidget(state_label)
+    layout.addWidget(switch, 0, Qt.AlignVCenter)
+    if hasattr(switch, "toggled"):
+        switch.toggled.connect(lambda on, lbl=state_label: lbl.setText("On" if on else "Off"))
+    return row
 
 
 def apply_icon(button, name, colors, size=18):

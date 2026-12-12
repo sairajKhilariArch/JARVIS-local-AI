@@ -1,7 +1,7 @@
 """
 PySide6 settings dialog for JARVIS.
 
-Six pages: General, AI, Voice, Computer, Access and About. The Access page
+Six pages: General, AI, Voice & Responses, Computer, Access and About. The Access page
 lists the persistent folder grants, toggles read/modify access, and lets the
 user add, repoint or remove a folder. Values come from the same Preferences
 and FolderAccessStore objects used by the main window.
@@ -58,7 +58,7 @@ LANGUAGES = {
 PAGES = (
     ("general", "General", "settings"),
     ("ai", "AI Models", "bot"),
-    ("voice", "Voice", "mic"),
+    ("voice", "Voice & Responses", "mic"),
     ("computer", "Computer", "monitor"),
     ("access", "Access", "shield-check"),
     ("about", "About", "info"),
@@ -159,7 +159,7 @@ class QtSettingsDialog(QDialog):
         page_builders = (
             ("general", "General", "Appearance, language and startup.", self._build_general),
             ("ai", "AI", "The local model and its connection.", self._build_ai),
-            ("voice", "Voice", "Microphone, speech and wake word.", self._build_voice),
+            ("voice", "Voice & Responses", "Voices, spoken replies and reply language.", self._build_voice),
             (
                 "computer",
                 "Computer",
@@ -325,6 +325,108 @@ class QtSettingsDialog(QDialog):
         else:
             self._row(parent, label, description, checkbox)
 
+    def _voice_label(self, voice_id, info):
+        name = info.get("name") or info.get("label") or voice_id
+        gender = str(info.get("gender") or "").strip()
+        suffix = f" \u00b7 {gender}" if gender else ""
+        default = " \u00b7 Default" if info.get("default") else ""
+        return f"{name}{suffix}{default}"
+
+    def _response_code(self):
+        stored = self.app.prefs.get("language")
+        if stored in LANGUAGES:
+            return stored
+        if Settings.LANGUAGE_AUTO_DETECT:
+            return "auto"
+        code = str(Settings.DEFAULT_REPLY_LANGUAGE or "en").lower()
+        return code if code in LANGUAGES else "auto"
+
+    def _set_response_language(self, code):
+        self.app.prefs.set("language", code)
+        Settings.LANGUAGE_AUTO_DETECT = code == "auto"
+        if code != "auto":
+            Settings.DEFAULT_REPLY_LANGUAGE = code
+        # Apply to the live assistant now, not only after restart. The
+        # next message already uses this. When fixed, set it at once so
+        # service.language() (spoken replies) matches text replies.
+        try:
+            service = getattr(self.app, "service", None)
+            assistant = getattr(service, "assistant", None) if service else None
+            if assistant is not None and code != "auto":
+                assistant.language = code
+        except Exception:
+            pass
+        try:
+            voice = getattr(self.app, "voice", None)
+            speaker = getattr(voice, "_speaker", None) if voice else None
+            registry = getattr(speaker, "registry", None) if speaker else None
+            if registry is not None and code != "auto":
+                registry.default_language = code
+        except Exception:
+            pass
+        if hasattr(self, "response_language_box"):
+            box = self.response_language_box
+            box.blockSignals(True)
+            box.setCurrentText(LANGUAGES.get(code, LANGUAGES["auto"]))
+            box.blockSignals(False)
+        if hasattr(self, "language_box"):
+            box = self.language_box
+            box.blockSignals(True)
+            box.setCurrentText(LANGUAGES.get(code, LANGUAGES["auto"]))
+            box.blockSignals(False)
+        self._refresh_voice_labels()
+
+    def _refresh_voice_warning(self):
+        if not hasattr(self, "voice_warning_label"):
+            return
+        code = self._response_code()
+        picked = None
+        for lang, box in getattr(self, "voice_boxes", {}).items():
+            if box.currentIndex() >= 0:
+                picked = (lang, box.itemData(box.currentIndex()))
+        if code == "auto":
+            self.voice_warning_label.setText(
+                "Automatic: JARVIS uses the voice for the language of each reply."
+            )
+            self.voice_warning_label.setStyleSheet(
+                f"color:{self.colors.get('muted', '')};"
+            )
+            return
+        # compatible installed voices for this response language
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+        good = []
+        for voice_id, info in catalog.items():
+            if info.get("language") != code:
+                continue
+            if Path(info.get("path", "")).is_file():
+                good.append(self._voice_label(voice_id, info))
+        if not good:
+            self.voice_warning_label.setText(
+                "No voice is installed for this response language. "
+                "Download one below, or pick another response language."
+            )
+            self.voice_warning_label.setStyleSheet(
+                f"color:{self.colors.get('error', '#EF4444')};"
+            )
+            return
+        selected = (self.voice_boxes.get(code) if code in getattr(self, "voice_boxes", {}) else None)
+        selected_id = selected.itemData(selected.currentIndex()) if selected is not None and selected.currentIndex() >= 0 else None
+        if selected_id and catalog.get(selected_id, {}).get("language") == code:
+            self.voice_warning_label.setText(
+                f"Selected voice is ready for {LANGUAGES[code]}."
+            )
+            self.voice_warning_label.setStyleSheet(
+                f"color:{self.colors.get('success', '#22C55E')};"
+            )
+        else:
+            self.voice_warning_label.setText(
+                "This voice does not match the response language. "
+                "Use one of these: " + "; ".join(good) + "."
+            )
+            self.voice_warning_label.setStyleSheet(
+                f"color:{self.colors.get('warning', '#F59E0B')};"
+            )
+
     def _combo(self, parent, values, current, command, width=260):
         box = QComboBox()
         box.addItems(values)
@@ -370,31 +472,16 @@ class QtSettingsDialog(QDialog):
             self.animation_var,
         )
 
-        layout_page = self._section(
-            layout,
-            "Language",
-            "JARVIS can answer in English, Hindi or Marathi.",
+        # Response language lives in Voice & Responses. Keep this combo
+        # hidden for compatibility; it is synced by _set_response_language.
+        self.language_box = QComboBox()
+        self.language_box.addItems(list(LANGUAGES.values()))
+        self.language_box.setCurrentText(
+            LANGUAGES.get(self._response_code(), LANGUAGES["auto"])
         )
-
-        stored = self.app.prefs.get("language")
-        if stored is None:
-            label = (
-                LANGUAGES["auto"]
-                if Settings.LANGUAGE_AUTO_DETECT
-                else LANGUAGES.get(
-                    Settings.DEFAULT_REPLY_LANGUAGE, LANGUAGES["auto"]
-                )
-            )
-        else:
-            label = LANGUAGES.get(stored, LANGUAGES["auto"])
-
-        self.language_box = self._combo(
-            layout_page,
-            list(LANGUAGES.values()),
-            label,
-            self._language_changed,
-            width=360,
-        )
+        self.language_box.currentTextChanged.connect(self._language_changed)
+        self.language_box.setVisible(False)
+        layout.addWidget(self.language_box)
 
         layout_page = self._section(
             layout,
@@ -530,9 +617,9 @@ class QtSettingsDialog(QDialog):
     def _build_voice(self, layout):
         page = self._section(
             layout,
-            "Voice",
-            "Speak to JARVIS and hear its answers. Speech runs on this "
-            "computer.",
+            "Voice & Responses",
+            "Speech runs on this computer. Text chat and spoken replies "
+            "use the same response language.",
         )
 
         try:
@@ -564,8 +651,9 @@ class QtSettingsDialog(QDialog):
 
         page = self._section(
             layout,
-            "Output",
-            "Choose when JARVIS speaks its answers.",
+            "Output Voice",
+            "Choose the voice JARVIS uses for spoken replies. Only voices "
+            "with a downloaded file can be picked.",
         )
 
         row = self._row(
@@ -580,30 +668,26 @@ class QtSettingsDialog(QDialog):
         row.layout().addWidget(self.mode_box, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.voice_boxes = {}
+        self.voice_preview_buttons = {}
+
+        catalog = getattr(Settings, "PIPER_VOICES", {})
 
         for code, name in (("en", "English"), ("hi", "Hindi"), ("mr", "Marathi")):
             row = self._row(
                 page,
                 f"{name} voice",
-                "Pick a voice. Only downloaded voices can be picked.",
+                "Name and gender show when the catalog knows them.",
             )
             box = QComboBox()
-            box.setMinimumWidth(360)
-
-            catalog = getattr(Settings, "PIPER_VOICES", {})
+            box.setMinimumWidth(300)
             picked = Settings.PIPER_VOICE_CHOICES.get(code)
 
             for voice_id, info in catalog.items():
                 if info.get("language") != code:
                     continue
-
-                path = Path(info.get("path", ""))
-
-                if not path.is_file():
+                if not Path(info.get("path", "")).is_file():
                     continue
-
-                box.addItem(info.get("label", voice_id), voice_id)
-
+                box.addItem(self._voice_label(voice_id, info), voice_id)
                 if voice_id == picked:
                     box.setCurrentIndex(box.count() - 1)
 
@@ -616,6 +700,75 @@ class QtSettingsDialog(QDialog):
             )
             row.layout().addWidget(box, 0, Qt.AlignmentFlag.AlignLeft)
             self.voice_boxes[code] = box
+
+            preview = QPushButton("Preview Voice")
+            preview.setObjectName("secondary")
+            preview.setEnabled(box.isEnabled())
+            preview.clicked.connect(
+                lambda _checked=False, c=code: self._preview_voice(c)
+            )
+            row.layout().addWidget(
+                preview, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.voice_preview_buttons[code] = preview
+
+        self.voice_selected_label = QLabel("")
+        self.voice_selected_label.setWordWrap(True)
+        self.voice_selected_label.setFont(self.fonts["small"])
+        page.addWidget(self.voice_selected_label)
+
+        self.voice_warning_label = QLabel("")
+        self.voice_warning_label.setWordWrap(True)
+        self.voice_warning_label.setFont(self.fonts["small"])
+        page.addWidget(self.voice_warning_label)
+
+        hint = QLabel(
+            "Add a voice: download a Piper voice to models/piper, for "
+            "example en_US-lessac-medium.onnx and its .onnx.json file. "
+            "Then reopen Settings. Source: "
+            + str(getattr(Settings, "PIPER_VOICE_SOURCE", ""))
+        )
+        hint.setWordWrap(True)
+        hint.setFont(self.fonts["tiny"])
+        hint.setStyleSheet(f"color:{self.colors['muted']};")
+        page.addWidget(hint)
+
+        copy_cmd = QPushButton("Copy download command")
+        copy_cmd.setObjectName("secondary")
+        copy_cmd.setToolTip("Copies a curl command for the selected voice.")
+        copy_cmd.clicked.connect(self._copy_download_command)
+        page.addWidget(copy_cmd)
+
+        page = self._section(
+            layout,
+            "Response Language",
+            "This controls both text in chat and spoken replies. It does "
+            "not change the language you speak or type.",
+        )
+
+        row = self._row(
+            page,
+            "JARVIS Response Language",
+            "Automatic follows your message. A fixed choice always wins.",
+        )
+        self.response_language_box = QComboBox()
+        self.response_language_box.setMinimumWidth(300)
+        self.response_language_box.addItems(list(LANGUAGES.values()))
+        self.response_language_box.setCurrentText(
+            LANGUAGES.get(self._response_code(), LANGUAGES["auto"])
+        )
+        self.response_language_box.currentTextChanged.connect(
+            self._response_language_changed
+        )
+        row.layout().addWidget(
+            self.response_language_box, 0, Qt.AlignmentFlag.AlignLeft
+        )
+
+        self.response_language_label = QLabel("")
+        self.response_language_label.setWordWrap(True)
+        self.response_language_label.setFont(self.fonts["small"])
+        page.addWidget(self.response_language_label)
+        self._refresh_voice_labels()
         self.wake_var = Switch("Listen for “Hey Jarvis”")
         self.wake_var.setChecked(bool(self.app.prefs.get("wake_word")))
         self.wake_var.toggled.connect(self._wake_changed)
@@ -777,7 +930,9 @@ class QtSettingsDialog(QDialog):
         self.access_read_var.setChecked(True)
         self.access_modify_var = Switch("Change files (create, write, rename, move, copy)")
         self.access_modify_var.setChecked(True)
+        options_layout.addWidget(QLabel("Read files (list, open, search)"))
         options_layout.addWidget(self.access_read_var)
+        options_layout.addWidget(QLabel("Change files (create, write, rename, move, copy)"))
         options_layout.addWidget(self.access_modify_var)
         add_section.addWidget(options)
 
@@ -1087,12 +1242,7 @@ class QtSettingsDialog(QDialog):
             if value == text:
                 code = key
                 break
-
-        self.app.prefs.set("language", code)
-        Settings.LANGUAGE_AUTO_DETECT = code == "auto"
-
-        if code != "auto":
-            Settings.DEFAULT_REPLY_LANGUAGE = code
+        self._set_response_language(code)
 
     def _sidebar_changed(self):
         wanted = bool(self.sidebar_var.isChecked())
@@ -1295,6 +1445,127 @@ class QtSettingsDialog(QDialog):
         if executor is not None:
             executor.confirm_destructive = value
 
+    def _refresh_voice_labels(self):
+        code = self._response_code()
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+        if hasattr(self, "voice_selected_label"):
+            if code == "auto":
+                self.voice_selected_label.setText(
+                    "Selected: Automatic voice per reply language."
+                )
+            else:
+                box = getattr(self, "voice_boxes", {}).get(code)
+                voice_id = None
+                if box is not None and box.currentIndex() >= 0:
+                    voice_id = box.itemData(box.currentIndex())
+                info = catalog.get(voice_id or "", {})
+                label = self._voice_label(voice_id or "", info) if voice_id else "none"
+                self.voice_selected_label.setText(
+                    f"Selected voice: {label} ({LANGUAGES.get(code, code)})."
+                )
+        if hasattr(self, "response_language_label"):
+            if code == "auto":
+                self.response_language_label.setText(
+                    "Active: Automatic. JARVIS follows your message language "
+                    "for text and voice."
+                )
+            else:
+                self.response_language_label.setText(
+                    f"Active: {LANGUAGES[code]}. JARVIS replies in "
+                    f"{LANGUAGES[code]} for text and voice."
+                )
+        self._refresh_voice_warning()
+
+    def _response_language_changed(self, text):
+        code = "auto"
+        for key, value in LANGUAGES.items():
+            if value == text:
+                code = key
+                break
+        self._set_response_language(code)
+        self._refresh_voice_labels()
+
+    def _preview_voice(self, code):
+        box = getattr(self, "voice_boxes", {}).get(code)
+        if box is None or box.currentIndex() < 0:
+            return
+        voice_id = box.itemData(box.currentIndex())
+        if not voice_id:
+            return
+        voice = getattr(self.app, "voice", None)
+        if voice is None:
+            return
+        # Pause continuous listening while the sample plays.
+        loop = getattr(self.app, "voice_loop", None)
+        paused = False
+        if loop is not None and getattr(loop, "running", False):
+            try:
+                loop.pause()
+                paused = True
+            except Exception:
+                pass
+        try:
+            if hasattr(voice, "preview_voice"):
+                result = voice.preview_voice(code, voice_id)
+                # VoiceService returns (result, done); FakeVoice may return bool.
+                if isinstance(result, tuple):
+                    ok_holder, done = result
+                    if done is not None:
+                        done.wait(30)
+                    ok = bool(ok_holder.get("ok")) if isinstance(ok_holder, dict) else bool(ok_holder)
+                else:
+                    ok = bool(result)
+            elif hasattr(voice, "speak"):
+                ok = bool(voice.speak("This is a voice preview.", language=code))
+            else:
+                ok = False
+        finally:
+            if paused:
+                try:
+                    loop.after_reply()
+                except Exception:
+                    pass
+        if not ok:
+            try:
+                self.app._set_activity("Voice preview did not play. Check the voice file.")
+            except Exception:
+                pass
+
+    def _copy_download_command(self):
+        from PySide6.QtWidgets import QApplication
+
+        code = self._response_code()
+        if code == "auto":
+            boxes = getattr(self, "voice_boxes", {})
+            code = "en"
+            for lang in ("en", "hi", "mr"):
+                if lang in boxes and boxes[lang].isEnabled():
+                    code = lang
+                    break
+        box = getattr(self, "voice_boxes", {}).get(code)
+        voice_id = None
+        if box is not None and box.currentIndex() >= 0:
+            voice_id = box.itemData(box.currentIndex())
+        catalog = getattr(Settings, "PIPER_VOICES", {})
+        info = catalog.get(voice_id or "", {})
+        path = Path(info.get("path", "")) if voice_id else None
+        if path is None or not str(path):
+            return
+        stem = path.name
+        if stem.endswith(".onnx"):
+            stem = stem[:-5]
+        # Piper catalog layout: <lang>/<locale>/<name>/<quality>/<file>
+        parts = stem.split("-")
+        locale = parts[0] if parts else "en_US"
+        voice_name = "-".join(parts[1:]) if len(parts) > 1 else stem
+        lang_dir = locale.split("_")[0]
+        base = (
+            "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+            f"{lang_dir}/{locale}/{voice_name}/medium/{stem}.onnx"
+        )
+        cmd = f'curl -L -o "models/piper/{stem}.onnx" "{base}"'
+        QApplication.clipboard().setText(cmd)
+
     def _voice_changed(self, code):
         box = self.voice_boxes.get(code)
 
@@ -1315,6 +1586,7 @@ class QtSettingsDialog(QDialog):
 
         if not changed:
             self.app._set_activity("Voice saved. It applies on next start.")
+        self._refresh_voice_labels()
     def test_voice(self):
         if self.app.voice_loop.running:
             self.app.voice_loop.pause()

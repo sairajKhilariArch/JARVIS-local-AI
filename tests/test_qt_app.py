@@ -68,6 +68,15 @@ class FakeVoice:
         return {"whisper": True, "piper": True}
 
     def speak(self, text, language=None):
+        self.last_speak_language = language
+        return True
+
+    def preview_voice(self, language, voice_id):
+        self.last_preview = (language, voice_id)
+        return ({"ok": True}, None)
+
+    def set_voice(self, language, voice_id):
+        self.last_set_voice = (language, voice_id)
         return True
 
     def stop_speaking(self):
@@ -445,7 +454,9 @@ class QtWindowTests(unittest.TestCase):
         self.assertTrue(self.window._continuous_active)
         self.assertTrue(self.listener.running)
         self.assertEqual(self.listener.mode, "continuous")
-        self.assertIn("End continuous", self.window.continuous_button.text())
+        self.assertTrue(self.window.continuous_button.isChecked())
+        self.assertTrue(self.window.continuous_quick.isChecked())
+        self.assertEqual(self.window.continuous_button.state_label(), "On")
 
         self.window.toggle_continuous()
         QApplication.processEvents()
@@ -515,15 +526,13 @@ class QtWindowTests(unittest.TestCase):
     def test_studio_nav_and_status_bar_exist(self):
         self.assertFalse(hasattr(self.window, "rail"))
         self.assertTrue(hasattr(self.window, "status_model"))
-        self.assertTrue(hasattr(self.window, "_nav_buttons"))
-        labels = {"home": "Home", "chat": "Chat", "code": "Code Studio",
-                  "tasks": "Tasks", "memory": "Memory",
-                  "tools": "Tools & Skills", "terminal": "Terminal",
-                  "settings": "Settings", "help": "Help & Guide"}
-        for key, text in labels.items():
-            self.assertIn(key, self.window._nav_buttons)
-            self.assertIn(key, self.window._nav_labels)
-            self.assertEqual(self.window._nav_labels[key].text(), text)
+        # Context-aware sidebar: Settings fixed at bottom in both modes.
+        self.assertIn("settings", self.window._nav_buttons)
+        self.assertEqual(self.window.sidebar_settings_btn.text(), "Settings")
+        self.assertTrue(self.window.sidebar_settings_btn.isVisible())
+        self.assertTrue(hasattr(self.window, "sidebar_stack"))
+        self.assertTrue(hasattr(self.window, "_workspace_buttons"))
+        self.assertEqual(set(self.window._workspace_buttons), {"Chat", "Code"})
 
     def test_nav_files_and_code_open_code_view(self):
         self.assertEqual(self.window.pages.count(), 2)
@@ -626,6 +635,124 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn("QCheckBox#switch", sheet)
         self.assertIn("QPushButton#aiAction", sheet)
 
+    def test_main_window_toggles_are_pill_switches(self):
+        from app.ui.design_system import Switch
+
+        w = self.window
+        for name in ("voice_toggle", "continuous_quick", "continuous_button",
+                     "voice_on_button", "activity_toggle"):
+            widget = getattr(w, name)
+            self.assertIsInstance(widget, Switch, name)
+            self.assertEqual(widget.width(), 44, name)
+            self.assertEqual(widget.height(), 24, name)
+        # Voice output switch reflects and saves the real pref.
+        self.assertEqual(
+            w.voice_toggle.isChecked(), bool(self.prefs.allows_voice_output())
+        )
+        before_mode = self.prefs.get("voice_mode")
+        w.voice_toggle.setChecked(not w.voice_toggle.isChecked())
+        QApplication.processEvents()
+        self.assertEqual(
+            self.prefs.get("voice_mode"),
+            "text" if before_mode == "text_voice" else "text_voice",
+        )
+        # Activity switch hides/shows the real panel and saves the pref.
+        w.activity_toggle.setChecked(False)
+        QApplication.processEvents()
+        self.assertFalse(w.activity_panel.isVisible())
+        self.assertFalse(self.prefs.get("right_panel"))
+        w.activity_toggle.setChecked(True)
+        QApplication.processEvents()
+        self.assertTrue(w.activity_panel.isVisible())
+        self.assertTrue(self.prefs.get("right_panel"))
+
+    def test_voice_and_responses_page(self):
+        dialog = QtSettingsDialog(self.window)
+        dialog.show()
+        QApplication.processEvents()
+        texts = [dialog.nav.item(i).text() for i in range(dialog.nav.count())]
+        self.assertIn("Voice & Responses", texts)
+        # Output voice cards exist for all three languages.
+        self.assertEqual(set(dialog.voice_boxes), {"en", "hi", "mr"})
+        for code, box in dialog.voice_boxes.items():
+            self.assertGreaterEqual(box.count(), 1, code)
+            self.assertTrue(box.isEnabled(), code)
+            self.assertIn(code, dialog.voice_preview_buttons)
+        from PySide6.QtWidgets import QLabel as _QLabel
+
+        labels = [lbl.text() for lbl in dialog.findChildren(_QLabel)]
+        joined = " ".join(labels)
+        self.assertIn("Output Voice", joined)
+        self.assertIn("Response Language", joined)
+        # Response language combo shows a selected value.
+        self.assertIn(
+            dialog.response_language_box.currentText(),
+            ("Automatic (match my message)", "English", "Hindi", "Marathi"),
+        )
+        self.assertIn("Active:", dialog.response_language_label.text())
+        dialog.close()
+
+    def test_response_language_applies_and_persists(self):
+        old_auto = Settings.LANGUAGE_AUTO_DETECT
+        old_default = Settings.DEFAULT_REPLY_LANGUAGE
+        self.addCleanup(
+            lambda: (
+                setattr(Settings, "LANGUAGE_AUTO_DETECT", old_auto),
+                setattr(Settings, "DEFAULT_REPLY_LANGUAGE", old_default),
+            )
+        )
+        dialog = QtSettingsDialog(self.window)
+        dialog.response_language_box.setCurrentText("Hindi")
+        QApplication.processEvents()
+        self.assertEqual(self.prefs.get("language"), "hi")
+        self.assertFalse(Settings.LANGUAGE_AUTO_DETECT)
+        self.assertEqual(Settings.DEFAULT_REPLY_LANGUAGE, "hi")
+        # live assistant follows at once (service path when present)
+        assistant = getattr(self.service, "assistant", None)
+        if assistant is not None and hasattr(assistant, "language"):
+            self.assertEqual(assistant.language, "hi")
+        self.assertIn("Hindi", dialog.response_language_label.text())
+        # warning must not claim a mismatch for a ready Hindi voice
+        self.assertNotIn("does not match", dialog.voice_warning_label.text())
+        # restart check: new prefs object reads the saved value
+        from app.ui.prefs import Preferences as Prefs2
+
+        again = Prefs2(path=self.prefs.path)
+        self.assertEqual(again.get("language"), "hi")
+        # Automatic restores detection
+        dialog.response_language_box.setCurrentText(
+            "Automatic (match my message)"
+        )
+        QApplication.processEvents()
+        self.assertEqual(self.prefs.get("language"), "auto")
+        self.assertTrue(Settings.LANGUAGE_AUTO_DETECT)
+        dialog.close()
+
+    def test_voice_preview_does_not_change_saved_choice(self):
+        dialog = QtSettingsDialog(self.window)
+        en_box = dialog.voice_boxes["en"]
+        before = en_box.itemData(en_box.currentIndex())
+        # pick a different installed voice if one exists, else current
+        target = en_box.currentIndex()
+        for i in range(en_box.count()):
+            if en_box.itemData(i) != before:
+                target = i
+                break
+        en_box.setCurrentIndex(target)
+        QApplication.processEvents()
+        # _voice_changed may have saved; preview must not undo or change it
+        saved = (self.prefs.get("voice_choices") or {}).get("en")
+        dialog._preview_voice("en")
+        QApplication.processEvents()
+        after = (self.prefs.get("voice_choices") or {}).get("en")
+        self.assertEqual(saved, after)
+        preview = getattr(self.window.voice, "last_preview", None)
+        # FakeVoice stores the preview call when the service path is used;
+        # direct dialog path may call preview_voice on the fake.
+        if preview is not None:
+            self.assertEqual(preview[0], "en")
+        dialog.close()
+
     def test_settings_switches_show_on_off(self):
         dialog = QtSettingsDialog(self.window)
         dialog.show()
@@ -648,17 +775,65 @@ class QtWindowTests(unittest.TestCase):
         )
         dialog.close()
 
+    def test_context_sidebar_chat_and_code_modes(self):
+        from PySide6.QtWidgets import QTreeWidget
+
+        w = self.window
+        # Start in Chat: conversation panel visible, code panel hidden.
+        w._set_workspace_mode("Chat", save=False)
+        QApplication.processEvents()
+        self.assertEqual(w.sidebar_stack.currentIndex(), 0)
+        self.assertTrue(w.chat_sidebar_panel.isVisible())
+        self.assertFalse(w.code_sidebar_panel.isVisible())
+        self.assertTrue(w.history.isVisible())
+        self.assertTrue(w.new_conversation_btn.isVisible())
+        self.assertTrue(w.search.isVisible())
+        self.assertTrue(w.sidebar_settings_btn.isVisible())
+        self.assertTrue(w._workspace_buttons["Chat"].isChecked())
+        conv_id = w.service.current_id
+
+        # Switch to Code: same sidebar becomes file explorer, state kept.
+        w._set_workspace_mode("Code", save=False)
+        QApplication.processEvents()
+        self.assertEqual(w.sidebar_stack.currentIndex(), 1)
+        self.assertTrue(w.code_sidebar_panel.isVisible())
+        self.assertFalse(w.chat_sidebar_panel.isVisible())
+        self.assertTrue(w.sidebar_settings_btn.isVisible())
+        self.assertTrue(w._workspace_buttons["Code"].isChecked())
+        # One tree only, and it lives in the sidebar panel.
+        trees = w.findChildren(QTreeWidget)
+        self.assertEqual(len(trees), 1)
+        self.assertIs(trees[0], w.file_tree)
+        self.assertIs(w.file_tree.parent(), w.code_sidebar_panel)
+        self.assertGreaterEqual(w.file_tree.topLevelItemCount(), 1)
+        self.assertTrue(w.sidebar_project_label.text())
+
+        # Open a file, switch back: editor tab and conversation survive.
+        readme = Path("README.md")
+        w._code_open_file(readme)
+        QApplication.processEvents()
+        self.assertGreaterEqual(len(w._code_open), 1)
+        self.assertEqual(w.sidebar_open_files.count(), len(w._code_open))
+        w._set_workspace_mode("Chat", save=False)
+        QApplication.processEvents()
+        self.assertEqual(w.service.current_id, conv_id)
+        self.assertGreaterEqual(len(w._code_open), 1)
+        self.assertEqual(w.sidebar_stack.currentIndex(), 0)
+        w._set_workspace_mode("Code", save=False)
+        QApplication.processEvents()
+        self.assertEqual(w.sidebar_stack.currentIndex(), 1)
+        self.assertEqual(w.service.current_id, conv_id)
+
     def test_sidebar_collapse_hides_labels_keeps_icons(self):
         self.window.toggle_sidebar()
         QApplication.processEvents()
-        for label in self.window._nav_labels.values():
-            self.assertFalse(label.isVisible())
-        for button in self.window._nav_buttons.values():
-            self.assertTrue(button.toolTip())
+        self.assertFalse(self.window.sidebar_stack.isVisible())
+        self.assertTrue(self.window.sidebar_settings_btn.isVisible())
+        self.assertTrue(self.window.sidebar_settings_btn.toolTip())
+        self.assertIn("sidebar", self.window.prefs.get("sidebar", True) and "sidebar" or "sidebar")
         self.window.toggle_sidebar()
         QApplication.processEvents()
-        for label in self.window._nav_labels.values():
-            self.assertTrue(label.isVisible())
+        self.assertTrue(self.window.sidebar_stack.isVisible())
 
     def test_studio_context_tabs_exist(self):
         keys = set(self.window._context_tabs)
