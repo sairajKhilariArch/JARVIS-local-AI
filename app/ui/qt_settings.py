@@ -1225,6 +1225,11 @@ class QtSettingsDialog(QDialog):
             self.hud_shortcut_edit.setKeySequence(QKeySequence(seq))
         self.hud_shortcut_edit.keySequenceChanged.connect(self._hud_shortcut_changed)
         self._row(page, "Show / hide shortcut", "Press keys, then they are saved.", self.hud_shortcut_edit)
+        self.hud_shortcut_error = QLabel("")
+        self.hud_shortcut_error.setObjectName("hudError")
+        self.hud_shortcut_error.setWordWrap(True)
+        self.hud_shortcut_error.setVisible(False)
+        page.addWidget(self.hud_shortcut_error)
 
         # Transparency 40..100
         self.hud_transparency_spin = QSpinBox()
@@ -1252,8 +1257,10 @@ class QtSettingsDialog(QDialog):
 
         page.addWidget(
             QLabel(
-                "Tip: Ctrl+Shift+H shows or hides the HUD when JARVIS is "
-                "running. The shortcut works from the main window."
+                "Tip: The shortcut is a Windows global shortcut. It works "
+                "even when another app is in front or JARVIS is minimized. "
+                "If another app already uses those keys, JARVIS shows an "
+                "error here and keeps the old shortcut working in JARVIS."
             )
         )
 
@@ -1273,9 +1280,37 @@ class QtSettingsDialog(QDialog):
 
     def _hud_shortcut_changed(self, _seq=None):
         seq = self.hud_shortcut_edit.keySequence().toString()
-        self.app.prefs.set("hud_shortcut", seq)
-        if hasattr(self.app, "_refresh_hud_after_settings"):
-            self.app._refresh_hud_after_settings()
+        error_label = getattr(self, "hud_shortcut_error", None)
+
+        if hasattr(self.app, "set_hud_shortcut"):
+            ok, error = self.app.set_hud_shortcut(seq)
+        else:
+            self.app.prefs.set("hud_shortcut", seq)
+            ok, error = True, ""
+
+        if error_label is not None:
+            if error:
+                error_label.setText(error)
+                error_label.setVisible(True)
+            else:
+                error_label.setText("")
+                error_label.setVisible(False)
+
+        if not ok:
+            # Registration failed (for example keys already in use).
+            # Restore the recorder to the last working shortcut so the
+            # UI never pretends the new one is active. The app fallback
+            # in the main window still covers in-JARVIS use.
+            last = str(getattr(
+                self.app, "_hud_last_good_shortcut", ""
+            ) or "")
+            if last and last != seq:
+                self.hud_shortcut_edit.blockSignals(True)
+                self.hud_shortcut_edit.setKeySequence(QKeySequence(last))
+                self.hud_shortcut_edit.blockSignals(False)
+            return
+
+        # Main window already remembers the last accepted shortcut.
 
     def _hud_transparency_changed(self, value):
         self.app.prefs.set("hud_transparency", int(value), save=False)
@@ -1523,6 +1558,15 @@ class QtSettingsDialog(QDialog):
                 seq = str(prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
                 edit.setKeySequence(QKeySequence(seq) if seq else QKeySequence())
                 edit.blockSignals(False)
+            err = getattr(self, "hud_shortcut_error", None)
+            if err is not None:
+                live_err = str(getattr(self.app, "_hud_hotkey_error", "") or "")
+                if live_err:
+                    err.setText(live_err)
+                    err.setVisible(True)
+                else:
+                    err.setText("")
+                    err.setVisible(False)
             spin = getattr(self, "hud_transparency_spin", None)
             if spin is not None:
                 spin.blockSignals(True)

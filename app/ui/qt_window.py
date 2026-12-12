@@ -569,7 +569,12 @@ class QtJarvisWindow(QMainWindow):
         self._loading_history = False
         self.settings_dialog = None
         self.hud = None
-        self._hud_shortcut_obj = None
+        self._hud_hotkey = None
+        self._hud_fallback_shortcut = None
+        self._hud_hotkey_error = ""
+        self._hud_last_good_shortcut = str(
+            self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or ""
+        )
         self._session_started = time.monotonic()
         self._workspace_buttons = {}
         self._prompt_buttons = {}
@@ -5110,9 +5115,98 @@ class QtJarvisWindow(QMainWindow):
     # floating HUD
     # ------------------------------------------------------------------
 
-    def _setup_hud(self):
-        """Create the one HUD instance and its shortcut. Idempotent."""
+    def _hud_host_handle(self):
+        """Native handle for RegisterHotKey. Window must be shown first."""
+        try:
+            return int(self.winId())
+        except Exception:
+            return None
 
+    def _install_fallback_shortcut(self, sequence):
+        """App-only QShortcut. Used only off Windows or on failure."""
+        if getattr(self, "_hud_fallback_shortcut", None) is not None:
+            try:
+                self._hud_fallback_shortcut.setEnabled(False)
+                self._hud_fallback_shortcut.setParent(None)
+            except Exception:
+                pass
+            self._hud_fallback_shortcut = None
+        if sequence and str(sequence).strip():
+            shortcut = QShortcut(QKeySequence(str(sequence)), self)
+            shortcut.setContext(Qt.ApplicationShortcut)
+            shortcut.activated.connect(self.toggle_hud)
+            self._hud_fallback_shortcut = shortcut
+
+    def _remove_fallback_shortcut(self):
+        if getattr(self, "_hud_fallback_shortcut", None) is not None:
+            try:
+                self._hud_fallback_shortcut.setEnabled(False)
+                self._hud_fallback_shortcut.setParent(None)
+            except Exception:
+                pass
+            self._hud_fallback_shortcut = None
+
+    def _register_hud_hotkey(self, sequence):
+        """
+        Register the global hotkey for sequence.
+
+        Returns (ok, error_text, used_global).
+        - Windows success: (True, "", True), fallback removed.
+        - Windows failure: (False, message, False), fallback installed
+          so JARVIS still works in-app, but the error is never hidden.
+        - Non-Windows: (True, "", False), fallback installed.
+        Never registers twice: unregister happens inside register().
+        """
+        from app.ui.hud_hotkey import HotkeyError, WindowsHotkey
+
+        if getattr(self, "_hud_hotkey", None) is None:
+            self._hud_hotkey = WindowsHotkey()
+        hotkey = self._hud_hotkey
+        self._hud_hotkey_error = ""
+
+        if not str(sequence or "").strip():
+            hotkey.unregister()
+            self._remove_fallback_shortcut()
+            return True, "", False
+
+        if not hotkey.is_windows:
+            self._install_fallback_shortcut(sequence)
+            return True, "", False
+
+        hwnd = self._hud_host_handle()
+        if hwnd is None:
+            self._install_fallback_shortcut(sequence)
+            return False, (
+                "JARVIS window is not ready for a global shortcut yet. "
+                "The shortcut works inside JARVIS for now."
+            ), False
+
+        try:
+            result = hotkey.register(hwnd, str(sequence))
+        except HotkeyError as error:
+            self._hud_hotkey_error = str(error)
+            self._install_fallback_shortcut(sequence)
+            return False, str(error), False
+
+        if result is None:  # treated as non-Windows by the helper
+            self._install_fallback_shortcut(sequence)
+            return True, "", False
+
+        self._hud_last_good_shortcut = str(sequence)
+        self._remove_fallback_shortcut()
+        return True, "", True
+
+    def _unregister_hud_hotkey(self):
+        if getattr(self, "_hud_hotkey", None) is not None:
+            try:
+                self._hud_hotkey.unregister()
+            except Exception:
+                pass
+        self._remove_fallback_shortcut()
+        self._hud_hotkey_error = ""
+
+    def _setup_hud(self):
+        """Create the one HUD instance and its global shortcut."""
         if getattr(self, "_closed", False):
             return
 
@@ -5120,9 +5214,7 @@ class QtJarvisWindow(QMainWindow):
             if getattr(self, "hud", None) is not None:
                 self.hud.shutdown()
                 self.hud = None
-            if getattr(self, "_hud_shortcut_obj", None) is not None:
-                self._hud_shortcut_obj.setEnabled(False)
-                self._hud_shortcut_obj = None
+            self._unregister_hud_hotkey()
             return
 
         if getattr(self, "hud", None) is None:
@@ -5133,33 +5225,42 @@ class QtJarvisWindow(QMainWindow):
 
         self.hud.apply_prefs()
 
-        # One shortcut object only. Re-registering replaces it.
-        if getattr(self, "_hud_shortcut_obj", None) is not None:
-            try:
-                self._hud_shortcut_obj.setEnabled(False)
-                self._hud_shortcut_obj.setParent(None)
-            except Exception:
-                pass
-            self._hud_shortcut_obj = None
-
         sequence = str(self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
-        if sequence.strip():
-            shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.setContext(
-                Qt.ApplicationShortcut
-            )
-            shortcut.activated.connect(self.toggle_hud)
-            self._hud_shortcut_obj = shortcut
+        # winId is only stable once shown; if not shown yet the caller
+        # shows the window then calls again via showEvent path below.
+        self._register_hud_hotkey(sequence)
 
         if self.prefs.get("hud_launch_on_start", False):
             self.show_hud()
 
+    def nativeEvent(self, event_type, message):
+        """Receive WM_HOTKEY from Windows and toggle the HUD."""
+        try:
+            from app.ui.hud_hotkey import is_hotkey_message
+
+            if is_hotkey_message(event_type, message):
+                if not getattr(self, "_closed", False):
+                    self.toggle_hud()
+                return True, 0
+        except Exception:
+            pass
+        return super().nativeEvent(event_type, message)
+
     def toggle_hud(self):
+        """Show, foreground, or hide HUD. Used by hotkey, button, fallback."""
         if not self.prefs.get("hud_enabled", True):
             return
         self._setup_hud()
-        if getattr(self, "hud", None) is not None:
-            self.hud.toggle_visible()
+        hud = getattr(self, "hud", None)
+        if hud is None:
+            return
+        if hud.isVisible():
+            # Bring to front if behind another window is handled by
+            # show path; a visible HUD toggled from global hotkey
+            # should hide (spec). Button does the same toggle.
+            hud.hide_hud()
+        else:
+            hud.show_hud()
 
     def show_hud(self):
         if not self.prefs.get("hud_enabled", True):
@@ -5172,16 +5273,24 @@ class QtJarvisWindow(QMainWindow):
         if getattr(self, "hud", None) is not None:
             self.hud.hide_hud()
 
+    def set_hud_shortcut(self, sequence):
+        """
+        Save + re-register a new shortcut. Returns (ok, error_text).
+        Used by Settings. On failure the saved value is kept (so the
+        recorder shows what the user picked) but the error is returned
+        and the app fallback keeps JARVIS usable in-window.
+        """
+        self.prefs.set("hud_shortcut", str(sequence or ""))
+        ok, error, _global = self._register_hud_hotkey(sequence)
+        return ok, error
+
     def _refresh_hud_after_settings(self):
         """Called when HUD settings change. Reuses the one instance."""
-
         if not self.prefs.get("hud_enabled", True):
             if getattr(self, "hud", None) is not None:
                 self.hud.shutdown()
-            if getattr(self, "_hud_shortcut_obj", None) is not None:
-                self._hud_shortcut_obj.setEnabled(False)
-            self.hud = None
-            self._hud_shortcut_obj = None
+                self.hud = None
+            self._unregister_hud_hotkey()
             return
 
         if getattr(self, "hud", None) is None:
@@ -5189,17 +5298,8 @@ class QtJarvisWindow(QMainWindow):
             return
 
         self.hud.apply_prefs()
-        # Shortcut may have changed; rebuild it (one object only).
-        if getattr(self, "_hud_shortcut_obj", None) is not None:
-            self._hud_shortcut_obj.setEnabled(False)
-            self._hud_shortcut_obj.setParent(None)
-            self._hud_shortcut_obj = None
         sequence = str(self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or "")
-        if sequence.strip():
-            shortcut = QShortcut(QKeySequence(sequence), self)
-            shortcut.setContext(Qt.ApplicationShortcut)
-            shortcut.activated.connect(self.toggle_hud)
-            self._hud_shortcut_obj = shortcut
+        self._register_hud_hotkey(sequence)
 
     # ------------------------------------------------------------------
     # shutdown
@@ -5213,6 +5313,20 @@ class QtJarvisWindow(QMainWindow):
             except Exception:
                 pass
         self._terminal_procs = []
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # winId exists now; (re)register the global hotkey once.
+        try:
+            if self.prefs.get("hud_enabled", True) and not getattr(
+                self, "_closed", False
+            ):
+                sequence = str(
+                    self.prefs.get("hud_shortcut", "Ctrl+Shift+H") or ""
+                )
+                self._register_hud_hotkey(sequence)
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         if self._closed:
@@ -5228,12 +5342,7 @@ class QtJarvisWindow(QMainWindow):
         self._closed = True
         self._stop_terminals()
 
-        if getattr(self, "_hud_shortcut_obj", None) is not None:
-            try:
-                self._hud_shortcut_obj.setEnabled(False)
-            except Exception:
-                pass
-            self._hud_shortcut_obj = None
+        self._unregister_hud_hotkey()
 
         if getattr(self, "hud", None) is not None:
             try:
