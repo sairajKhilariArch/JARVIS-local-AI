@@ -708,6 +708,47 @@ QPushButton#iconButton:hover {
     border: none;
     color: $text;
 }
+QPushButton#settingToggle {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: $text;
+    font-size: 13px;
+    font-weight: bold;
+    padding: 2px 6px;
+    text-align: left;
+}
+QPushButton#settingToggle:hover {
+    background: $panel_alt;
+    color: $text;
+}
+QPushButton#settingToggle:checked {
+    background: $selection;
+    color: $accent;
+}
+QPushButton#settingToggle:focus {
+    border: 2px solid $focus;
+}
+QPushButton#activityButton {
+    background: transparent;
+    border: none;
+    border-radius: 14px;
+    color: $muted;
+    font-size: 12px;
+    font-weight: bold;
+    padding: 0px;
+}
+QPushButton#activityButton:hover {
+    background: $panel_alt;
+    color: $text;
+}
+QPushButton#activityButton:checked {
+    background: $selection;
+    color: $text;
+}
+QPushButton#activityButton:focus {
+    border: 2px solid $focus;
+}
 QPushButton#copyButton {
     background: transparent;
     border: 1px solid transparent;

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QCheckBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 ICON_DIR = Path(__file__).parent / "icons"
 _ICON_CACHE = {}
@@ -317,13 +317,26 @@ class Switch(QCheckBox):
 
 
 class SwitchRow(QWidget):
-    """Label + description on the left, switch + On/Off text on the right."""
+    """Setting name is the button. No separate switch.
+
+    Left: name (checkable button, accent when on) + description.
+    Right: small On/Off text. Click the name to toggle.
+    The hidden Switch still holds the value, so all old code works.
+    """
 
     def __init__(self, title, description, switch, parent=None):
         super().__init__(parent)
         self.switch = switch
         self.state_text = QLabel("On" if switch.isChecked() else "Off")
         self.state_text.setObjectName("switchState")
+        self.title_button = QPushButton(title)
+        self.title_button.setObjectName("settingToggle")
+        self.title_button.setCheckable(True)
+        self.title_button.setCursor(Qt.PointingHandCursor)
+        self.title_button.setAccessibleName(title)
+        self.title_button.setFocusPolicy(Qt.StrongFocus)
+        self.title_button.setChecked(bool(switch.isChecked()))
+        self.title_button.toggled.connect(self._title_toggled)
         switch.toggled.connect(self._sync)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -331,9 +344,7 @@ class SwitchRow(QWidget):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
-        title_label = QLabel(title)
-        title_label.setObjectName("settingTitle")
-        top.addWidget(title_label, 1)
+        top.addWidget(self.title_button, 1)
         top.addWidget(self.state_text)
         top.addWidget(switch, 0, Qt.AlignVCenter)
         layout.addLayout(top)
@@ -342,32 +353,68 @@ class SwitchRow(QWidget):
             note.setObjectName("settingNote")
             note.setWordWrap(True)
             layout.addWidget(note)
+        switch.setVisible(False)
         self._sync(switch.isChecked())
+
+    def _title_toggled(self, on):
+        # Title click drives the real switch. Block feedback loop.
+        if bool(self.switch.isChecked()) == bool(on):
+            return
+        self.switch.blockSignals(True)
+        self.switch.setChecked(bool(on))
+        self.switch.blockSignals(False)
+        self._sync(bool(on))
+        self.switch.toggled.emit(bool(on))
 
     def _sync(self, on):
         self.state_text.setText("On" if on else "Off")
         self.switch.setProperty("on", "true" if on else "false")
         self.switch.update()
+        if bool(self.title_button.isChecked()) != bool(on):
+            self.title_button.blockSignals(True)
+            self.title_button.setChecked(bool(on))
+            self.title_button.blockSignals(False)
 
 
 def switch_with_label(text, switch, parent=None, state=True):
-    """Small inline row: readable name + On/Off text + pill switch.
-
-    Returns a QWidget. The name stays separate from the switch.
-    """
+    """Small inline row: name is the button + On/Off text. No visible switch."""
     row = QWidget(parent)
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
-    label = QLabel(text)
-    label.setObjectName("settingTitle")
-    layout.addWidget(label)
+    button = QPushButton(text)
+    button.setObjectName("settingToggle")
+    button.setCheckable(True)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setAccessibleName(text)
+    button.setFocusPolicy(Qt.StrongFocus)
+    button.setChecked(bool(switch.isChecked()))
+    layout.addWidget(button)
     state_label = QLabel(switch.state_label() if hasattr(switch, "state_label") else ("On" if switch.isChecked() else "Off"))
     state_label.setObjectName("switchState")
     layout.addWidget(state_label)
+    switch.setVisible(False)
     layout.addWidget(switch, 0, Qt.AlignVCenter)
+
+    def _on_title(on):
+        if bool(switch.isChecked()) == bool(on):
+            return
+        switch.blockSignals(True)
+        switch.setChecked(bool(on))
+        switch.blockSignals(False)
+        state_label.setText("On" if on else "Off")
+        switch.toggled.emit(bool(on))
+
+    def _on_switch(on):
+        state_label.setText("On" if on else "Off")
+        if bool(button.isChecked()) != bool(on):
+            button.blockSignals(True)
+            button.setChecked(bool(on))
+            button.blockSignals(False)
+
+    button.toggled.connect(_on_title)
     if hasattr(switch, "toggled"):
-        switch.toggled.connect(lambda on, lbl=state_label: lbl.setText("On" if on else "Off"))
+        switch.toggled.connect(_on_switch)
     return row
 
 

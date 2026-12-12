@@ -640,11 +640,16 @@ class QtWindowTests(unittest.TestCase):
 
         w = self.window
         for name in ("voice_toggle", "continuous_quick", "continuous_button",
-                     "voice_on_button", "activity_toggle"):
+                     "voice_on_button"):
             widget = getattr(w, name)
             self.assertIsInstance(widget, Switch, name)
             self.assertEqual(widget.width(), 44, name)
             self.assertEqual(widget.height(), 24, name)
+        # Activity: the word itself is the button. No separate switch.
+        self.assertEqual(w.activity_toggle.text(), "Activity")
+        self.assertTrue(w.activity_toggle.isCheckable())
+        self.assertEqual(w.activity_toggle.width(), 76)
+        self.assertEqual(w.activity_toggle.height(), 28)
         # Voice output switch reflects and saves the real pref.
         self.assertEqual(
             w.voice_toggle.isChecked(), bool(self.prefs.allows_voice_output())

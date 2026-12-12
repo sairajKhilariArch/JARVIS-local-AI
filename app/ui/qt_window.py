@@ -1095,34 +1095,21 @@ class QtJarvisWindow(QMainWindow):
         pill_layout.addWidget(self.header_status)
         header_layout.addWidget(self.status_pill)
 
-        # One compact control: label + pill switch in a single widget.
-        # Click anywhere on it toggles the right bar.
-        self.activity_toggle = Switch()
+        # The word "Activity" is the button. No separate switch.
+        self.activity_toggle = QPushButton("Activity")
+        self.activity_toggle.setObjectName("activityButton")
+        self.activity_toggle.setCheckable(True)
+        self.activity_toggle.setFixedSize(76, 28)
+        self.activity_toggle.setCursor(Qt.PointingHandCursor)
         self.activity_toggle.setAccessibleName("Activity panel")
         self.activity_toggle.setToolTip("Show or hide the activity panel")
+        self.activity_toggle.setFocusPolicy(Qt.StrongFocus)
         self.activity_toggle.toggled.connect(self._activity_switch_toggled)
-        activity_box = QWidget()
-        activity_box.setObjectName("activityToggleBox")
-        activity_box.setCursor(Qt.PointingHandCursor)
-        activity_box.setToolTip("Show or hide the activity panel")
-        activity_layout = QHBoxLayout(activity_box)
-        activity_layout.setContentsMargins(0, 0, 0, 0)
-        activity_layout.setSpacing(6)
-        self.activity_label = QLabel("Activity")
-        self.activity_label.setObjectName("settingTitle")
-        activity_layout.addWidget(self.activity_label)
-        activity_layout.addWidget(self.activity_toggle, 0, Qt.AlignVCenter)
-        activity_box.mousePressEvent = self._activity_box_pressed
-        activity_box.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-        activity_layout.setSizeConstraint(QHBoxLayout.SetFixedSize)
-        self.activity_label.setSizePolicy(
-            QSizePolicy.Maximum, QSizePolicy.Preferred
-        )
-        self.activity_box = activity_box
-        self.activity_toggle.setChecked(
-            bool(getattr(self, "_right_panel_visible", True))
-        )
-        header_layout.addWidget(self.activity_box)
+        self.activity_label = self.activity_toggle
+        self.activity_box = self.activity_toggle
+        _act_on = bool(getattr(self, "_right_panel_visible", True))
+        self.activity_toggle.setChecked(_act_on)
+        header_layout.addWidget(self.activity_toggle)
 
         settings_button = QPushButton()
         settings_button.setObjectName("iconButton")
@@ -2416,12 +2403,6 @@ class QtJarvisWindow(QMainWindow):
             self._start_wake()
         else:
             self._stop_wake()
-
-    def _activity_box_pressed(self, event):
-        # Click on the label or box toggles the same switch.
-        self.activity_toggle.setChecked(not self.activity_toggle.isChecked())
-        if event is not None and hasattr(event, "accept"):
-            event.accept()
 
     def _activity_switch_toggled(self, on):
         current = bool(
