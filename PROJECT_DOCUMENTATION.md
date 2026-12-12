@@ -520,7 +520,7 @@ The desktop package is `app/ui/`:
 | `qt_settings.py` | PySide6 settings: General, AI, Voice, Computer, Access and About pages                               |
 | `qt_theme.py`    | Dark palettes, fonts and the Qt stylesheet                                                           |
 | `qt_render.py`   | Markdown and code-block rendering for chat bubbles                                                   |
-| `services.py`    | `DesktopService` (one assistant, one store), `VoiceService`, `WakeWordListener`, status probes      |
+| `services.py`    | `DesktopService` (one assistant, one store), `VoiceService`, status probes                            |
 | `store.py`       | `ConversationStore`, JSON persistence in `memory/conversations.json`                                 |
 | `prefs.py`       | Interface preferences in `memory/ui_preferences.json`                                                |
 
@@ -533,8 +533,11 @@ Behaviour that matters:
   `DesktopService.send`. There is no second assistant and no second LLM
   client.
 - **One history.** Stored conversations are replayed into the assistant
-  conversation when opened. Rename and delete need the current selection;
-  delete asks for confirmation.
+  conversation when opened. The sidebar supports search, rename, delete and
+  clear. Right-click selects the row and offers Pin to top or Unpin. Pinned
+  chats stay above recent chats and survive a restart. Each row shows the
+  message count and last update time in its tooltip. Rename and clear act on
+  the selected chat, not only the open one. Delete asks for confirmation.
 - **Real tool cards only.** The window polls `ToolAuditLog` while an answer
   runs. A card and the activity panel are updated only from a real audit
   record. Confirmation prompts from the executor are not bypassed.
@@ -545,20 +548,83 @@ Behaviour that matters:
   the user named, and the request is checked against Settings > Access.
 - **Clear access settings.** The Access table shows each folder, its full
   path, a Read switch, a Change switch and whether the path is available.
-- **Voice.** The microphone records in a worker thread. Whisper and Piper
-  load on first use. `Stop` stops recording, playback or generation,
-  whichever is active. `Stop voice` in the status panel stops playback.
-- **Wake word.** "Hey Jarvis" is off by default and is a setting. It never
-  starts while JARVIS is busy, recording or speaking.
+- **Voice.** One `ContinuousVoiceListener` worker owns one microphone
+  stream for wake detection and command recording. Whisper and Piper load
+  on first use. The stream is stopped while JARVIS thinks or speaks, then
+  started again. This half-duplex design prevents echo and duplicate audio
+  streams. `Stop` stops recording, playback or generation, whichever is
+  active. `Stop voice` in the status panel stops playback.
+- **Wake word.** "Hey Jarvis" is off by default. Start it with **Start
+  voice** in the Activity panel or the Voice settings page. A cooldown stops
+  one phrase from triggering twice. Stop or busy states pause the listener.
+- **Continuous conversation.** **Continuous** starts listening without the
+  wake word. After each answer the same stream records a follow-up. The
+  session ends after `CONVERSATION_TIMEOUT`, on "Goodbye Jarvis", or on the
+  stop control. It returns to wake-word mode when wake listening is on; it
+  stops the microphone when wake listening is off.
+- **Voice state.** The Activity panel shows starting, waiting, listening,
+  processing, speaking, recovering and unavailable. Text chat stays usable
+  if the microphone fails.
 - **Stop generation.** The late answer is discarded, the assistant
   conversation is restored, and the unsent user message is removed from the
   store.
-- **Shutdown.** Closing the window stops the wake listener, recording and
-  playback, and closes the assistant.
+- **Shutdown.** Closing the window stops the voice worker and waits for
+  the microphone stream to close, stops recording and playback, and closes
+  the assistant.
 
 The automated UI tests are in `tests/test_qt_app.py`. They use fake audio,
-fake microphones and a fake assistant. File-tool and false-claim tests are in
+fake microphones and a fake assistant. The continuous voice tests are in
+`tests/test_continuous_voice.py`; they use a fake stream, wake model and
+recorder. File-tool and false-claim tests are in
 `tests/test_file_management.py`; they use temporary folders only.
+
+### 13.3 Continuous voice architecture
+
+The voice path is:
+
+```text
+microphone stream
+  -> ContinuousVoiceListener (one worker, one stream)
+  -> wake word / VAD recording
+  -> VoiceService.transcribe (one Faster-Whisper model)
+  -> DesktopService.send (one assistant, one history)
+  -> VoiceService / Piper (one speaker)
+  -> voice worker resumes the same stream
+```
+
+States emitted to the window: `loading`, `waiting`, `wake`, `listening`,
+`processing`, `recovering`, `unavailable` and `stopped`. The worker pauses
+the stream after a command and resumes only after the answer and speech end.
+This is the echo-prevention strategy; it does not pretend to run full duplex.
+
+Wake detection uses the configured `hey_jarvis` OpenWakeWord model. The
+cooldown is `WAKE_COOLDOWN_SECONDS`. Recording starts when the input volume
+passes `RECORDING_THRESHOLD`, keeps `RECORDING_PREROLL_SECONDS` from before
+the first loud block, and stops after `RECORDING_SILENCE_DURATION` of silence
+or `RECORDING_MAX_DURATION`. The first speech wait has a timeout of
+`RECORDING_START_TIMEOUT`.
+
+A microphone error is reported, reopened up to `VOICE_RECOVERY_ATTEMPTS`
+times, and then marked unavailable. The unit tests check a bounded failure,
+not an endless restart loop. No real microphone or speaker is used by the
+automated tests.
+
+Manual Windows check (with a real microphone):
+
+1. Start the app and press **Start voice**. Wait for "Wait for Hey Jarvis".
+2. Say "Hey Jarvis" once. The panel shows Listening.
+3. Say a short command. The panel shows Processing, then Speaking, then back
+   to waiting or listening. The same text appears in the chat history.
+4. Press **Continuous**, then say two commands without the wake word.
+   Both must run. Wait 20 seconds without speech; the session must end.
+5. Say a long sentence with a natural pause. Check that no words are cut.
+6. Test English, Hindi and Marathi. The reply language must match.
+7. Press **Stop voice** during a reply and during playback. Both must stop.
+8. Unplug the microphone while waiting. The panel shows Recovering, then
+   Unavailable. Text chat must still answer.
+9. Reconnect the microphone, press **Start voice**, and repeat a command.
+10. Close the window. Check that the microphone is free in Windows Sound
+    settings and that the process exits.
 
 ### 13.2 Request path repair
 
@@ -650,11 +716,13 @@ This table reflects the project information and source inspection available when
 | ---------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
 | Python assistant entry points      | Implemented                                       | `python -m app.main` is the primary desktop entry point                |
 | Desktop application (text + voice) | Implemented; runtime verification required        | `app/ui/`; one assistant, one history; automated tests fake audio      |
+| Conversation management            | Implemented; automated tests                      | search, pin, rename, clear, delete, message count and time              |
 | LM Studio client                   | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
 | Speech recognition                 | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
 | Piper speech output                | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
-| Wake-word detection                | Implemented; runtime verification required        | OpenWakeWord integration is present                                      |
-| Audio recording/playback           | Implemented; device verification required         | Audio packages and speech modules are present                            |
+| Wake-word detection                | Implemented; real-device check required           | OpenWakeWord `hey_jarvis`; cooldown and one-stream worker                 |
+| Continuous conversation            | Implemented; real-device check required           | One stream, follow-ups without wake word, inactivity timeout             |
+| Audio recording/playback           | Implemented; device verification required         | VAD with pre-roll, silence timeout, max duration, recovery               |
 | Clipboard operations               | Implemented; behavior verification required       | Computer-control modules exist                                           |
 | File operations                    | Implemented; behavior verification required       | Computer-control modules exist                                           |
 | Window/application controls        | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
@@ -689,7 +757,9 @@ The roadmap below describes a sensible direction for development. It is not a cl
 
 ### Stage 2 — Improve the assistant experience
 
-- Improve conversation handling and response consistency.
+- Improve conversation handling and response consistency. (Conversation
+  search, selection-aware rename/clear, pinning and message details are
+  implemented.)
 - Add clear feedback when the model server is unavailable.
 - Improve interruption, timeout, and recovery behavior.
 - Make voice settings and model settings easier to configure.

@@ -143,6 +143,30 @@ class ListenerTests(unittest.TestCase):
 
         listener.stop()
 
+    def test_wake_cooldown_blocks_a_second_trigger(self):
+        listener, events, stream, model, recorder = self.make_listener()
+        listener._last_detection = time.monotonic()
+        model.scores = [0.95]
+
+        self.assertFalse(
+            listener._is_wake_word(
+                np.zeros(1280, dtype=np.int16), model
+            )
+        )
+
+    def test_threshold_is_configurable(self):
+        listener, events, stream, model, recorder = self.make_listener(
+            threshold=0.9,
+        )
+        listener._last_detection = 0.0
+        model.scores = [0.5]
+
+        self.assertFalse(
+            listener._is_wake_word(
+                np.zeros(1280, dtype=np.int16), model
+            )
+        )
+
     def test_continuous_mode_accepts_two_commands_without_the_wake_word(self):
         listener, events, stream, model, recorder = self.make_listener(
             recorder=FakeRecorder([True, True]),

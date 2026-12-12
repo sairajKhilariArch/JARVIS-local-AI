@@ -5,7 +5,7 @@
       "id": "e02eff9c329544b7b2a71809d9857c90",
       "title": "can you see the open window on the screen",
       "created": 1796852390.0612335,
-      "updated": 1796983698.5966601,
+      "updated": 1797097913.7277384,
       "messages": [
         {
           "role": "user",
@@ -162,8 +162,45 @@
           "text": "I have not done that, so I cannot confirm it. No file or folder was created or opened by my last answer. Tell me the exact file name and folder, for example: create notes.txt in Documents.",
           "time": 1796983698.5966568,
           "source": "text"
+        },
+        {
+          "role": "user",
+          "text": "hi",
+          "time": 1797097519.833615,
+          "source": "text"
+        },
+        {
+          "role": "assistant",
+          "text": "I have not done that, so I cannot confirm it. No file or folder was created or opened by my last answer. Tell me the exact file name and folder, for example: create notes.txt in Documents.",
+          "time": 1797097533.3069534,
+          "source": "text"
+        },
+        {
+          "role": "user",
+          "text": "Hallo !",
+          "time": 1797097540.2740993,
+          "source": "voice"
+        },
+        {
+          "role": "error",
+          "text": "I could not answer that. LM Studio HTTP Error 400: {\"error\":\"Engine protocol predict stream returned an error: {\\\"code\\\":500,\\\"message\\\":\\\"Context size has been exceeded.\\\",\\\"type\\\":\\\"server_error\\\"}\"}",
+          "time": 1797097549.7758384,
+          "source": "voice"
+        },
+        {
+          "role": "user",
+          "text": "hello",
+          "time": 1797097897.8840969,
+          "source": "text"
+        },
+        {
+          "role": "assistant",
+          "text": "I have not done that, so I cannot confirm it. No file or folder was created or opened by my last answer. Tell me the exact file name and folder, for example: create notes.txt in Documents.",
+          "time": 1797097913.7277324,
+          "source": "text"
         }
-      ]
+      ],
+      "pinned": false
     },
     {
       "id": "bb8cb4fb749e4236a25df5694403ac86",
@@ -231,7 +268,8 @@
           "time": 1796898622.7377787,
           "source": "text"
         }
-      ]
+      ],
+      "pinned": false
     },
     {
       "id": "403f2b70a61c4474bcf0b895abe177e1",
@@ -310,6 +348,28 @@
           "text": "I don't have direct visibility into your folders (I can't browse or list files automatically). To check for a folder named `rust` in **Documents**:\n\n1. Press `Win + E` to open **File Explorer**.  \n2. In the left pane, click **Documents** (under \"This PC\" or your user folder).  \n3. Look inside Documents for any folder/file named `rust` (it will appear as a folder if it exists).  \n\nIf you see `rust`, great—you can use it. If not, there is no `rust` folder in Documents right now. Let me know what you'd like to do next (e.g., \"create a rust folder\", \"check documents\", or run the game), and I'll give the exact short steps. No extra assumptions—just what you need.",
           "time": 1796907861.0481925,
           "source": "text"
+        }
+      ],
+      "pinned": false
+    },
+    {
+      "id": "56634248c2b7460e9311c3e9a7657c8a",
+      "title": "Hey, hi Jarvis Hey, hey Jarvis",
+      "created": 1797097962.116522,
+      "updated": 1797097995.816902,
+      "pinned": false,
+      "messages": [
+        {
+          "role": "user",
+          "text": "Hey, hi Jarvis Hey, hey Jarvis",
+          "time": 1797097991.9119925,
+          "source": "voice"
+        },
+        {
+          "role": "assistant",
+          "text": "Hello! How can I help you today? 😊",
+          "time": 1797097995.8168952,
+          "source": "voice"
         }
       ]
     }

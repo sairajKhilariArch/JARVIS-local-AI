@@ -148,6 +148,23 @@ class DesktopService:
     def rename(self, conversation_id, title):
         return self.store.rename(conversation_id, title)
 
+    def set_pinned(self, conversation_id, pinned):
+        return self.store.set_pinned(conversation_id, pinned)
+
+    def clear(self, conversation_id):
+        """Clear one conversation, even when it is not the open one."""
+
+        if conversation_id is None:
+            return False
+
+        with self._lock:
+            cleared = self.store.clear(conversation_id)
+
+            if cleared and conversation_id == self.current_id:
+                self.assistant.reset()
+
+        return cleared
+
     def delete(self, conversation_id):
         removed = self.store.delete(conversation_id)
 
@@ -159,14 +176,7 @@ class DesktopService:
         return removed
 
     def clear_current(self):
-        if self.current_id is None:
-            return False
-
-        with self._lock:
-            self.store.clear(self.current_id)
-            self.assistant.reset()
-
-        return True
+        return self.clear(self.current_id)
 
     # ------------------------------------------------------------------
     # messages

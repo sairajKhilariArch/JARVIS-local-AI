@@ -99,6 +99,9 @@ class ContinuousVoiceListener:
         self._stream = None
         self._wake_model = None
         self._wake_overflows = 0
+        self._restart_mode = None
+        self._restart_serial = -1
+        self._stop_serial = 0
 
     # ------------------------------------------------------------------
     # public control
@@ -137,6 +140,14 @@ class ContinuousVoiceListener:
                         pass
 
                 if self.running:
+                    if self._stop.is_set():
+                        # The old worker is still finishing. It will start
+                        # again in the requested mode when it exits.
+                        self._restart_mode = mode
+                        self._restart_serial = self._stop_serial
+                        self._mode = mode
+                        return True
+
                     self.set_mode(mode)
                     return False
 
@@ -168,6 +179,8 @@ class ContinuousVoiceListener:
         with self._lock:
             thread = self._thread
 
+        self._restart_mode = None
+        self._stop_serial += 1
         self._stop.set()
         self._record_stop.set()
         self._paused = False
@@ -261,6 +274,13 @@ class ContinuousVoiceListener:
 
         while not self._stop.is_set():
 
+            # The Speak button can pause the worker while the wake model is
+            # still loading. Do not open a second stream in that case.
+            if self._paused:
+                self._stream_stopped.set()
+                self._wait_for_resume()
+                continue
+
             microphone = None
 
             try:
@@ -323,6 +343,20 @@ class ContinuousVoiceListener:
                         pass
 
         if not fatal:
+            restart = self._restart_mode
+            serial = self._restart_serial
+            self._restart_mode = None
+
+            if restart is not None and serial == self._stop_serial:
+                self._stop.clear()
+                self._paused = False
+                self._resume_event.clear()
+                self._record_stop.clear()
+                self._mode = restart
+                self._state = "stopped"
+                self._run()
+                return
+
             self._state = "stopped"
             self._emit_state("stopped", force=True)
 

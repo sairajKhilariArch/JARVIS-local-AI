@@ -1,10 +1,10 @@
 {
   "theme": "blue",
   "voice_mode": "text_voice",
-  "wake_word": false,
+  "wake_word": true,
   "animations": true,
   "sidebar": true,
-  "right_panel": false,
+  "right_panel": true,
   "language": null,
   "microphone": null,
   "computer_control": null,

@@ -147,9 +147,20 @@ The desktop application puts text and voice in one window.
 - Type a message and press Enter. Shift+Enter makes a new line.
 - Press **Speak** or say **Hey Jarvis** to talk. Your speech becomes a user
   message and JARVIS replies with the Piper voice.
+- **Continuous** keeps listening after each answer, so you do not need the
+  wake word again. It ends after 20 seconds without a command, when you say
+  "Goodbye Jarvis", or when you press **End continuous**.
+- The Activity panel has **Start voice** and **Continuous** buttons and
+  shows the live state: starting, waiting for the wake word, listening,
+  processing, speaking, recovering the microphone, or unavailable.
+- The microphone is paused while JARVIS thinks and speaks. JARVIS does not
+  hear its own voice. One audio worker owns the microphone; the Speak button
+  pauses it before it opens a stream.
 - Text and voice use the same assistant, the same history and the same tools.
 - The sidebar shows recent conversations above Settings and Access. Use it
-  to search, rename, delete or start conversations.
+  to search, rename, delete, clear or start conversations. Right-click a
+  chat to pin it to the top. Pinned chats show a star. A tooltip shows the
+  message count and the last update time.
 - Multi-step control works, for example "open VS Code and type hello
   world". The window is focused and checked before typing.
 - Say "write a Snake game in the open file" to change the file shown in
@@ -312,8 +323,8 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Initial voice assistant implementation
 - [x] Wake word detection integration
 - [x] Initial listening mode
-- [ ] Reliable continuous listening
-- [ ] Improved conversation management
+- [x] Reliable continuous listening
+- [x] Improved conversation management
 - [ ] Advanced AI model integration
 - [ ] Local LLM integration
 - [ ] Computer automation

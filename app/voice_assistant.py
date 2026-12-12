@@ -122,16 +122,16 @@ class VoiceAssistant:
 
         return True
 
-    def process_command(self, microphone, text):
-        print(f"\nYou: {text}")
+    def process_command(self, microphone, user_text):
+        print(f"\nYou: {user_text}")
 
-        if text.lower().strip() in ("exit", "quit", "shutdown"):
+        if user_text.lower().strip() in ("exit", "quit", "shutdown"):
             self.speaker.speak("Goodbye. Shutting down JARVIS.")
             raise KeyboardInterrupt
 
         print("\nJARVIS is thinking...")
 
-        response = self.brain.ask(text)
+        response = self.brain.ask(user_text)
 
         print(f"\nJARVIS: {response}")
 

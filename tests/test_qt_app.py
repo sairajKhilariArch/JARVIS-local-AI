@@ -81,6 +81,13 @@ class FakeVoice:
     def stop_recording(self):
         pass
 
+    def transcribe(self, path):
+        return {
+            "text": "open notepad",
+            "language": "en",
+            "confidence": "high",
+        }
+
 
 class FakeWake:
     def start(self):
@@ -368,6 +375,29 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(self.window._continuous_active)
         self.assertFalse(self.listener.running)
 
+    def test_voice_command_reaches_the_same_chat(self):
+        self.window._handle_event({
+            "type": "voice_command",
+            "path": "fake-command.wav",
+            "mode": "wake",
+        })
+
+        end = time.monotonic() + 4.0
+        text = ""
+
+        while time.monotonic() < end:
+            QApplication.processEvents()
+
+            text = "\n".join(self.labels())
+
+            if "open notepad" in text and not self.window.busy:
+                break
+
+            time.sleep(0.01)
+
+        self.assertIn("open notepad", text)
+        self.assertIn("VOICE", text)
+
     def test_voice_state_changes_listening_status(self):
         self.window._handle_event({
             "type": "voice_state",
@@ -388,6 +418,43 @@ class QtWindowTests(unittest.TestCase):
 
         self.assertFalse(self.window._voice_listening)
         self.assertIn("Hey Jarvis", self.window.activity_var.text())
+
+    def test_rename_uses_the_selected_conversation(self):
+        first_id = self.service.current_id
+        second = self.service.new_conversation()
+        self.window._render_current()
+        self.window._refresh_history()
+
+        self.window.history.blockSignals(True)
+        self.window.history.setCurrentRow(
+            self.window._history_ids.index(first_id)
+        )
+        self.window.history.blockSignals(False)
+
+        with patch(
+            "app.ui.qt_window.QInputDialog.getText",
+            return_value=("Renamed first", True),
+        ):
+            self.window.rename_conversation()
+
+        self.assertEqual(
+            self.store.get(first_id)["title"], "Renamed first"
+        )
+        self.assertEqual(
+            self.store.get(second["id"])["title"], "New conversation"
+        )
+
+    def test_pinned_conversation_has_a_star_and_tooltip(self):
+        first_id = self.service.current_id
+        self.assertTrue(self.service.set_pinned(first_id, True))
+        self.window._refresh_history()
+
+        item = self.window.history.item(
+            self.window._history_ids.index(first_id)
+        )
+
+        self.assertTrue(item.text().startswith("★"))
+        self.assertIn("message", item.toolTip().lower())
 
     def test_text_ui_sends_and_resets(self):
         chat = FakeChat()

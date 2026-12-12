@@ -131,6 +131,20 @@ class StoreTests(unittest.TestCase):
         self.assertIn("Projects", titles)
         self.assertNotIn("Weather", titles)
 
+    def test_pin_sorts_first_and_persists(self):
+        first = self.store.new("First")
+        second = self.store.new("Second")
+        self.store.append(second["id"], "user", "newer")
+
+        self.assertTrue(self.store.set_pinned(first["id"], True))
+        self.assertEqual(self.store.all()[0]["id"], first["id"])
+
+        again = ConversationStore(path=self.path)
+        self.assertTrue(again.get(first["id"])["pinned"])
+
+        self.assertTrue(again.set_pinned(first["id"], False))
+        self.assertEqual(again.all()[0]["id"], second["id"])
+
     def test_rename_delete_and_clear(self):
         row = self.store.new()
         self.store.append(row["id"], "user", "hello")
@@ -198,6 +212,20 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(len(messages), 4)
         self.assertEqual(messages[2]["source"], "voice")
         self.assertEqual(len(assistant.conversation), 5)
+
+    def test_clear_a_conversation_that_is_not_open(self):
+        service, assistant, store, events = self.make_service()
+
+        first = service.current_id
+        service.send("first chat")
+
+        second = service.new_conversation()
+        service.send("second chat")
+
+        self.assertTrue(service.clear(first))
+        self.assertEqual(store.get(first)["messages"], [])
+        self.assertEqual(len(store.get(second["id"])["messages"]), 2)
+        self.assertEqual(service.current_id, second["id"])
 
     def test_conversation_switch_replays_history(self):
         service, assistant, store, events = self.make_service()

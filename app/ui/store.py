@@ -45,6 +45,7 @@ def new_conversation(title="New conversation"):
         "title": title,
         "created": stamp,
         "updated": stamp,
+        "pinned": False,
         "messages": [],
     }
 
@@ -84,6 +85,7 @@ class ConversationStore:
             row.setdefault("title", "New conversation")
             row.setdefault("created", _now())
             row.setdefault("updated", row["created"])
+            row["pinned"] = bool(row.get("pinned"))
 
     def save(self):
         """Write all conversations. A failure never breaks the interface."""
@@ -104,13 +106,20 @@ class ConversationStore:
 
     # ------------------------------------------------------------------
 
+    def _ordered(self, rows):
+        """Pinned conversations first, then the most recently changed."""
+
+        return sorted(
+            rows,
+            key=lambda row: (
+                0 if row.get("pinned") else 1,
+                -float(row.get("updated", 0) or 0),
+            ),
+        )
+
     def all(self):
         with self._lock:
-            return sorted(
-                self.conversations,
-                key=lambda row: row.get("updated", 0),
-                reverse=True,
-            )
+            return self._ordered(self.conversations)
 
     def search(self, query):
         wanted = " ".join(str(query or "").lower().split())
@@ -131,9 +140,7 @@ class ConversationStore:
                 if wanted in title or wanted in text:
                     matches.append(row)
 
-            return sorted(
-                matches, key=lambda row: row.get("updated", 0), reverse=True
-            )
+            return self._ordered(matches)
 
     def get(self, conversation_id):
         with self._lock:
@@ -166,6 +173,20 @@ class ConversationStore:
 
             row["title"] = cleaned[:80]
             row["updated"] = _now()
+            self.save()
+
+        return True
+
+    def set_pinned(self, conversation_id, pinned):
+        """Pin or unpin a conversation without changing its date."""
+
+        with self._lock:
+            row = self.get(conversation_id)
+
+            if row is None:
+                return False
+
+            row["pinned"] = bool(pinned)
             self.save()
 
         return True

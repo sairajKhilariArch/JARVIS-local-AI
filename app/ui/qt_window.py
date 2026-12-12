@@ -777,6 +777,13 @@ class QtJarvisWindow(QMainWindow):
 
         row_layout.addStretch(1)
 
+        self.continuous_quick = QPushButton("◌  Continuous")
+        self.continuous_quick.setToolTip(
+            "Listen for follow-up commands without the wake word"
+        )
+        self.continuous_quick.clicked.connect(self.toggle_continuous)
+        row_layout.addWidget(self.continuous_quick)
+
         self.voice_toggle = QPushButton("🔊  Voice on")
         self.voice_toggle.clicked.connect(self.toggle_voice_output)
         row_layout.addWidget(self.voice_toggle)
@@ -1063,8 +1070,25 @@ class QtJarvisWindow(QMainWindow):
         self._loading_history = True
 
         for row in rows:
-            item = QListWidgetItem("   " + str(row.get("title", "Conversation")))
+            pinned = bool(row.get("pinned"))
+            prefix = "★  " if pinned else "   "
+            item = QListWidgetItem(
+                prefix + str(row.get("title", "Conversation"))
+            )
             item.setData(Qt.UserRole, row["id"])
+
+            messages = [
+                message for message in row.get("messages", [])
+                if message.get("role") in ("user", "assistant", "error")
+            ]
+            count = len(messages)
+            stamp = time.strftime(
+                "%d %b %H:%M",
+                time.localtime(float(row.get("updated", 0) or 0)),
+            )
+            item.setToolTip(
+                f"{count} message{'s' if count != 1 else ''} · {stamp}"
+            )
             self.history.addItem(item)
 
         self._loading_history = False
@@ -1107,12 +1131,47 @@ class QtJarvisWindow(QMainWindow):
         self._refresh_history()
         self._set_activity("Conversation loaded")
 
+    def _target_history_id(self):
+        return self._selected_history_id() or self.service.current_id
+
     def _open_history_menu(self, position):
+        item = self.history.itemAt(position)
+
+        if item is not None:
+            self.history.blockSignals(True)
+            self.history.setCurrentItem(item)
+            self.history.blockSignals(False)
+
+        conversation_id = self._target_history_id()
+        row = self.service.store.get(conversation_id)
+        pinned = bool(row.get("pinned")) if row else False
+
         menu = QMenu(self)
+        menu.addAction(
+            "Unpin from top" if pinned else "Pin to top",
+            self.toggle_pin_conversation,
+        )
+        menu.addSeparator()
         menu.addAction("Rename", self.rename_conversation)
         menu.addAction("Delete", self.delete_conversation)
         menu.addAction("Clear", self.clear_conversation)
         menu.exec(self.history.mapToGlobal(position))
+
+    def toggle_pin_conversation(self):
+        conversation_id = self._target_history_id()
+        row = self.service.store.get(conversation_id)
+
+        if row is None:
+            return
+
+        pinned = not bool(row.get("pinned"))
+        self.service.set_pinned(conversation_id, pinned)
+        self._refresh_history()
+        self._set_activity(
+            "Conversation pinned to top"
+            if pinned
+            else "Conversation unpinned"
+        )
 
     def new_conversation(self, _event=None):
         if self.busy:
@@ -1126,7 +1185,7 @@ class QtJarvisWindow(QMainWindow):
         self.input.setFocus()
 
     def rename_conversation(self):
-        row = self.service.current()
+        row = self.service.store.get(self._target_history_id())
         if row is None:
             return
 
@@ -1144,7 +1203,7 @@ class QtJarvisWindow(QMainWindow):
         self._refresh_history()
 
     def delete_conversation(self):
-        conversation_id = self._selected_history_id() or self.service.current_id
+        conversation_id = self._target_history_id()
         if conversation_id is None:
             return
 
@@ -1176,10 +1235,16 @@ class QtJarvisWindow(QMainWindow):
             self._set_activity("Please wait for the current answer")
             return
 
+        conversation_id = self._target_history_id()
+        row = self.service.store.get(conversation_id)
+
+        if row is None:
+            return
+
         answer = QMessageBox.question(
             self,
             "Clear conversation",
-            "Clear the current conversation?",
+            f"Clear “{row.get('title')}”?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -1187,9 +1252,13 @@ class QtJarvisWindow(QMainWindow):
         if answer != QMessageBox.Yes:
             return
 
-        self.service.clear_current()
-        self._render_current()
+        self.service.clear(conversation_id)
+
+        if conversation_id == self.service.current_id:
+            self._render_current()
+
         self._refresh_history()
+        self._set_activity("Conversation cleared")
 
     # ------------------------------------------------------------------
     # input and sending
@@ -1437,6 +1506,7 @@ class QtJarvisWindow(QMainWindow):
 
     def _start_wake(self):
         self._continuous_active = False
+        self._voice_state = "loading"
         started = self.voice_loop.start("wake")
 
         if not started:
@@ -1490,6 +1560,7 @@ class QtJarvisWindow(QMainWindow):
         if self.voice_loop.running:
             self.voice_loop.set_mode("continuous")
         else:
+            self._voice_state = "loading"
             self.voice_loop.start("continuous")
 
         self._update_voice_controls()
@@ -1506,6 +1577,7 @@ class QtJarvisWindow(QMainWindow):
             if self.voice_loop.running:
                 self.voice_loop.set_mode("continuous")
             else:
+                self._voice_state = "loading"
                 self.voice_loop.start("continuous")
         else:
             if self.voice_loop.running:
@@ -1540,6 +1612,13 @@ class QtJarvisWindow(QMainWindow):
                 else "◌  Continuous: off"
             )
 
+        if hasattr(self, "continuous_quick"):
+            self.continuous_quick.setText(
+                "■  End continuous"
+                if self._continuous_active
+                else "◌  Continuous"
+            )
+
         if hasattr(self, "status_labels"):
             if self._voice_state == "unavailable":
                 label = "Unavailable"
@@ -1547,6 +1626,9 @@ class QtJarvisWindow(QMainWindow):
             elif self._voice_state == "loading":
                 label = "Starting"
                 color = self.colors["accent"]
+            elif self._voice_state == "stopped":
+                label = "Off"
+                color = self.colors["muted"]
             elif self._voice_state == "recovering":
                 label = "Recovering"
                 color = self.colors["error"]
@@ -1560,8 +1642,9 @@ class QtJarvisWindow(QMainWindow):
                 label = "Continuous"
                 color = self.colors["accent"]
             elif running:
-                label = "Wake word"
-                color = self.colors["success"]
+                starting = self._voice_state in ("stopped", "loading")
+                label = "Starting" if starting else "Wake word"
+                color = self.colors["accent"] if starting else self.colors["success"]
             elif not self._status or self._voice_ready():
                 label = "Off"
                 color = self.colors["muted"]
@@ -1873,6 +1956,9 @@ class QtJarvisWindow(QMainWindow):
             self._set_activity("Speaking")
             self._set_header("Speaking…")
             self._set_dots("voice", self.colors["accent"])
+
+            if hasattr(self, "status_labels"):
+                self.status_labels["voice"].setText("Speaking")
         else:
             self.stop_voice_button.hide()
             self.speaking_button.hide()
