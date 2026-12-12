@@ -1,5 +1,8 @@
 {
   "theme": "blue",
+  "model": null,
+  "temperature": null,
+  "max_tokens": null,
   "voice_mode": "text_voice",
   "wake_word": true,
   "animations": true,

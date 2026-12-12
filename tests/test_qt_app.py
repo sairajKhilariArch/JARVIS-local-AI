@@ -34,6 +34,7 @@ from app.ui.qt_window import QtJarvisWindow
 from app.ui.store import ConversationStore
 from app.ui.services import DesktopService
 from computer_control.folder_access import FolderAccessStore
+from config.settings import Settings
 
 
 APP = QApplication.instance() or QApplication([])
@@ -455,6 +456,48 @@ class QtWindowTests(unittest.TestCase):
 
         self.assertTrue(item.text().startswith("★"))
         self.assertIn("message", item.toolTip().lower())
+
+    def test_saved_model_settings_are_applied(self):
+        original = (
+            Settings.LLM_MODEL,
+            Settings.LLM_TEMPERATURE,
+            Settings.LLM_MAX_TOKENS,
+        )
+        self.addCleanup(
+            lambda: setattr(Settings, "LLM_MODEL", original[0])
+        )
+        self.addCleanup(
+            lambda: setattr(Settings, "LLM_TEMPERATURE", original[1])
+        )
+        self.addCleanup(
+            lambda: setattr(Settings, "LLM_MAX_TOKENS", original[2])
+        )
+
+        self.prefs.set("model", "saved-model")
+        self.prefs.set("temperature", 0.4)
+        self.prefs.set("max_tokens", 2048)
+
+        self.window._apply_startup_settings()
+
+        self.assertEqual(Settings.LLM_MODEL, "saved-model")
+        self.assertEqual(Settings.LLM_TEMPERATURE, 0.4)
+        self.assertEqual(Settings.LLM_MAX_TOKENS, 2048)
+
+    def test_missing_model_is_reported_honestly(self):
+        with patch.object(Settings, "LLM_MODEL", "missing-model"):
+            self.window._apply_status({
+                "models": ["loaded-model"],
+                "lm_error": "",
+                "microphone": "Test mic",
+                "computer": False,
+            })
+
+        self.assertEqual(
+            self.window.status_labels["ai"].text(), "Model missing"
+        )
+        self.assertIn(
+            "not loaded", self.window.detail_labels["model"].text()
+        )
 
     def test_text_ui_sends_and_resets(self):
         chat = FakeChat()

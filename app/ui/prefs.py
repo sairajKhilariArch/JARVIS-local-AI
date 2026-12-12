@@ -15,6 +15,9 @@ DEFAULT_PATH = PROJECT_ROOT / "memory" / "ui_preferences.json"
 
 DEFAULTS = {
     "theme": "cyan",
+    "model": None,
+    "temperature": None,
+    "max_tokens": None,
     "voice_mode": "text_voice",
     "wake_word": False,
     "animations": True,

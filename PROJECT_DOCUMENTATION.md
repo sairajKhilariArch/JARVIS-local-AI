@@ -531,7 +531,14 @@ Behaviour that matters:
 
 - **One brain.** Every user message, typed or spoken, calls
   `DesktopService.send`. There is no second assistant and no second LLM
-  client.
+  client. The one `LLMClient` reads the current model, temperature and
+  token limit at request time. A model change applies to the next answer;
+  no restart is needed.
+- **Model settings.** Settings > AI reads the model list from LM Studio and
+  saves the selected model, creativity and maximum answer length in
+  `memory/ui_preferences.json`. The saved model is applied at the next
+  start. If the selected model is not in the loaded model list, the panel
+  says "Model missing" and the model detail says "not loaded".
 - **One history.** Stored conversations are replayed into the assistant
   conversation when opened. The sidebar supports search, rename, delete and
   clear. Right-click selects the row and offers Pin to top or Unpin. Pinned
@@ -717,6 +724,7 @@ This table reflects the project information and source inspection available when
 | Python assistant entry points      | Implemented                                       | `python -m app.main` is the primary desktop entry point                |
 | Desktop application (text + voice) | Implemented; runtime verification required        | `app/ui/`; one assistant, one history; automated tests fake audio      |
 | Conversation management            | Implemented; automated tests                      | search, pin, rename, clear, delete, message count and time              |
+| Model selection and answer style   | Implemented; automated tests                      | saved model, temperature, token limit, loaded-model check               |
 | LM Studio client                   | Implemented                                       | Local OpenAI-compatible HTTP client exists                               |
 | Speech recognition                 | Implemented; runtime verification required        | faster-whisper integration and model path are present                    |
 | Piper speech output                | Implemented; import/runtime verification required | Piper voice module and model path are present                            |
@@ -760,6 +768,8 @@ The roadmap below describes a sensible direction for development. It is not a cl
 - Improve conversation handling and response consistency. (Conversation
   search, selection-aware rename/clear, pinning and message details are
   implemented.)
+- Model choice and answer style are saved, applied live and checked against
+  the loaded LM Studio model list.
 - Add clear feedback when the model server is unavailable.
 - Improve interruption, timeout, and recovery behavior.
 - Make voice settings and model settings easier to configure.
@@ -815,6 +825,14 @@ The roadmap below describes a sensible direction for development. It is not a cl
 - Confirm microphone permission is enabled.
 - Close applications that may be holding the audio device.
 - Test the audio device independently before debugging the assistant.
+
+### The selected model is not loaded
+
+- Open Settings > AI and press **Refresh models**.
+- Choose a model from the list that LM Studio has loaded.
+- If the list is empty, load a model in LM Studio first.
+- The status panel shows **Model missing** when the saved name is not in the
+  loaded list. A new answer can then fail with a clear message.
 
 ### Speech model cannot be loaded
 

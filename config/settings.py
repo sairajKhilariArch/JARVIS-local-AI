@@ -17,6 +17,12 @@ class Settings:
     LLM_MODEL = "granite-4.2-8b"
     LLM_TIMEOUT = 180
 
+    # Answer style. 0.0 is focused; 1.0 is more creative.
+    LLM_TEMPERATURE = 0.7
+
+    # 0 means the model or LM Studio chooses the answer length.
+    LLM_MAX_TOKENS = 0
+
     # Seconds allowed when JARVIS asks LM Studio which models it serves.
     LM_STUDIO_STATUS_TIMEOUT = 2
 

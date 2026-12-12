@@ -227,6 +227,14 @@ class ErrorTests(unittest.TestCase):
     def test_error_without_text(self):
         self.assertIn("try again", friendly_error(RuntimeError("")))
 
+    def test_missing_model_has_a_clear_message(self):
+        reply = friendly_error(
+            RuntimeError("LM Studio HTTP Error 404: model not found")
+        )
+
+        self.assertIn("not loaded", reply)
+        self.assertIn("Settings > AI", reply)
+
     def test_connection_words(self):
         for text in (
             "Cannot connect to LM Studio: refused",

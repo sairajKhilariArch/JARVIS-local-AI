@@ -13,21 +13,38 @@ class LLMClient:
         self.model = Settings.LLM_MODEL
         self.timeout = Settings.LLM_TIMEOUT
 
-    def chat(self, messages, temperature=0.7, tools=None, tool_choice="auto"):
+    def _refresh_settings(self):
+        """Use the current model and request settings for each answer."""
+
+        self.base_url = str(Settings.LM_STUDIO_BASE_URL or "").rstrip("/")
+        self.model = str(Settings.LLM_MODEL or "")
+        self.timeout = Settings.LLM_TIMEOUT
+
+    def chat(self, messages, temperature=None, tools=None, tool_choice="auto"):
         """The full reply message from LM Studio.
 
         With `tools`, the OpenAI tool list is sent too. The model may answer
         with `tool_calls`; it never runs anything.
         """
 
+        self._refresh_settings()
+
         url = f"{self.base_url}/chat/completions"
+
+        if temperature is None:
+            temperature = Settings.LLM_TEMPERATURE
 
         payload = {
             "model": self.model,
             "messages": messages,
-            "temperature": temperature,
+            "temperature": float(temperature),
             "stream": False
         }
+
+        max_tokens = int(Settings.LLM_MAX_TOKENS or 0)
+
+        if max_tokens > 0:
+            payload["max_tokens"] = max_tokens
 
         if tools:
             payload["tools"] = list(tools)
@@ -81,7 +98,7 @@ class LLMClient:
                 f"Invalid response received from LM Studio: {error}"
             ) from error
 
-    def generate(self, messages, temperature=0.7):
+    def generate(self, messages, temperature=None):
         """The reply text only, as before."""
 
         message = self.chat(messages, temperature)

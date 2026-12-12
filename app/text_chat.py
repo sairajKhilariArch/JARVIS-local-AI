@@ -43,10 +43,33 @@ def connection_error(error):
     )
 
 
+def missing_model_error(error):
+    """True when LM Studio says the selected model is not loaded."""
+
+    details = str(error or "").lower()
+
+    return "model" in details and any(
+        phrase in details
+        for phrase in (
+            "not found",
+            "not loaded",
+            "does not exist",
+            "unknown model",
+            "model_not_found",
+        )
+    )
+
+
 def friendly_error(error):
     """A short, useful message for a failed answer."""
 
     details = " ".join(str(error or "").split())
+
+    if missing_model_error(error):
+        return (
+            f"The selected model '{Settings.LLM_MODEL}' is not loaded in "
+            "LM Studio. Load it, or choose a loaded model in Settings > AI."
+        )
 
     if connection_error(error):
         return (

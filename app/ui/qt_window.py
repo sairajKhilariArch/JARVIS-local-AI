@@ -425,6 +425,21 @@ class QtJarvisWindow(QMainWindow):
         if isinstance(microphone, int) and microphone >= 0:
             Settings.VOICE_INPUT_DEVICE = microphone
 
+        model = self.prefs.get("model")
+
+        if isinstance(model, str) and model.strip():
+            Settings.LLM_MODEL = model.strip()
+
+        temperature = self.prefs.get("temperature")
+
+        if isinstance(temperature, (int, float)):
+            Settings.LLM_TEMPERATURE = max(0.0, min(2.0, float(temperature)))
+
+        max_tokens = self.prefs.get("max_tokens")
+
+        if isinstance(max_tokens, int) and max_tokens >= 0:
+            Settings.LLM_MAX_TOKENS = max_tokens
+
         language = self.prefs.get("language")
 
         if language in ("en", "hi", "mr"):
@@ -2113,19 +2128,38 @@ class QtJarvisWindow(QMainWindow):
         )
 
         connected = not lm_error and bool(models)
-        self.status_labels["ai"].setText(
-            "Connected" if connected else "Disconnected"
-        )
-        self._set_dots(
-            "ai", colors["success"] if connected else colors["error"]
-        )
         model = str(Settings.LLM_MODEL or "").strip()
-        self.detail_labels["model"].setText(
-            model if connected and model else "No model loaded"
+        model_loaded = (
+            connected
+            and bool(model)
+            and model in [str(name) for name in models]
         )
-        self.detail_labels["model"].setToolTip(
-            f"Model loaded in LM Studio: {model}" if model else "LM Studio"
-        )
+
+        if connected and model and not model_loaded:
+            self.status_labels["ai"].setText("Model missing")
+            self._set_dots("ai", colors["error"])
+        else:
+            self.status_labels["ai"].setText(
+                "Connected" if connected else "Disconnected"
+            )
+            self._set_dots(
+                "ai", colors["success"] if connected else colors["error"]
+            )
+
+        if connected and model and not model_loaded:
+            self.detail_labels["model"].setText(f"{model} (not loaded)")
+            self.detail_labels["model"].setToolTip(
+                "This model is not loaded in LM Studio. Available: "
+                + ", ".join(str(name) for name in models[:5])
+            )
+        else:
+            self.detail_labels["model"].setText(
+                model if connected and model else "No model loaded"
+            )
+            self.detail_labels["model"].setToolTip(
+                f"Model loaded in LM Studio: {model}"
+                if model else "LM Studio"
+            )
 
         self._update_voice_controls()
 

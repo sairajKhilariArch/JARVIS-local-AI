@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -434,6 +436,51 @@ class QtSettingsDialog(QDialog):
         self.model_box.setMinimumWidth(380)
         self.model_box.currentTextChanged.connect(self._model_changed)
         self._row(page, "Current model", "Used for new answers.", self.model_box)
+
+        page = self._section(
+            layout,
+            "Answer style",
+            "These settings apply to new answers. The conversation is kept.",
+        )
+
+        self.temperature_spin = QDoubleSpinBox()
+        self.temperature_spin.setRange(0.0, 2.0)
+        self.temperature_spin.setSingleStep(0.1)
+        self.temperature_spin.setDecimals(1)
+        self.temperature_spin.setValue(
+            float(Settings.LLM_TEMPERATURE)
+        )
+        self.temperature_spin.setMinimumWidth(140)
+        self.temperature_spin.valueChanged.connect(
+            self._temperature_changed
+        )
+        self._row(
+            page,
+            "Creativity",
+            "0 is focused. 1 is more creative. Most tasks work well at 0.7.",
+            self.temperature_spin,
+        )
+
+        self.tokens_spin = QSpinBox()
+        self.tokens_spin.setRange(0, 32768)
+        self.tokens_spin.setSingleStep(128)
+        self.tokens_spin.setSpecialValueText("Model default")
+        self.tokens_spin.setSuffix(" tokens")
+        self.tokens_spin.setValue(int(Settings.LLM_MAX_TOKENS or 0))
+        self.tokens_spin.setMinimumWidth(180)
+        self.tokens_spin.valueChanged.connect(self._tokens_changed)
+        self._row(
+            page,
+            "Maximum answer",
+            "0 lets the model choose the answer length.",
+            self.tokens_spin,
+        )
+
+        page = self._section(
+            layout,
+            "Model status",
+            "LM Studio must be running with a model loaded.",
+        )
 
         self.ai_status = QLabel("Checking the connection…")
         self.ai_status.setFont(self.fonts["small"])
@@ -1018,10 +1065,34 @@ class QtSettingsDialog(QDialog):
             return
 
         Settings.LLM_MODEL = model
+        self.app.prefs.set("model", model)
         llm = getattr(self.app.service.assistant, "llm", None)
         if llm is not None:
             llm.model = model
         self.ai_status.setText(f"New answers will use {model}.")
+
+    def _temperature_changed(self, value):
+        temperature = max(0.0, min(2.0, float(value)))
+        Settings.LLM_TEMPERATURE = temperature
+        self.app.prefs.set("temperature", temperature)
+
+        if hasattr(self, "ai_status"):
+            self.ai_status.setText(
+                f"New answers will use creativity {temperature:.1f}."
+            )
+
+    def _tokens_changed(self, value):
+        tokens = max(0, int(value))
+        Settings.LLM_MAX_TOKENS = tokens
+        self.app.prefs.set("max_tokens", tokens)
+
+        if hasattr(self, "ai_status"):
+            if tokens:
+                message = f"New answers can use up to {tokens} tokens."
+            else:
+                message = "New answers use the model's default length."
+
+            self.ai_status.setText(message)
 
     def refresh_models(self):
         if self._closed:

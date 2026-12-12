@@ -173,6 +173,9 @@ The desktop application puts text and voice in one window.
 - Settings are split into General, AI, Voice, Computer, Access and About.
   The Access page shows each folder and its path in plain words, with Read
   and Change switches.
+- Settings > AI lists the models that LM Studio reports. The chosen model,
+  creativity and maximum answer length are saved and used for new answers.
+  If the chosen model is not loaded, the status panel says so.
 - Assistant replies are Markdown, can be selected, and have a Copy button.
 
 Start the app with:
@@ -325,8 +328,8 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Initial listening mode
 - [x] Reliable continuous listening
 - [x] Improved conversation management
-- [ ] Advanced AI model integration
-- [ ] Local LLM integration
+- [x] Advanced AI model integration
+- [x] Local LLM integration
 - [ ] Computer automation
 - [ ] Persistent memory
 - [ ] Intelligent task planning

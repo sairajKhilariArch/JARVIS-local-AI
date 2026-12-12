@@ -356,7 +356,7 @@
       "id": "56634248c2b7460e9311c3e9a7657c8a",
       "title": "Hey, hi Jarvis Hey, hey Jarvis",
       "created": 1797097962.116522,
-      "updated": 1797097995.816902,
+      "updated": 1797098067.802783,
       "pinned": false,
       "messages": [
         {
@@ -369,6 +369,18 @@
           "role": "assistant",
           "text": "Hello! How can I help you today? 😊",
           "time": 1797097995.8168952,
+          "source": "voice"
+        },
+        {
+          "role": "user",
+          "text": "Hi Jarvis! Hey Jarvis! What is rust?",
+          "time": 1797098061.0635648,
+          "source": "voice"
+        },
+        {
+          "role": "assistant",
+          "text": "Rust is a **systems programming language** designed for safety, speed, and concurrency. It prevents common bugs (like null pointer dereferencing or data races) at compile time using an *ownership system* with rules enforced by the compiler. This makes it useful for low-level code (e.g., operating systems, browsers, embedded systems) while avoiding many runtime errors found in languages like C/C++. It’s developed by Mozilla and now maintained by a large open-source community.\n\nWould you like a simple example of Rust’s ownership rule or info on when to use it? 😊",
+          "time": 1797098067.8027773,
           "source": "voice"
         }
       ]

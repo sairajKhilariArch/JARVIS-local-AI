@@ -552,6 +552,18 @@ class PreferenceTests(unittest.TestCase):
         self.assertFalse(again.speaks("voice"))
         self.assertTrue(again.get("wake_word"))
 
+    def test_model_settings_persist(self):
+        prefs = Preferences(path=self.path)
+        prefs.set("model", "saved-model")
+        prefs.set("temperature", 0.4)
+        prefs.set("max_tokens", 2048)
+
+        again = Preferences(path=self.path)
+
+        self.assertEqual(again.get("model"), "saved-model")
+        self.assertEqual(again.get("temperature"), 0.4)
+        self.assertEqual(again.get("max_tokens"), 2048)
+
     def test_voice_modes(self):
         self.assertEqual(set(VOICE_MODES), {"text", "text_voice", "voice"})
 
