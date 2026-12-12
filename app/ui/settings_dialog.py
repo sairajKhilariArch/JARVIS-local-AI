@@ -1112,7 +1112,7 @@ class SettingsDialog(tk.Toplevel):
 
         tk.Label(
             section,
-            text=f"Version 1.0",
+            text=f"Version 2.0",
             background=colors["panel"],
             foreground=colors["muted"],
             font=fonts["small"],

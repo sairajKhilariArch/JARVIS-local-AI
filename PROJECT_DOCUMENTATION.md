@@ -42,6 +42,7 @@
 | Item                             | Description                           |
 | -------------------------------- | ------------------------------------- |
 | Project name                     | JARVIS                                |
+| Version                          | 2.0.0                                 |
 | Project type                     | Voice-first personal AI assistant     |
 | Primary language                 | Python                                |
 | Primary AI interface             | LM Studio local OpenAI-compatible API |

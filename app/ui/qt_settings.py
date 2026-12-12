@@ -944,7 +944,7 @@ class QtSettingsDialog(QDialog):
     def _build_about(self, layout):
         page = self._section(layout, "JARVIS")
         version = QLabel(
-            f"Version 1.0\n\nA local personal assistant for Windows. It can "
+            f"Version 2.0\n\nA local personal assistant for Windows. It can "
             "talk, listen, control applications and help with code, using a "
             "model that runs on this computer."
         )

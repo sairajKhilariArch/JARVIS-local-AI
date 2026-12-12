@@ -55,7 +55,7 @@ from speech.continuous_listener import ContinuousVoiceListener
 
 
 APP_TITLE = "JARVIS"
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 PLACEHOLDER = "Ask JARVIS anything…"
 HINT = "Enter to send  ·  Shift + Enter for a new line"
 

@@ -29,7 +29,7 @@ from config.settings import Settings
 
 
 APP_TITLE = "JARVIS"
-APP_VERSION = "1.0.0"
+APP_VERSION = "2.0.0"
 PLACEHOLDER = "Ask JARVIS anything\u2026"
 HINT = "Enter to send  \u00b7  Shift + Enter for a new line"
 

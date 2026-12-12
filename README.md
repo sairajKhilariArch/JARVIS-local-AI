@@ -21,6 +21,7 @@
 ![AI](https://img.shields.io/badge/Artificial_Intelligence-Powered-00D9FF?style=for-the-badge)
 ![Voice](https://img.shields.io/badge/Voice-Enabled-8A2BE2?style=for-the-badge)
 ![Status](https://img.shields.io/badge/Development-Active-success?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-2.0.0-2ea44f?style=for-the-badge)
 
 <br/>
 
@@ -340,11 +341,11 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Improved conversation management
 - [x] Advanced AI model integration
 - [x] Local LLM integration
-- [ ] Computer automation
-- [ ] Persistent memory
+- [x] Computer automation
+- [x] Persistent memory
 - [ ] Intelligent task planning
-- [ ] Advanced security and permissions
-- [ ] Desktop interface
+- [x] Advanced security and permissions
+- [x] Desktop interface
 - [ ] Complete personal AI assistant experience
 
 # 🔐 Security Philosophy
