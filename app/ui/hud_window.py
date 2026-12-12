@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -197,13 +198,26 @@ class JarvisHud(QWidget):
         self.messages_label = QLabel("", self.body)
         self.messages_label.setObjectName("hudMessages")
         self.messages_label.setWordWrap(True)
+        self.messages_label.setAlignment(
+            Qt.AlignLeft | Qt.AlignTop
+        )
         self.messages_label.setTextInteractionFlags(
             Qt.TextSelectableByMouse
         )
-        self.messages_label.setSizePolicy(
-            QSizePolicy.Preferred, QSizePolicy.Expanding
+        # Scroll area: long chats scroll inside. The window height
+        # stays fixed by the user, never grows with message count.
+        self.messages_scroll = QScrollArea(self.body)
+        self.messages_scroll.setObjectName("hudMessagesScroll")
+        self.messages_scroll.setWidgetResizable(True)
+        self.messages_scroll.setFrameShape(QFrame.NoFrame)
+        self.messages_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff
         )
-        body_layout.addWidget(self.messages_label, 1)
+        self.messages_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarAsNeeded
+        )
+        self.messages_scroll.setWidget(self.messages_label)
+        body_layout.addWidget(self.messages_scroll, 1)
 
         self.activity_label = QLabel("", self.body)
         self.activity_label.setObjectName("hudActivity")
@@ -295,35 +309,94 @@ class JarvisHud(QWidget):
         if self.isVisible():
             self._raise()
 
+    def _screen_geometry(self):
+        """Available screen area, or a sane fallback. Never huge."""
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            if geo.width() > 0 and geo.height() > 0:
+                return geo
+        return type("Geo", (), {"left": lambda s: 0, "top": lambda s: 0,
+                                "right": lambda s: 1280,
+                                "bottom": lambda s: 720,
+                                "width": lambda s: 1280,
+                                "height": lambda s: 720})()
+
+    def _clamp_size(self, width, height):
+        """Clamp to screen. Bad/huge saved values become the default."""
+        geo = self._screen_geometry()
+        max_w = max(320, geo.width() - 8)
+        max_h = max(180, geo.height() - 8)
+        try:
+            width = int(width)
+            height = int(height)
+        except (TypeError, ValueError):
+            return 380, 460
+        # A saved height well above any real screen is corrupt (old bug
+        # saved the layout height). Fall back to the default size.
+        if width < 320 or height < 180 or width > max_w + 200 or height > max_h + 200:
+            return (min(380, max_w), min(460, max_h))
+        return (max(320, min(max_w, width)),
+                max(180, min(max_h, height)))
+
+    def _clamp_pos(self, x, y, width, height):
+        geo = self._screen_geometry()
+        # Keep at least 60 px of the window on screen both ways.
+        nx = max(geo.left() - width + 60, min(geo.right() - 60, int(x)))
+        ny = max(geo.top(), min(geo.bottom() - 60, int(y)))
+        return nx, ny
+
+    def _keep_on_screen(self):
+        """Move/clamp now if the window sticks out vertically."""
+        if self._collapsed:
+            return
+        geo = self._screen_geometry()
+        width, height = self._clamp_size(self.width(), self.height())
+        if (width, height) != (self.width(), self.height()):
+            self.resize(width, height)
+        nx, ny = self._clamp_pos(self.x(), self.y(), width, height)
+        if (nx, ny) != (self.x(), self.y()):
+            self.move(nx, ny)
+
     def _restore_geometry(self):
         size = self.prefs.get("hud_size")
         pos = self.prefs.get("hud_position")
         if isinstance(size, (list, tuple)) and len(size) == 2:
-            width = max(320, min(900, int(size[0])))
-            height = max(180, min(900, int(size[1])))
-            self.resize(width, height)
+            width, height = self._clamp_size(size[0], size[1])
         else:
-            self.resize(380, 460)
+            width, height = self._clamp_size(380, 460)
+        self.resize(width, height)
         if isinstance(pos, (list, tuple)) and len(pos) == 2:
-            screen = QApplication.primaryScreen()
-            if screen is not None:
-                geo = screen.availableGeometry()
-                x = max(geo.left(), min(geo.right() - 60, int(pos[0])))
-                y = max(geo.top(), min(geo.bottom() - 60, int(pos[1])))
-                self.move(x, y)
-                return
+            try:
+                x, y = self._clamp_pos(pos[0], pos[1], width, height)
+            except (TypeError, ValueError):
+                x, y = 24, 24
+            self.move(x, y)
+            return
         self.move(24, 24)
 
     def _save_geometry(self):
-        self.prefs.set("hud_position", [self.x(), self.y()], save=False)
-        self.prefs.set("hud_size", [self.width(), self.height()], save=False)
+        width, height = self.width(), self.height()
+        if self._collapsed:
+            # Never save the fixed 118 collapsed height as expanded size.
+            saved = self._expanded_size
+            if saved is not None and saved.height() > 200:
+                width, height = saved.width(), saved.height()
+            else:
+                width, height = 380, 460
+        width, height = self._clamp_size(width, height)
+        x, y = self._clamp_pos(self.x(), self.y(), width, height)
+        self.prefs.set("hud_position", [x, y], save=False)
+        self.prefs.set("hud_size", [width, height], save=False)
         self.prefs.set("hud_collapsed", self._collapsed, save=False)
         self.prefs.save()
 
     def show_hud(self):
         self.apply_prefs()
+        self._keep_on_screen()
         self.sync_from_main()
         self.show()
+        self._keep_on_screen()
         self._raise()
         self.input_edit.setFocus()
 
@@ -375,11 +448,16 @@ class JarvisHud(QWidget):
         else:
             # Clear the fixed collapsed height before restoring size.
             self.setMinimumHeight(180)
-            self.setMaximumHeight(16777215)
+            self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
             if self._expanded_size is not None and self._expanded_size.height() > 200:
-                self.resize(self._expanded_size)
+                w, h = self._clamp_size(
+                    self._expanded_size.width(),
+                    self._expanded_size.height(),
+                )
+                self.resize(w, h)
             elif self.height() < 250:
-                self.resize(380, 460)
+                w, h = self._clamp_size(380, 460)
+                self.resize(w, h)
 
     def _apply_collapse_restored(self):
         """Apply collapsed state without losing restored geometry."""
@@ -390,13 +468,15 @@ class JarvisHud(QWidget):
             self.setFixedHeight(118)
         else:
             self.setMinimumHeight(180)
-            self.setMaximumHeight(16777215)
+            self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
             if self.height() < 180 or self.height() > 2000:
-                self.resize(380, 460)
+                w, h = self._clamp_size(380, 460)
+                self.resize(w, h)
 
     def toggle_collapse(self):
         self._collapsed = not self._collapsed
         self._apply_collapse()
+        self._keep_on_screen()
         self._save_geometry()
         if not self._collapsed:
             self.input_edit.setFocus()
@@ -413,6 +493,7 @@ class JarvisHud(QWidget):
 
     def mouseReleaseEvent(self, event):
         self._drag_offset = None
+        self._keep_on_screen()
         self._save_geometry()
         super().mouseReleaseEvent(event)
 
@@ -528,6 +609,13 @@ class JarvisHud(QWidget):
                 )
         html = "<br><br>".join(parts[-30:])
         self.messages_label.setText(html)
+        self._scroll_messages_bottom()
+
+    def _scroll_messages_bottom(self):
+        bar = self.messages_scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        # Layout may not be final yet; repeat once after paint.
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
     def _append_local(self, name, text):
         current = self.messages_label.text()
@@ -537,6 +625,7 @@ class JarvisHud(QWidget):
         self.messages_label.setText(
             (current + "<br><br>" + chunk) if current else chunk
         )
+        self._scroll_messages_bottom()
 
     def set_status(self, text):
         self.status_label.setText(str(text or "Ready"))
