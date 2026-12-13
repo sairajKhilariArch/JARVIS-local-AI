@@ -1,0 +1,58 @@
+name: Test and release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compute version
+        id: version
+        run: |
+          BASE_COMMIT="f9cf049090f833ce94a1947eb494de5c0c75755a"
+          COUNT=$(git rev-list --count "${BASE_COMMIT}..HEAD")
+          echo "count=$COUNT" >> $GITHUB_OUTPUT
+          echo "tag=v3.0.$COUNT" >> $GITHUB_OUTPUT
+      - name: Create tag if missing
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          if git rev-parse "${{ steps.version.outputs.tag }}" >/dev/null 2>&1; then
+            echo "Tag already exists"
+          else
+            git tag "${{ steps.version.outputs.tag }}"
+            git push origin "${{ steps.version.outputs.tag }}"
+          fi
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            --title "JARVIS ${{ steps.version.outputs.tag }}" \
+            --notes "Automated release for commit ${{ github.sha }}." \
+            --verify-tag || echo "Release may already exist"
