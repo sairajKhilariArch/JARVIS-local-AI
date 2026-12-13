@@ -12,6 +12,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
+from app.ui import design_tokens as _tokens
+
 
 # One design system. Same colour meaning in every palette.
 # 6 dark palettes + 6 light palettes. Each palette uses at least 6 strong
@@ -747,6 +749,11 @@ QLabel#statusPill {
     border-radius: 10px;
     padding: 4px 10px;
 }
+QLabel#statusPill[kind="ok"] { color: $on_success; background: $success; }
+QLabel#statusPill[kind="warning"] { color: $text; background: $warning; }
+QLabel#statusPill[kind="error"] { color: $on_danger; background: $error; }
+QLabel#statusPill[kind="info"] { color: $text; background: $info; }
+QLabel#statusPill[kind="muted"]:disabled { color: $subtle; }
 QLabel#activityNow {
     color: $accent;
     font-weight: bold;
@@ -755,8 +762,9 @@ QPushButton {
     background: $elevated;
     color: $text;
     border: none;
-    border-radius: 8px;
+    border-radius: ${radius_medium}px;
     padding: 7px 12px;
+    min-height: ${control_height_small}px;
 }
 QPushButton:hover {
     background: $card_hover;
@@ -855,6 +863,26 @@ QPushButton#modeSegment {
 }
 QPushButton#modeSegment:hover {
     color: $text;
+}
+QPushButton#workspaceButton {
+    background: transparent;
+    border: none;
+    border-radius: ${radius_small}px;
+    color: $muted;
+    padding: 4px 12px;
+    font-weight: bold;
+    min-height: ${control_height_small}px;
+}
+QPushButton#workspaceButton:hover {
+    color: $text;
+    background: $panel_alt;
+}
+QPushButton#workspaceButton:checked {
+    background: $accent_soft;
+    color: $accent;
+}
+QPushButton#workspaceButton:focus {
+    border: 2px solid $focus;
 }
 QPushButton#modeSegment:checked {
     background: $accent_soft;
@@ -1164,6 +1192,7 @@ def stylesheet(colors):
     # can never leave a raw $placeholder in the stylesheet.
     merged = dict(PALETTES["cyan"])
     merged.update(colors)
+    merged.update(_tokens.tokens_for(merged))
     return _STYLESHEET.substitute(merged)
 
 

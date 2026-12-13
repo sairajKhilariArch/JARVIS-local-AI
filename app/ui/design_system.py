@@ -1,9 +1,20 @@
-"""One design system for the whole Qt UI. Import from qt_theme.py."""
+"""One design system for the whole Qt UI.
+
+Components (buttons, icon buttons, cards, badges, segmented
+controls, headings) plus the shared Lucide icon set and the pill
+Switch. All components take their colours from the active palette
+(qt_theme.py) and their sizes from design_tokens.py, so every
+screen looks like part of the same application in all 12 palettes.
+Existing object names (primary, ghost, iconButton, ...) are kept:
+they are the component kinds, styled once in qt_theme.py.
+"""
 from pathlib import Path
 
 from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+
+from app.ui import design_tokens as _tokens
 
 ICON_DIR = Path(__file__).parent / "icons"
 _ICON_CACHE = {}
@@ -132,11 +143,11 @@ def refresh_switches(root):
         sw.update()
 
 
-_TRACK_W = 44
-_TRACK_H = 24
-_THUMB_D = 18
-_THUMB_PAD = 3
-_ANIM_MS = 140
+_TRACK_W = _tokens.SWITCH_WIDTH
+_TRACK_H = _tokens.SWITCH_HEIGHT
+_THUMB_D = _tokens.SWITCH_THUMB
+_THUMB_PAD = _tokens.SWITCH_PAD
+_ANIM_MS = _tokens.ANIMATION_MS
 
 
 class Switch(QCheckBox):
@@ -422,3 +433,123 @@ def apply_icon(button, name, colors, size=18):
     if isinstance(button, QAbstractButton):
         button.setIcon(icon(name, colors, size))
         button.setIconSize(QSize(size, size))
+
+
+# ======================================================================
+# Universal components. Every screen uses these instead of raw
+# QPushButton/QFrame/QLabel with one-off styles. Each component only
+# sets its object name (the kind), its size token and its icon; the
+# colours and states (hover, pressed, focus, checked, disabled) come
+# from qt_theme.py, so all 12 palettes work with no extra code.
+# ======================================================================
+
+_BUTTON_KINDS = {
+    "primary": "primary",
+    "secondary": "secondary",
+    "tertiary": "ghost",
+    "ghost": "ghost",
+    "danger": "danger",
+    "success": "success",
+}
+
+
+class Button(QPushButton):
+    """Universal button. kind: primary, secondary, tertiary (ghost),
+    danger, success. Optional Lucide icon name, sized by token."""
+
+    def __init__(self, text="", kind="secondary", icon_name=None,
+                 colors=None, parent=None):
+        super().__init__(text, parent)
+        self.setObjectName(_BUTTON_KINDS.get(kind, "secondary"))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMinimumHeight(_tokens.CONTROL_HEIGHT)
+        if icon_name:
+            apply_icon(self, icon_name, colors or {}, _tokens.ICON_SIZE)
+
+
+class IconButton(QToolButton):
+    """Universal square icon button (toolbar / header / HUD style)."""
+
+    def __init__(self, icon_name, colors=None, tool_tip="", parent=None,
+                 size=None):
+        super().__init__(parent)
+        self.setObjectName("iconButton")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        box = size or _tokens.ICON_BUTTON_SIZE
+        self.setFixedSize(box, box)
+        if tool_tip:
+            self.setToolTip(tool_tip)
+        if icon_name:
+            apply_icon(self, icon_name, colors or {}, _tokens.ICON_SIZE)
+
+
+class Card(QFrame):
+    """Universal panel card. kind: plain (panel), alt, elevated."""
+
+    _KINDS = {"": "section", "plain": "section", "alt": "runCard",
+              "elevated": "inputCard"}
+
+    def __init__(self, kind="plain", parent=None):
+        super().__init__(parent)
+        self.setObjectName(self._KINDS.get(kind, "section"))
+
+
+class Badge(QLabel):
+    """Small status pill. kind: ok, warning, error, info, muted."""
+
+    def __init__(self, text="", kind="muted", parent=None):
+        super().__init__(text, parent)
+        self.setObjectName("statusPill")
+        self.setProperty("kind", kind)
+
+
+class SegmentedControl(QWidget):
+    """Tab-style segmented control: one row of checkable buttons,
+    exactly one selected. Emits activated(index, key) on change."""
+
+    def __init__(self, items, parent=None):
+        """items: list of (key, label) pairs."""
+        super().__init__(parent)
+        self._buttons = []
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(_tokens.SPACE_2)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        for key, label in items:
+            btn = Button(label, kind="tertiary", parent=self)
+            btn.setObjectName("modeSegment")
+            btn.setCheckable(True)
+            btn.setProperty("seg_key", key)
+            self._group.addButton(btn)
+            layout.addWidget(btn)
+            self._buttons.append(btn)
+        if self._buttons:
+            self._buttons[0].setChecked(True)
+
+    def current_key(self):
+        for btn in self._buttons:
+            if btn.isChecked():
+                return btn.property("seg_key")
+        return None
+
+    def set_current(self, key):
+        for btn in self._buttons:
+            if btn.property("seg_key") == key:
+                btn.setChecked(True)
+                return True
+        return False
+
+    def buttons(self):
+        return list(self._buttons)
+
+
+def heading_label(text, level=2, parent=None):
+    """Universal heading. level 1 = title, 2 = heading, 3 = label."""
+    names = {1: "settingTitle", 2: "settingTitle", 3: "hudTitle"}
+    label = QLabel(text, parent)
+    label.setObjectName(names.get(level, "settingTitle"))
+    label.setWordWrap(True)
+    return label

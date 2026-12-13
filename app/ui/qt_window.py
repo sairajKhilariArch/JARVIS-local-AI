@@ -60,7 +60,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import qt_theme, qt_render
-from app.ui.design_system import NAV_ICONS, Switch, apply_switch_theme, icon as ds_icon, refresh_switches
+from app.ui.design_system import (
+    NAV_ICONS, Button, Card, IconButton, SegmentedControl, Switch,
+    apply_icon, apply_switch_theme, heading_label, icon as ds_icon,
+    refresh_switches,
+)
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
@@ -1141,12 +1145,12 @@ class QtJarvisWindow(QMainWindow):
             ("Chat", "Chat", "message-square"),
             ("Code", "Code", "code"),
         ):
-            btn = QPushButton(label)
+            btn = Button(label, kind="tertiary", icon_name=icon_name,
+                         colors=self.colors)
             btn.setObjectName("workspaceButton")
+            btn.setIconSize(QSize(16, 16))
             btn.setCheckable(True)
-            btn.setIcon(ds_icon(icon_name, self.colors, 16))
             btn.setToolTip(f"{label} workspace")
-            btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(
                 lambda _checked=False, m=mode: self._set_workspace_mode(m)
             )
@@ -1156,14 +1160,16 @@ class QtJarvisWindow(QMainWindow):
 
         # Third top option: Details. Opens the whole More-details section
         # (tabs, LIVE DATA facts, RUN LOG) as a centre page.
-        self.details_workspace_btn = QPushButton("Details")
+        self.details_workspace_btn = Button(
+            "Details", kind="tertiary", icon_name="activity",
+            colors=self.colors,
+        )
         self.details_workspace_btn.setObjectName("workspaceButton")
+        self.details_workspace_btn.setIconSize(QSize(16, 16))
         self.details_workspace_btn.setCheckable(True)
-        self.details_workspace_btn.setIcon(ds_icon("activity", self.colors, 16))
         self.details_workspace_btn.setToolTip(
             "Show task, context, changes, review, memory, agents and facts"
         )
-        self.details_workspace_btn.setCursor(Qt.PointingHandCursor)
         self.details_workspace_btn.clicked.connect(self._toggle_details_page)
         ws_group.addButton(self.details_workspace_btn)
         header_layout.addWidget(self.details_workspace_btn)
