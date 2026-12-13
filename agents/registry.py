@@ -2,7 +2,9 @@
 
 from agents.document_agent import DocumentAgent
 from agents.file_agent import FileAgent
+from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
+from agents.memory_agent import MemoryAgent
 from agents.location_agent import LocationAgent
 
 
@@ -24,6 +26,13 @@ AGENT_CLASSES = {
     "repo": LibrarianAgent,
     "github": LibrarianAgent,
     "repository": LibrarianAgent,
+    "memory": MemoryAgent,
+    "persistent_memory": MemoryAgent,
+    "hermes_memory": MemoryAgent,
+    "reviewer": CodeReviewerAgent,
+    "code_reviewer": CodeReviewerAgent,
+    "code-reviewer": CodeReviewerAgent,
+    "review": CodeReviewerAgent,
 }
 
 

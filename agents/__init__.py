@@ -1,6 +1,12 @@
 """Agents that live in their own modules and can be registered."""
 
 from agents.base import Agent
+from agents.code_reviewer_agent import (
+    CodeReviewAgent,
+    CodeReviewerAgent,
+    ReviewAgent,
+    ReviewerAgent,
+)
 from agents.document_agent import (
     AnalysisAgent,
     DocumentAgent,
@@ -19,6 +25,11 @@ from agents.document_agent import (
     ReaderAgent,
 )
 from agents.file_agent import FileAgent
+from agents.memory_agent import (
+    HermesMemoryAgent,
+    MemoryAgent,
+    PersistentMemoryAgent,
+)
 from agents.librarian_agent import (
     GitHubAgent,
     LibrarianAgent,
@@ -31,6 +42,8 @@ from agents.registry import AGENT_CLASSES, build_agents, get_agent
 __all__ = [
     "Agent",
     "AnalysisAgent",
+    "CodeReviewAgent",
+    "CodeReviewerAgent",
     "DocumentAgent",
     "DocumentAnalyzer",
     "DocumentAnalyzerAgent",
@@ -44,11 +57,16 @@ __all__ = [
     "FileReader",
     "FileReaderAgent",
     "GitHubAgent",
+    "HermesMemoryAgent",
     "LibrarianAgent",
     "LocationAgent",
+    "MemoryAgent",
+    "PersistentMemoryAgent",
     "PdfAgent",
     "PdfReader",
     "ReaderAgent",
+    "ReviewAgent",
+    "ReviewerAgent",
     "RepoAgent",
     "RepoResearcherAgent",
     "AGENT_CLASSES",

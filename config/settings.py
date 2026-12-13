@@ -382,6 +382,12 @@ class Settings:
     # about its code and documentation.
     REPO_RESEARCH_ENABLED = True
 
+    # Allow reviewing code files and git diffs.
+    CODE_REVIEW_ENABLED = True
+
+    # Allow persistent curated memory files (MEMORY.md, USER.md).
+    MEMORY_ENABLED = True
+
     # Projects must live inside one of these folders.
     PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
 
