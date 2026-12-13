@@ -1,8 +1,11 @@
 """
-A thin conversation map that sits next to the left bar.
+A vertical dotted line beside the left bar.
 
-Each small colored block is one real message in the open conversation.
-The colors follow the role: you, JARVIS, a tool, or an error. The strip
+One small colored block is one real message in the open conversation.
+A dotted colored link joins each block to the next block, top to
+bottom, with a small arm that points to the chat. The colors follow
+the role: you, JARVIS, a tool, or an error. Hover a block to read the
+message. Click a block to jump the chat to that place. The strip
 does not make up activity: an empty conversation has no blocks.
 """
 
@@ -10,14 +13,18 @@ import json
 
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QPen
 from PySide6.QtWidgets import QWidget
 
 
 class ConversationSpine(QWidget):
-    """Vertical dotted display of the open conversation."""
+    """Vertical dotted line joining one block per message."""
 
     WIDTH = 22
-    BASE_TIP = "Conversation trace. One colored block per message."
+    BASE_TIP = (
+        "Conversation line. One colored block per message, joined "
+        "top to bottom. Hover to read. Click to jump to that message."
+    )
 
     def __init__(self, colors, parent=None):
         super().__init__(parent)
@@ -25,11 +32,18 @@ class ConversationSpine(QWidget):
         self._messages = []
         self._hits = []
         self._hover = -1
+        self._on_point_clicked = None
         self.setObjectName("conversationSpine")
         self.setFixedWidth(self.WIDTH)
         self.setMinimumHeight(80)
         self.setMouseTracking(True)
         self.setToolTip(self.BASE_TIP)
+
+    # ------------------------------------------------------------------
+
+    def set_on_point_clicked(self, callback):
+        """Set the action for a click on a block (message index)."""
+        self._on_point_clicked = callback
 
     # ------------------------------------------------------------------
 
@@ -53,6 +67,44 @@ class ConversationSpine(QWidget):
     def dot_colors(self):
         return [self._color_for(message).name() for message in self._messages]
 
+    def segment_colors(self):
+        """One blended color per link between two blocks."""
+        colors = [self._color_for(message) for message in self._messages]
+        return [
+            self._blend(colors[i], colors[i + 1]).name()
+            for i in range(len(colors) - 1)
+        ]
+
+    @staticmethod
+    def _blend(first, second):
+        return QColor(
+            (first.red() + second.red()) // 2,
+            (first.green() + second.green()) // 2,
+            (first.blue() + second.blue()) // 2,
+        )
+
+    def _centers(self, count=None, height=None):
+        count = len(self._messages) if count is None else count
+        height = self.height() if height is None else height
+        if count <= 0 or height <= 0:
+            return []
+        top = 12.0
+        bottom = max(top, height - 12.0)
+        if count == 1:
+            return [(top + bottom) / 2.0]
+        step = (bottom - top) / (count - 1)
+        return [top + step * index for index in range(count)]
+
+    def connection_points(self):
+        """(index, x, y, color) for each block, top to bottom."""
+        middle = self.width() / 2.0
+        return [
+            (index, middle, center_y, self._color_for(message).name())
+            for index, (center_y, message) in enumerate(
+                zip(self._centers(), self._messages)
+            )
+        ]
+
     def sizeHint(self):
         return QSize(self.WIDTH, 240)
 
@@ -74,6 +126,8 @@ class ConversationSpine(QWidget):
                 return QColor(self.colors.get("error", "#EF4444"))
             if status in ("pending", "waiting", "approval", "ask"):
                 return QColor(self.colors.get("warning", "#F59E0B"))
+            if status in ("ok", "done", "success", "completed"):
+                return QColor(self.colors.get("success", "#22C55E"))
             return QColor(self.colors.get("info", "#3B82F6"))
 
         if role == "user":
@@ -127,57 +181,100 @@ class ConversationSpine(QWidget):
         painter.setPen(Qt.NoPen)
 
         middle = width / 2.0
-        top = 10.0
-        bottom = max(top, height - 10.0)
-
-        guide = QColor(self.colors.get("muted", "#94A3B8"))
-        guide.setAlpha(65)
-        painter.setBrush(guide)
-        y = top
-        while y <= bottom:
-            painter.drawEllipse(QRectF(middle - 0.8, y, 1.6, 1.6))
-            y += 6.0
-
+        right = float(width) - 1.0
         count = len(self._messages)
+        centers = self._centers(count, height)
+        colors = [self._color_for(message) for message in self._messages]
         self._hits = []
 
+        top = centers[0] if centers else 12.0
+        bottom = centers[-1] if centers else max(top, height - 12.0)
+
+        # Faint dotted guide when the conversation is empty.
         if not count:
+            guide = QColor(self.colors.get("muted", "#94A3B8"))
+            guide.setAlpha(65)
+            painter.setBrush(guide)
+            y = top
+            while y <= bottom:
+                painter.drawEllipse(QRectF(middle - 0.8, y, 1.6, 1.6))
+                y += 6.0
             painter.end()
             return
 
-        step = (bottom - top) / (count - 1) if count > 1 else 0.0
-        size = 7.0 if count == 1 else max(1.6, min(7.0, step * 0.72))
+        # Lots of color: a soft halo of the full line colour.
+        if count > 1:
+            halo = QColor(self.colors.get("info", "#3B82F6"))
+            halo.setAlpha(38)
+            painter.setBrush(halo)
+            painter.drawRoundedRect(
+                QRectF(middle - 4.5, top - 4.5, 9, bottom - top + 9), 4.5, 4.5
+            )
+
+        # Join each block to the next block with a dotted colored link.
+        # The link color blends the two blocks it joins.
+        painter.setPen(Qt.NoPen)
+        for index in range(count - 1):
+            link = self._blend(colors[index], colors[index + 1])
+            link.setAlpha(235)
+            painter.setBrush(link)
+            start = centers[index]
+            end = centers[index + 1]
+            y = start + 5.0
+            while y < end - 4.0:
+                size = 2.2
+                painter.drawRoundedRect(
+                    QRectF(middle - size / 2, y, size, size + 1.6), 1.1, 1.1
+                )
+                y += 5.6
+
+        if count == 1:
+            step = 0.0
+        else:
+            step = centers[1] - centers[0]
+        size = 7.0 if count == 1 else max(3.0, min(7.0, step * 0.72))
         size = min(size, width - 6.0)
 
         for index, message in enumerate(self._messages):
-            center_y = top + step * index
+            center_y = centers[index]
             half = size / 2.0
             row = QRectF(middle - half, center_y - half, size, size)
-            color = self._color_for(message)
+            color = colors[index]
+
+            # Small arm that points from the block to the chat.
+            arm = QColor(color)
+            arm.setAlpha(170 if index == self._hover else 110)
+            painter.setBrush(arm)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(
+                QRectF(middle + half - 1.0, center_y - 0.9, right - middle - half + 1.0, 1.8),
+                0.9,
+                0.9,
+            )
 
             if index == self._hover:
                 ring = QColor(self.colors.get("text", "#F8FAFC"))
-                ring.setAlpha(210)
+                ring.setAlpha(230)
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(ring)
-                painter.drawRoundedRect(row.adjusted(-2, -2, 2, 2), 3, 3)
+                painter.setPen(QPen(ring, 1.4))
+                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
                 painter.setPen(Qt.NoPen)
 
             if size >= 3.0:
                 halo = QColor(color)
-                halo.setAlpha(55)
+                halo.setAlpha(70)
                 painter.setBrush(halo)
-                painter.drawRoundedRect(row.adjusted(-2, -2, 2, 2), 3, 3)
+                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
 
             painter.setBrush(color)
             painter.drawRoundedRect(row, max(1.0, size / 3.0), max(1.0, size / 3.0))
 
             if index == count - 1:
                 newest = QColor(self.colors.get("text", "#F8FAFC"))
-                newest.setAlpha(150)
+                newest.setAlpha(170)
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(newest)
-                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
+                painter.setPen(QPen(newest, 1.2))
+                painter.drawRoundedRect(row.adjusted(-3, -3, 3, 3), 3.5, 3.5)
                 painter.setPen(Qt.NoPen)
 
             self._hits.append((center_y, size, index, message))
@@ -194,6 +291,12 @@ class ConversationSpine(QWidget):
                 if best is None or distance < best[0]:
                     best = (distance, index)
         return best[1] if best is not None else -1
+
+    def mousePressEvent(self, event):
+        index = self._nearest(event.position().y())
+        if index >= 0 and self._on_point_clicked is not None:
+            self._on_point_clicked(index)
+        super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         index = self._nearest(event.position().y())

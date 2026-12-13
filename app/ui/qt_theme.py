@@ -846,6 +846,10 @@ QPushButton#secondary {
 QPushButton#secondary:hover {
     background: $elevated;
 }
+QPushButton#secondary:checked {
+    background: $accent_soft;
+    color: $accent;
+}
 QPushButton#success {
     background: $success;
     color: $on_success;

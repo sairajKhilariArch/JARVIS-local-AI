@@ -896,7 +896,7 @@ class QtWindowTests(unittest.TestCase):
         file_trees = [tr for tr in trees if tr is w.file_tree]
         self.assertEqual(len(file_trees), 1)
         self.assertTrue(w.code_sidebar_panel.isAncestorOf(w.file_tree))
-        self.assertEqual(w.code_splitter.count(), 2)
+        self.assertEqual(w.code_splitter.count(), 1)
         self.assertGreaterEqual(w.file_tree.topLevelItemCount(), 1)
         self.assertTrue(w.sidebar_project_label.text())
         root = w.file_tree.topLevelItem(0)
@@ -1042,6 +1042,69 @@ class QtWindowTests(unittest.TestCase):
         for name in ("main.py", "app.ts", "data.json", "README.md", "x.unknown"):
             self.assertFalse(file_icon(name, self.window.colors).isNull(), name)
 
+    def test_conversation_spine_line_is_colorful_and_click_jumps_to_message(self):
+        w = self.window
+        w._render_current()
+        QApplication.processEvents()
+
+        spine = w.conversation_spine
+        spine.set_messages([
+            {"role": "user", "text": "check the screen"},
+            {"role": "assistant", "text": "I will look."},
+            {"role": "tool", "text": '{"tool": "screen", "status": "ok", "message": "read"}'},
+            {"role": "error", "text": "The screen is off."},
+        ])
+        QApplication.processEvents()
+
+        # Beside the left bar, one point per message, joined ................
+        self.assertTrue(w.center.isAncestorOf(spine))
+        points = spine.connection_points()
+        self.assertEqual([p[0] for p in points], [0, 1, 2, 3])
+        xs = {p[1] for p in points}
+        self.assertEqual(len(xs), 1)
+        ys = [p[2] for p in points]
+        self.assertEqual(ys, sorted(ys))
+        self.assertLess(ys[0], ys[-1])
+
+        # Lots of color: the dots and the links between them differ.
+        self.assertGreaterEqual(len(set(spine.dot_colors())), 3)
+        segments = spine.segment_colors()
+        self.assertEqual(len(segments), 3)
+        self.assertEqual(len(set(segments)), 3)
+        for color in spine.dot_colors() + segments:
+            self.assertTrue(color.startswith("#"))
+
+        # Connected: block 0 maps to the first chat widget of its turn,
+        # block 1 to the next, and each later block still maps in order.
+        widgets = w.chat_view.message_widgets()
+        self.assertGreaterEqual(len(widgets), 2)
+        for widget in widgets:
+            self.assertIsNotNone(widget)
+
+        called = []
+        spine.set_on_point_clicked(called.append)
+        # Click the second block.
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        y = int(points[1][2])
+        QTest.mouseClick(spine, Qt.LeftButton, Qt.NoModifier, QPoint(11, y))
+        QApplication.processEvents()
+        self.assertEqual(called, [1])
+
+        # Window click jumps to the real message widget.
+        spine.set_on_point_clicked(w._jump_to_spine_point)
+        bar = w.chat_view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        QApplication.processEvents()
+        self.assertTrue(w._jump_to_spine_point(0))
+        QApplication.processEvents()
+        self.assertLess(bar.value(), bar.maximum())
+        self.assertFalse(w._jump_to_spine_point(999))
+
+        w.conversation_spine.set_on_point_clicked(w._jump_to_spine_point)
+        w._render_current()
+
     def test_conversation_spine_is_beside_the_sidebar_and_has_real_colors(self):
         w = self.window
         self.assertTrue(w.center.isAncestorOf(w.conversation_spine))
@@ -1088,6 +1151,91 @@ class QtWindowTests(unittest.TestCase):
         self.assertIs(spine.parentWidget(), w.center)
         self.assertEqual(spine.width(), 22)
         self.assertEqual(w._center_row.count(), 2)
+
+    def test_code_tools_bar_holds_outline_and_problems(self):
+        w = self.window
+        w._activate_nav("code")
+        QApplication.processEvents()
+
+        # The bar has a clear name and the old right sidebar is gone.
+        self.assertIsNone(w.code_rightbar)
+        self.assertEqual(w.code_splitter.count(), 1)
+        self.assertTrue(w.code_tools_bar.isVisibleTo(w.code_studio))
+        from PySide6.QtWidgets import QLabel
+
+        labels = [
+            label.text()
+            for label in w.code_studio.findChildren(QLabel)
+        ]
+        self.assertIn("CODE TOOLS", labels)
+
+        # Outline and Problems now live in the bottom panel.
+        self.assertTrue(w.code_bottom_tabs.isAncestorOf(w.code_outline))
+        self.assertTrue(w.code_bottom_tabs.isAncestorOf(w.code_problems))
+        self.assertTrue(w.code_bottom_tabs.isAncestorOf(w.terminal_input))
+        self.assertTrue(w.code_bottom_tabs.isAncestorOf(w._code_terminal_box))
+
+        # Each bar button shows its panel; a second click hides it.
+        for title, widget in (
+            ("Outline", w.code_outline),
+            ("Problems", w.code_problems),
+            ("Tools", w._code_tools_tab_page),
+            ("Terminal", w._code_terminal_box),
+        ):
+            w._code_show_panel(title)
+            QApplication.processEvents()
+            self.assertTrue(w.code_bottom_tabs.isVisible())
+            self.assertIs(w.code_bottom_tabs.currentWidget(), widget)
+            self.assertTrue(w._code_panel_buttons[title].isChecked())
+            w._toggle_code_panel(title)
+            QApplication.processEvents()
+            self.assertFalse(w.code_bottom_tabs.isVisible())
+            self.assertFalse(w._code_panel_buttons[title].isChecked())
+
+        w._activate_nav("chat")
+
+    def test_bars_settings_page_controls_each_bar(self):
+        dialog = QtSettingsDialog(self.window, page="bars")
+        dialog.show()
+        dialog._show_page("bars")
+        QApplication.processEvents()
+
+        from app.ui.qt_settings import PAGES
+
+        self.assertIn("bars", [key for key, _label, _icon in PAGES])
+        self.assertTrue(dialog.bars_left_var.isChecked())
+        self.assertTrue(dialog.bars_right_var.isChecked())
+        self.assertTrue(dialog.bars_bottom_var.isChecked())
+
+        # Bottom bar: off hides the CODE TOOLS bar and saves the choice.
+        dialog.bars_bottom_var.setChecked(False)
+        QApplication.processEvents()
+        self.assertFalse(self.prefs.get("code_tools_bar"))
+        self.assertFalse(self.window.code_tools_bar.isVisible())
+        dialog.bars_bottom_var.setChecked(True)
+        QApplication.processEvents()
+        self.assertTrue(self.prefs.get("code_tools_bar"))
+        self.assertTrue(self.window.code_tools_bar.isVisibleTo(self.window.code_studio))
+
+        # Heights and widths save real preferences.
+        dialog.bars_bottom_height.setValue(240)
+        QApplication.processEvents()
+        self.assertEqual(self.prefs.get("code_tools_height"), 240)
+        self.assertEqual(self.window.code_bottom_tabs.maximumHeight(), 240)
+
+        dialog.bars_left_width.setValue(220)
+        QApplication.processEvents()
+        self.assertEqual(self.prefs.get("sidebar_width"), 220)
+        self.assertEqual(self.window.sidebar.maximumWidth(), 260)
+
+        dialog.bars_right_width.setValue(280)
+        QApplication.processEvents()
+        self.assertEqual(self.prefs.get("right_panel_width"), 280)
+        self.assertEqual(self.window.activity_panel.maximumWidth(), 300)
+
+        dialog.close()
+        dialog.deleteLater()
+        QApplication.processEvents()
 
     def test_studio_metrics_label_updates_from_real_data(self):
         self.window._update_metrics_label({"cpu": 12.0, "ram": 40.0})

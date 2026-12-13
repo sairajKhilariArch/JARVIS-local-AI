@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -588,6 +588,9 @@ class ChatView(QScrollArea):
         self.layout.setAlignment(Qt.AlignTop)
 
         self.setWidget(container)
+        # One widget per message, in order. The dotted line beside the
+        # left bar uses this list to jump the chat to a message.
+        self._message_widgets = []
         self._run_card = None
         self._run_layout = None
         self._run_count = 0
@@ -675,6 +678,7 @@ class ChatView(QScrollArea):
     def clear(self):
         self._live_label = None
         self._live_row = None
+        self._message_widgets = []
         self._end_run()
         while self.layout.count():
             item = self.layout.takeAt(0)
@@ -748,12 +752,13 @@ class ChatView(QScrollArea):
         row_layout.addWidget(bubble, 1, Qt.AlignTop)
 
         self.layout.addWidget(row)
+        self._message_widgets.append(row)
         return row
 
     def add_user(self, text, source="text"):
         self._end_run()
         name = "YOU  ·  VOICE" if source == "voice" else "YOU"
-        self._bubble(
+        return self._bubble(
             name,
             "chatUser",
             text,
@@ -769,7 +774,7 @@ class ChatView(QScrollArea):
             self.fonts["family"],
             self.fonts["code_family"],
         )
-        self._bubble(
+        return self._bubble(
             "JARVIS",
             "chatAssistant",
             html_text,
@@ -781,7 +786,7 @@ class ChatView(QScrollArea):
 
     def add_error(self, text):
         self._end_run()
-        self._bubble(
+        return self._bubble(
             "JARVIS  ·  PROBLEM",
             "chatError",
             str(text).strip(),
@@ -852,6 +857,10 @@ class ChatView(QScrollArea):
         label.setProperty("ok", ok)
         label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self._run_layout.addWidget(label)
+        # Every tool message points at its run card, in order.
+        # Several tool messages can share one card.
+        self._message_widgets.append(self._run_card)
+        return self._run_card
 
     def add_system(self, text):
         self._end_run()
@@ -860,6 +869,33 @@ class ChatView(QScrollArea):
         label.setStyleSheet(f"color:{self.colors['subtle']};")
         label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self.layout.addWidget(label)
+        self._message_widgets.append(label)
+        return label
+
+    def message_widgets(self):
+        return list(getattr(self, "_message_widgets", []))
+
+    def scroll_to_message(self, index):
+        """Scroll so message *index* is near the top of the chat."""
+        widgets = self.message_widgets()
+        if index < 0 or index >= len(widgets):
+            return False
+        target = widgets[index]
+        if target is None:
+            return False
+
+        def jump():
+            try:
+                y = target.mapTo(self.container, QPoint(0, 0)).y()
+            except Exception:
+                return
+            bar = self.verticalScrollBar()
+            bar.setValue(max(0, min(bar.maximum(), y - 24)))
+
+        jump()
+        QTimer.singleShot(0, jump)
+        QTimer.singleShot(50, jump)
+        return True
 
     def scroll_to_bottom(self):
         # Open at the last message. Repeat while the layout settles,
@@ -1154,7 +1190,9 @@ class QtJarvisWindow(QMainWindow):
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
         body.setStretchFactor(2, 0)
-        body.setSizes([240, 760, 256])
+        right_width = int(self.prefs.get("right_panel_width", 256) or 256)
+        right_width = max(220, min(300, right_width))
+        body.setSizes([240, 760, right_width])
         self._body_splitter = body
 
         self._right_panel_visible = bool(self.prefs.get("right_panel", True))
@@ -1452,6 +1490,7 @@ class QtJarvisWindow(QMainWindow):
         row.setSpacing(0)
         self._center_row = row
         self.conversation_spine = ConversationSpine(colors, center)
+        self.conversation_spine.set_on_point_clicked(self._jump_to_spine_point)
         row.addWidget(self.conversation_spine)
         content = QWidget()
         content.setObjectName("centerContent")
@@ -2324,6 +2363,15 @@ class QtJarvisWindow(QMainWindow):
     def _show_tool_line(self, tool, status, message):
         self.chat_view.add_tool(tool, status, message)
         QTimer.singleShot(0, self._sync_conversation_spine)
+
+    def _jump_to_spine_point(self, index):
+        """Connect a dotted-line click to the real chat message."""
+        try:
+            index = int(index)
+        except Exception:
+            return False
+        self.chat_view.setVisible(True)
+        return self.chat_view.scroll_to_message(index)
 
     def _sync_conversation_spine(self):
         """Show the real messages of the current conversation."""
@@ -3928,7 +3976,8 @@ class QtJarvisWindow(QMainWindow):
         else:
             self.sidebar.setMinimumWidth(200)
             self.sidebar.setMaximumWidth(260)
-            width = 240
+            width = int(self.prefs.get("sidebar_width", 240) or 240)
+            width = max(200, min(260, width))
             if hasattr(self, "sidebar_collapse_btn"):
                 self.sidebar_collapse_btn.setText("‹")
                 self.sidebar_collapse_btn.setToolTip("Collapse sidebar")
@@ -4193,6 +4242,23 @@ class QtJarvisWindow(QMainWindow):
             self.activity_toggle.setChecked(self._right_panel_visible)
             self.activity_toggle.blockSignals(False)
         self.prefs.set("right_panel", self._right_panel_visible)
+        if self._right_panel_visible:
+            QTimer.singleShot(0, self._apply_right_panel_width)
+
+    def _apply_right_panel_width(self):
+        """Use the saved right bar width. Apply it when the bar shows."""
+        splitter = getattr(self, "_body_splitter", None)
+        panel = getattr(self, "activity_panel", None)
+        if splitter is None or panel is None:
+            return
+        width = int(self.prefs.get("right_panel_width", 256) or 256)
+        width = max(220, min(300, width))
+        if not getattr(self, "_right_panel_visible", True):
+            return
+        sizes = splitter.sizes()
+        if len(sizes) >= 3:
+            sizes[2] = width
+            splitter.setSizes(sizes)
 
     def set_theme(self, name):
         if name not in qt_theme.PALETTES:
@@ -4952,7 +5018,6 @@ class QtJarvisWindow(QMainWindow):
         _term_box_layout = QVBoxLayout(self._code_terminal_box)
         _term_box_layout.setContentsMargins(0, 0, 0, 0)
         _term_box_layout.setSpacing(6)
-        right_layout.addWidget(self._code_terminal_box)
 
         term_head = QWidget()
         term_layout = QHBoxLayout(term_head)
@@ -5005,64 +5070,51 @@ class QtJarvisWindow(QMainWindow):
         self.code_status.setVisible(False)
         right_layout.addWidget(self.code_status)
 
-        self._code_terminal_box.setVisible(False)
-
         self.code_splitter.addWidget(right)
-
-        # ---- Right sidebar (VS Code style) ----
-        self.code_rightbar = QWidget()
-        self.code_rightbar.setObjectName("codeRightbar")
-        self.code_rightbar.setMinimumWidth(190)
-        self.code_rightbar.setMaximumWidth(340)
-        _rb_layout = QVBoxLayout(self.code_rightbar)
-        _rb_layout.setContentsMargins(8, 8, 8, 8)
-        _rb_layout.setSpacing(6)
-        _rb_head = QWidget()
-        _rb_head_layout = QHBoxLayout(_rb_head)
-        _rb_head_layout.setContentsMargins(0, 0, 0, 0)
-        _rb_title = QLabel("SIDEBAR")
-        _rb_title.setFont(self.fonts["tiny"])
-        _rb_title.setStyleSheet(f"color:{self.colors['subtle']};")
-        _rb_head_layout.addWidget(_rb_title, 1)
-        self.code_rightbar_tabs = QTabWidget()
-        self.code_rightbar_tabs.setObjectName("codeRightbarTabs")
-        _rb_layout.addWidget(self.code_rightbar_tabs, 1)
-        # Outline tab: real symbols from the open file.
-        self.code_outline = QTreeWidget()
-        self.code_outline.setObjectName("codeOutline")
-        self.code_outline.setHeaderHidden(True)
-        self.code_outline.itemClicked.connect(self._code_outline_clicked)
-        self.code_rightbar_tabs.addTab(self.code_outline, "Outline")
-        # Tools tab: git + Ask JARVIS (moved below, placeholder tab page).
-        self._code_tools_tab_page = QWidget()
-        self._code_tools_tab_layout = QVBoxLayout(self._code_tools_tab_page)
-        self._code_tools_tab_layout.setContentsMargins(0, 0, 0, 0)
-        self._code_tools_tab_layout.setSpacing(6)
-        self.code_rightbar_tabs.addTab(self._code_tools_tab_page, "Tools")
-        # Problems tab: syntax errors from open file (real check).
-        self.code_problems = QPlainTextEdit()
-        self.code_problems.setObjectName("codeProblems")
-        self.code_problems.setReadOnly(True)
-        self.code_problems.setPlainText("Open a file to check for problems.")
-        self.code_rightbar_tabs.addTab(self.code_problems, "Problems")
-        _rb_layout.addWidget(_rb_head) if False else None
-        self.code_splitter.addWidget(self.code_rightbar)
-        self.code_splitter.setSizes([700, 240])
+        self.code_splitter.setSizes([940])
         root.addWidget(self.code_splitter, 1)
 
+        # One named bar holds every tool. The old right sidebar tabs
+        # (Outline, Tools, Problems) live here now.
         tools_row = QWidget()
+        tools_row.setObjectName("codeToolsBar")
+        self.code_tools_bar = tools_row
         tools_row_layout = QHBoxLayout(tools_row)
         tools_row_layout.setContentsMargins(0, 0, 0, 0)
         tools_row_layout.setSpacing(6)
+        bar_title = QLabel("CODE TOOLS")
+        bar_title.setObjectName("codeToolsTitle")
+        bar_title.setFont(self.fonts["tiny"])
+        bar_title.setStyleSheet(f"color:{self.colors['subtle']};")
+        bar_title.setToolTip("Find, terminal and code tools")
+        tools_row_layout.addWidget(bar_title)
         self._code_find_btn = Button("Find", tool_tip="Show find and replace")
         self._code_find_btn.clicked.connect(self._toggle_code_find)
         tools_row_layout.addWidget(self._code_find_btn)
         self._code_terminal_btn = Button("Terminal", tool_tip="Show the terminal")
-        self._code_terminal_btn.clicked.connect(self._toggle_code_terminal)
+        self._code_terminal_btn.setCheckable(True)
+        self._code_terminal_btn.clicked.connect(
+            lambda _c=False: self._toggle_code_panel("Terminal")
+        )
         tools_row_layout.addWidget(self._code_terminal_btn)
+        self._code_outline_btn = Button("Outline", tool_tip="Show file symbols")
+        self._code_outline_btn.setCheckable(True)
+        self._code_outline_btn.clicked.connect(
+            lambda _c=False: self._toggle_code_panel("Outline")
+        )
+        tools_row_layout.addWidget(self._code_outline_btn)
         self._code_tools_btn = Button("Tools", tool_tip="Show git tools and Ask JARVIS")
-        self._code_tools_btn.clicked.connect(self._toggle_code_tools)
+        self._code_tools_btn.setCheckable(True)
+        self._code_tools_btn.clicked.connect(
+            lambda _c=False: self._toggle_code_panel("Tools")
+        )
         tools_row_layout.addWidget(self._code_tools_btn)
+        self._code_problems_btn = Button("Problems", tool_tip="Show file problems")
+        self._code_problems_btn.setCheckable(True)
+        self._code_problems_btn.clicked.connect(
+            lambda _c=False: self._toggle_code_panel("Problems")
+        )
+        tools_row_layout.addWidget(self._code_problems_btn)
         tools_row_layout.addStretch(1)
         self._code_settings_btn = Button(
             "", kind="tertiary", icon_name="settings", colors=self.colors,
@@ -5072,7 +5124,19 @@ class QtJarvisWindow(QMainWindow):
         self._code_settings_btn.setFixedSize(30, 30)
         self._code_settings_btn.clicked.connect(self._code_editor_settings)
         tools_row_layout.addWidget(self._code_settings_btn)
+        self._code_panel_buttons = {
+            "Terminal": self._code_terminal_btn,
+            "Outline": self._code_outline_btn,
+            "Tools": self._code_tools_btn,
+            "Problems": self._code_problems_btn,
+        }
+        self._code_panel_name = ""
         root.addWidget(tools_row)
+
+        self._code_tools_tab_page = QWidget()
+        self._code_tools_tab_layout = QVBoxLayout(self._code_tools_tab_page)
+        self._code_tools_tab_layout.setContentsMargins(0, 0, 0, 0)
+        self._code_tools_tab_layout.setSpacing(6)
 
         tools_box = QWidget()
         self._code_tools_box = tools_box
@@ -5151,6 +5215,31 @@ class QtJarvisWindow(QMainWindow):
         tools_box.setVisible(True)
         self._code_tools_tab_layout.addWidget(tools_box, 1)
         self._code_tools_box = tools_box
+
+        # One bottom panel. The CODE TOOLS bar chooses a page; the tab
+        # widget's own tab strip stays hidden.
+        self.code_bottom_tabs = QTabWidget()
+        self.code_bottom_tabs.setObjectName("codeBottomTabs")
+        self.code_bottom_tabs.tabBar().setVisible(False)
+        self.code_bottom_tabs.addTab(self._code_terminal_box, "Terminal")
+        self.code_outline = QTreeWidget()
+        self.code_outline.setObjectName("codeOutline")
+        self.code_outline.setHeaderHidden(True)
+        self.code_outline.itemClicked.connect(self._code_outline_clicked)
+        self.code_bottom_tabs.addTab(self.code_outline, "Outline")
+        self.code_bottom_tabs.addTab(self._code_tools_tab_page, "Tools")
+        self.code_problems = QPlainTextEdit()
+        self.code_problems.setObjectName("codeProblems")
+        self.code_problems.setReadOnly(True)
+        self.code_problems.setPlainText("Open a file to check for problems.")
+        self.code_bottom_tabs.addTab(self.code_problems, "Problems")
+        # Legacy name kept for older callers.
+        self.code_rightbar_tabs = self.code_bottom_tabs
+        self.code_rightbar = None
+        right_layout.addWidget(self.code_bottom_tabs)
+        self.code_bottom_tabs.setVisible(False)
+        self._apply_code_tools_height()
+        self._apply_code_tools_bar()
 
         self._code_autosave_timer = QTimer(self)
         self._code_autosave_timer.setSingleShot(True)
@@ -5400,29 +5489,66 @@ class QtJarvisWindow(QMainWindow):
             if row.isVisible() and hasattr(self, "code_find"):
                 self.code_find.setFocus()
 
+    def _code_panel_index(self, title):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        if tabs is None:
+            return -1
+        for index in range(tabs.count()):
+            if tabs.tabText(index).strip().lower() == title.strip().lower():
+                return index
+        return -1
+
+    def _code_show_panel(self, title):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        index = self._code_panel_index(title)
+        if tabs is None or index < 0:
+            return
+        tabs.setCurrentIndex(index)
+        self._apply_code_tools_height()
+        tabs.setVisible(True)
+        self._code_panel_name = title
+        for name, button in getattr(self, "_code_panel_buttons", {}).items():
+            button.setChecked(name == title)
+        focus = {
+            "Terminal": getattr(self, "terminal_input", None),
+            "Outline": getattr(self, "code_outline", None),
+            "Problems": getattr(self, "code_problems", None),
+            "Tools": getattr(self, "code_ai_input", None),
+        }.get(title)
+        if focus is not None:
+            focus.setFocus()
+
+    def _toggle_code_panel(self, title):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        if tabs is None:
+            return
+        if tabs.isVisible() and self._code_panel_name == title:
+            tabs.setVisible(False)
+            self._code_panel_name = ""
+            for button in getattr(self, "_code_panel_buttons", {}).values():
+                button.setChecked(False)
+            return
+        self._code_show_panel(title)
+
+    def _apply_code_tools_bar(self):
+        bar = getattr(self, "code_tools_bar", None)
+        if bar is not None:
+            bar.setVisible(bool(self.prefs.get("code_tools_bar", True)))
+
+    def _apply_code_tools_height(self):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        if tabs is None:
+            return
+        height = int(self.prefs.get("code_tools_height", 190) or 190)
+        height = max(140, min(360, height))
+        tabs.setMinimumHeight(height)
+        tabs.setMaximumHeight(height)
+
     def _toggle_code_terminal(self):
-        box = getattr(self, "_code_terminal_box", None)
-        if box is not None:
-            box.setVisible(not box.isVisible())
-            if box.isVisible() and hasattr(self, "terminal_input"):
-                self.terminal_input.setFocus()
+        self._toggle_code_panel("Terminal")
 
     def _toggle_code_tools(self):
-        # Show the right sidebar Tools tab (VS Code style).
-        tabs = getattr(self, "code_rightbar_tabs", None)
-        page = getattr(self, "_code_tools_tab_page", None)
-        bar = getattr(self, "code_rightbar", None)
-        if tabs is not None and page is not None:
-            idx = tabs.indexOf(page)
-            if idx >= 0:
-                tabs.setCurrentIndex(idx)
-        if bar is not None:
-            bar.setVisible(True)
-        splitter = getattr(self, "code_splitter", None)
-        if splitter is not None and bar is not None:
-            sizes = splitter.sizes()
-            if len(sizes) == 2 and sizes[1] <= 0:
-                splitter.setSizes([700, 240])
+        self._toggle_code_panel("Tools")
 
     # ---------- VS Code keys, quick open, command palette ----------
 
@@ -5587,20 +5713,17 @@ class QtJarvisWindow(QMainWindow):
         self.file_tree.setFocus()
 
     def _code_show_rightbar_tab(self, name):
-        tabs = getattr(self, "code_rightbar_tabs", None)
-        bar = getattr(self, "code_rightbar", None)
-        if tabs is None or bar is None:
-            return
-        bar.setVisible(True)
-        for index in range(tabs.count()):
-            if name in tabs.tabText(index).strip().lower():
-                tabs.setCurrentIndex(index)
-                break
-        splitter = getattr(self, "code_splitter", None)
-        if splitter is not None:
-            sizes = splitter.sizes()
-            if len(sizes) == 2 and sizes[1] <= 0:
-                splitter.setSizes([700, 240])
+        # Kept for shortcuts. The old right sidebar is now the bottom
+        # panel that the CODE TOOLS bar controls.
+        titles = {
+            "outline": "Outline",
+            "tools": "Tools",
+            "problems": "Problems",
+            "terminal": "Terminal",
+        }
+        title = titles.get(str(name).strip().lower())
+        if title is not None:
+            self._code_show_panel(title)
 
     def _code_show_problems(self):
         self._code_show_rightbar_tab("problems")

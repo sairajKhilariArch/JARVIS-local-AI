@@ -1,7 +1,8 @@
 """
 PySide6 settings dialog for JARVIS.
 
-Seven pages: General, AI, Voice & Responses, Computer, Access, HUD and About. The Access page
+Eight pages: General, AI, Voice & Responses, Computer, Access, HUD,
+Bars and About. The Access page
 lists the persistent folder grants, toggles read/modify access, and lets the
 user add, repoint or remove a folder. Values come from the same Preferences
 and FolderAccessStore objects used by the main window.
@@ -62,6 +63,7 @@ PAGES = (
     ("computer", "Computer", "monitor"),
     ("access", "Access", "shield-check"),
     ("hud", "HUD", "eye"),
+    ("bars", "Bars", "palette"),
     ("about", "About", "info"),
 )
 
@@ -167,6 +169,11 @@ class QtSettingsDialog(QDialog):
             "computer": ("Computer", "Mouse, keyboard, screen and risky actions.", self._build_computer),
             "access": ("Access", "Folder grants and permissions.", self._build_access),
             "hud": ("HUD", "Floating window over other apps.", self._build_hud),
+            "bars": (
+                "Bars",
+                "Left, right and bottom bars. Each bar has its own settings.",
+                self._build_bars,
+            ),
             "about": ("About", "Version, privacy and shortcuts.", self._build_about),
         }
         # Create empty page shells so nav order and stack exist at once.
@@ -622,6 +629,147 @@ class QtSettingsDialog(QDialog):
                 "JARVIS keeps all conversations on this computer."
             )
         )
+
+    def _build_bars(self, layout):
+        prefs = self.app.prefs
+
+        self._section(
+            layout,
+            "Bars",
+            "The left, right and bottom bars keep their own settings. "
+            "Changes apply at once.",
+        )
+
+        left = self._section(
+            layout,
+            "Left bar",
+            "Holds conversations and the code explorer.",
+        )
+        self.bars_left_var = Switch("Expand the left bar")
+        self.bars_left_var.setChecked(bool(prefs.get("sidebar", True)))
+        self.bars_left_var.toggled.connect(self._bars_left_toggled)
+        self._check(
+            left,
+            "Expand the left bar",
+            "Show labels and lists. Off keeps the narrow icon rail.",
+            self.bars_left_var,
+        )
+        self.bars_left_width = QSpinBox()
+        self.bars_left_width.setRange(200, 260)
+        self.bars_left_width.setSuffix(" px")
+        self.bars_left_width.setValue(
+            max(200, min(260, int(prefs.get("sidebar_width", 240) or 240)))
+        )
+        self.bars_left_width.valueChanged.connect(
+            self._bars_left_width_changed
+        )
+        self._row(
+            left,
+            "Width",
+            "Width of the expanded left bar.",
+            self.bars_left_width,
+        )
+
+        right = self._section(
+            layout,
+            "Right bar",
+            "Shows activity, connection and voice state.",
+        )
+        self.bars_right_var = Switch("Show the right bar")
+        self.bars_right_var.setChecked(bool(prefs.get("right_panel", True)))
+        self.bars_right_var.toggled.connect(self._bars_right_toggled)
+        self._check(
+            right,
+            "Show the right bar",
+            "Off gives the chat more room.",
+            self.bars_right_var,
+        )
+        self.bars_right_width = QSpinBox()
+        self.bars_right_width.setRange(220, 300)
+        self.bars_right_width.setSuffix(" px")
+        self.bars_right_width.setValue(
+            max(220, min(300, int(prefs.get("right_panel_width", 256) or 256)))
+        )
+        self.bars_right_width.valueChanged.connect(
+            self._bars_right_width_changed
+        )
+        self._row(
+            right,
+            "Width",
+            "Width of the right bar.",
+            self.bars_right_width,
+        )
+
+        bottom = self._section(
+            layout,
+            "Bottom bar",
+            "The CODE TOOLS bar in Code Studio. It holds Find, Terminal, "
+            "Outline, Tools and Problems.",
+        )
+        self.bars_bottom_var = Switch("Show the CODE TOOLS bar")
+        self.bars_bottom_var.setChecked(bool(prefs.get("code_tools_bar", True)))
+        self.bars_bottom_var.toggled.connect(self._bars_bottom_toggled)
+        self._check(
+            bottom,
+            "Show the CODE TOOLS bar",
+            "Off hides the bar. Code shortcuts still work.",
+            self.bars_bottom_var,
+        )
+        self.bars_bottom_height = QSpinBox()
+        self.bars_bottom_height.setRange(140, 360)
+        self.bars_bottom_height.setSuffix(" px")
+        self.bars_bottom_height.setValue(
+            max(140, min(360, int(prefs.get("code_tools_height", 190) or 190)))
+        )
+        self.bars_bottom_height.valueChanged.connect(
+            self._bars_bottom_height_changed
+        )
+        self._row(
+            bottom,
+            "Panel height",
+            "Height of the open tool panel in Code Studio.",
+            self.bars_bottom_height,
+        )
+
+    def _sync_bar_switch(self, name, on):
+        widget = getattr(self, name, None)
+        if widget is None:
+            return
+        widget.blockSignals(True)
+        widget.setChecked(bool(on))
+        widget.blockSignals(False)
+
+    def _bars_left_toggled(self, on):
+        wanted = bool(on)
+        if wanted != bool(self.app.prefs.get("sidebar", True)):
+            self.app.toggle_sidebar()
+        self._sync_bar_switch("sidebar_var", wanted)
+
+    def _bars_right_toggled(self, on):
+        wanted = bool(on)
+        if wanted != bool(self.app.prefs.get("right_panel", True)):
+            self.app.toggle_right_panel()
+        self._sync_bar_switch("panel_var", wanted)
+
+    def _bars_bottom_toggled(self, on):
+        self.app.prefs.set("code_tools_bar", bool(on))
+        if hasattr(self.app, "_apply_code_tools_bar"):
+            self.app._apply_code_tools_bar()
+
+    def _bars_left_width_changed(self, value):
+        self.app.prefs.set("sidebar_width", int(value))
+        if hasattr(self.app, "_apply_sidebar_width"):
+            self.app._apply_sidebar_width()
+
+    def _bars_right_width_changed(self, value):
+        self.app.prefs.set("right_panel_width", int(value))
+        if hasattr(self.app, "_apply_right_panel_width"):
+            self.app._apply_right_panel_width()
+
+    def _bars_bottom_height_changed(self, value):
+        self.app.prefs.set("code_tools_height", int(value))
+        if hasattr(self.app, "_apply_code_tools_height"):
+            self.app._apply_code_tools_height()
 
     def _build_ai(self, layout):
         page = self._section(
@@ -1799,11 +1947,13 @@ class QtSettingsDialog(QDialog):
         wanted = bool(self.sidebar_var.isChecked())
         if wanted != bool(self.app.prefs.get("sidebar", True)):
             self.app.toggle_sidebar()
+        self._sync_bar_switch("bars_left_var", wanted)
 
     def _panel_changed(self):
         wanted = bool(self.panel_var.isChecked())
         if wanted != bool(self.app.prefs.get("right_panel", True)):
             self.app.toggle_right_panel()
+        self._sync_bar_switch("bars_right_var", wanted)
 
     def _model_changed(self, text):
         model = text.strip()
