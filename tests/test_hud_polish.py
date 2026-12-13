@@ -126,6 +126,44 @@ class PolishTests(unittest.TestCase):
         self.assertEqual((hud.width(), hud.height()), (420, 520))
         win.close()
 
+    # Phase 8.1 compact height regression ---------------------------
+    def test_compact_minimum_hint_fits_target_height(self):
+        # Expanded-only widgets take no space in compact mode, and the
+        # layout minimum must fit the 178px target on a real window.
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        hud.resize(420, 520)
+        app.processEvents()
+        hud.toggle_collapse()
+        app.processEvents()
+        self.assertTrue(hud._collapsed)
+        self.assertLessEqual(hud.canvas.layout().minimumSize().height(), 178)
+        self.assertLessEqual(hud.minimumSizeHint().height(), 178)
+        self.assertEqual(hud.height(), 178)
+        # No essential control is clipped: footer bottom inside window.
+        layout = hud.canvas.layout()
+        for i in range(layout.count()):
+            widget = layout.itemAt(i).widget()
+            if widget is not None and widget.isVisible():
+                self.assertLessEqual(
+                    widget.geometry().y() + widget.height(), hud.height()
+                )
+        win.close()
+
+    def test_compact_expand_compact_roundtrip(self):
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        hud.resize(420, 520)
+        app.processEvents()
+        for _ in range(2):
+            hud.toggle_collapse()
+            app.processEvents()
+            self.assertEqual(hud.height(), 178)
+            hud.toggle_collapse()
+            app.processEvents()
+            self.assertEqual((hud.width(), hud.height()), (420, 520))
+        win.close()
+
     # 3 keyboard -------------------------------------------------------
     def test_shortcuts_exist_once_and_focus_works(self):
         app, win, svc, voice, prefs, tmp = self._window()

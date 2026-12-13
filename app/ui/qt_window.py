@@ -615,6 +615,20 @@ class QtJarvisWindow(QMainWindow):
             voice if voice is not None
             else VoiceService(events=self.events)
         )
+        # Let DesktopService.close() free the loaded speech engine.
+        # This is the same one shared voice service Chat and HUD use.
+        try:
+            self.service.voice = self.voice
+        except Exception:
+            pass
+        # Apply the saved speech engine (Piper default). Lazy: this
+        # only records the choice; the engine loads on first speech.
+        try:
+            saved_engine = str(self.prefs.get("speech_engine") or "")
+            if saved_engine:
+                self.voice.speech_agent().set_engine(saved_engine)
+        except Exception:
+            pass
         # One audio worker owns the wake word and command recording. The old
         # WakeWordListener is kept only for the legacy Tk interface.
         self.wake = wake
@@ -2215,6 +2229,7 @@ class QtJarvisWindow(QMainWindow):
         ).start()
 
     def _send_worker(self, text, source):
+        self._stream_source = source
         try:
             self.service.send(text, source=source)
         except Exception as error:
@@ -2548,7 +2563,11 @@ class QtJarvisWindow(QMainWindow):
             return
 
         if self.voice.speaking:
-            self.voice.stop_speaking()
+            if getattr(self.voice, "stream_active", lambda: False)():
+                self.voice.stream_cancel()
+            else:
+                self.voice.stop_speaking()
+            self._stream_fed = None
             self._set_activity("Voice stopped")
             return
 
@@ -2886,7 +2905,33 @@ class QtJarvisWindow(QMainWindow):
                 self._set_activity("Generating")
                 self.thinking.setText("● Generating")
                 self.chat_view.scroll_to_bottom()
+                # Live speech: the first chunk opens one session on
+                # the shared agent. Later chunks only feed it, so a
+                # sentence is spoken as soon as it is whole, while
+                # the rest of the reply is still arriving.
+                source = getattr(self, "_stream_source", "text")
+                if self.prefs.speaks(source) and not self.voice.speaking \
+                        and not getattr(self.voice, "stream_active", lambda: False)():
+                    try:
+                        if self.voice.stream_begin(
+                            self.service.language()
+                        ):
+                            self._stream_fed = 0
+                    except Exception:
+                        pass
+                if getattr(self, "_stream_fed", None) is not None:
+                    try:
+                        self.voice.stream_feed(text[self._stream_fed:])
+                        self._stream_fed = len(text)
+                        self.voice.sync_stream_state()
+                    except Exception:
+                        self._stream_fed = None
         elif kind == "stream_stopped":
+            self._stream_fed = None
+            try:
+                self.voice.stream_cancel()
+            except Exception:
+                pass
             self.chat_view.clear_live()
             self._set_activity("Stopping")
             if self.busy:
@@ -2895,6 +2940,11 @@ class QtJarvisWindow(QMainWindow):
         elif kind == "reply":
             self._on_reply(event)
         elif kind == "stopped":
+            self._stream_fed = None
+            try:
+                self.voice.stream_cancel()
+            except Exception:
+                pass
             self.chat_view.clear_live()
             self._set_activity("Stopped")
             self._end_busy()
@@ -2955,10 +3005,29 @@ class QtJarvisWindow(QMainWindow):
             self._resume_voice_loop()
         elif kind == "speaking":
             on = bool(event.get("on"))
+            try:
+                self.voice.sync_stream_state()
+            except Exception:
+                pass
             self._set_speaking_ui(on)
 
             if not on:
+                self._stream_fed = None
                 self._resume_voice_loop()
+        elif kind == "speech_state":
+            state = str(event.get("state", "") or "")
+            labels = {
+                "waiting": "Waiting for response",
+                "preparing": "Preparing speech",
+                "speaking": "Speaking",
+                "interrupted": "Interrupted",
+                "completed": "Completed",
+                "error": "Speech error",
+            }
+            if state in labels:
+                self._set_activity(labels[state])
+                if hasattr(self, "status_labels"):
+                    self.status_labels["voice"].setText(labels[state])
         elif kind == "activity":
             self.activity_var.setText(event.get("text", "Ready"))
         elif kind == "wake":
@@ -3196,7 +3265,16 @@ class QtJarvisWindow(QMainWindow):
 
         speaking = False
 
-        if role == "assistant" and self.prefs.speaks(source):
+        streamed = False
+        if getattr(self, "_stream_fed", None) is not None:
+            try:
+                streamed = bool(self.voice.stream_finish())
+            except Exception:
+                streamed = False
+            self._stream_fed = None
+
+        if role == "assistant" and self.prefs.speaks(source) \
+                and not streamed and not self.voice.speaking:
             speaking = self.voice.speak(
                 text, language=self.service.language()
             )

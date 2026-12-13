@@ -452,6 +452,18 @@ class DesktopService:
             self.agent.unload()
         except Exception:
             pass
+        # The speech agent lives on VoiceService, which this service
+        # does not own. Cross-reference, so a window that wired the
+        # two together also frees the loaded engine (and with Maya,
+        # its GPU memory) when the app closes.
+        voice = getattr(self, "voice", None)
+        if voice is not None:
+            try:
+                agent = voice.speech_agent()
+                agent.stream_cancel()
+                agent.unload()
+            except Exception:
+                pass
         self.store.save()
 
 
@@ -509,6 +521,7 @@ class VoiceService:
         # Last text sent onward, so the same words are not sent twice.
         self._last_sent_text = ""
         self._last_sent_at = 0.0
+        self._stream_reported = False
 
     # ------------------------------------------------------------------
 
@@ -783,8 +796,113 @@ class VoiceService:
 
         return True
 
+    # -- live streaming speech ---------------------------------------
+    #
+    # The window opens a session with the first reply chunk, feeds
+    # each chunk as it arrives, and finishes it at the reply event.
+    # The agent queues and speaks sentences in the background while
+    # the rest of the reply is still being generated. Stop cancels
+    # the session and drops every queued sentence.
+
+    def stream_begin(self, language=None):
+        with self._lock:
+            if self._speaking:
+                return False
+            self._speaking = True
+            self._stream_reported = False
+        self.events.put({"type": "speech_state", "state": "preparing"})
+        self.events.put({"type": "speaking", "on": True})
+        try:
+            self.agent.stream_begin(language)
+        except Exception as error:
+            with self._lock:
+                self._speaking = False
+            self.events.put({"type": "speech_state", "state": "error"})
+            self.events.put({
+                "type": "voice_error",
+                "message": f"I could not start streaming speech. {error}",
+            })
+            return False
+        return True
+
+    def stream_feed(self, chunk):
+        try:
+            return self.agent.stream_feed(chunk)
+        except Exception:
+            return []
+
+    def stream_finish(self):
+        try:
+            ok = self.agent.stream_finish()
+        except Exception:
+            ok = False
+        if not ok:
+            with self._lock:
+                self._speaking = False
+            self.events.put({"type": "speaking", "on": False})
+        return ok
+
+    def sync_stream_state(self):
+        """Publish the agent stream state into the voice service.
+
+        Called by the window after each stream chunk. When the
+        agent session ends (its queue drained), this clears the
+        speaking flag, posts the finished state, and turns the
+        speaking indicator off. Without it the windows would keep
+        showing Speaking forever after a streamed reply.
+        """
+
+        try:
+            active = bool(self.agent.stream_active())
+        except Exception:
+            active = False
+        if active:
+            return False
+        # A plain (non-stream) speak() also sets _speaking. Only a
+        # stream session may be cleared here, and only once.
+        status = self.stream_status()
+        if not status.get("ever"):
+            return False
+        with self._lock:
+            was = self._speaking
+            if was:
+                self._speaking = False
+                self._stream_reported = True
+        if was:
+            state = str(status.get("state") or "")
+            if state:
+                self.events.put({"type": "speech_state", "state": state})
+            self.events.put({"type": "speaking", "on": False})
+        return was
+
+    def stream_cancel(self):
+        try:
+            ok = self.agent.stream_cancel()
+        except Exception:
+            ok = False
+        with self._lock:
+            was = self._speaking
+            self._speaking = False
+        if was or ok:
+            self.events.put({"type": "speech_state", "state": "interrupted"})
+            self.events.put({"type": "speaking", "on": False})
+        return ok
+
+    def stream_status(self):
+        try:
+            return self.agent.stream_status()
+        except Exception:
+            return {"active": False, "state": "", "queue": 0}
+
+    def stream_active(self):
+        try:
+            return bool(self.agent.stream_active())
+        except Exception:
+            return False
+
     def _speak_worker(self, message, language):
 
+        self.events.put({"type": "speech_state", "state": "preparing"})
         self.events.put({"type": "speaking", "on": True})
 
         try:
@@ -794,13 +912,18 @@ class VoiceService:
                 "type": "voice_error",
                 "message": f"I could not speak the answer. {error}",
             })
+            self.events.put({"type": "speech_state", "state": "error"})
         finally:
             with self._lock:
                 self._speaking = False
 
+            self.events.put({"type": "speech_state", "state": "completed"})
             self.events.put({"type": "speaking", "on": False})
 
     def stop_speaking(self):
+        if self.stream_active():
+            return self.stream_cancel()
+
         was_speaking = bool(self._speaking or self.agent.speaking)
         try:
             self.agent.stop()
@@ -811,6 +934,7 @@ class VoiceService:
             self._speaking = False
 
         if was_speaking:
+            self.events.put({"type": "speech_state", "state": "interrupted"})
             self.events.put({"type": "speaking", "on": False})
 
         return was_speaking
@@ -852,6 +976,7 @@ class VoiceService:
             "speech_engines": self.agent.available_engines(),
             "speech_loaded": self.agent.loaded,
             "speech_error": self.agent.last_error,
+            "speech_stream": self.stream_status(),
         }
 
 

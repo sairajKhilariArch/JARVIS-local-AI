@@ -180,6 +180,20 @@ def pump(window=None, timeout=4.0):
 
 class QtWindowTests(unittest.TestCase):
     def setUp(self):
+        # Window construction applies saved language prefs to global
+        # Settings. Restore them after every test, so fixed-language
+        # tests here cannot leak into language-detection tests that
+        # run later in the same process.
+        from config.settings import Settings as _Settings
+
+        _old_auto = _Settings.LANGUAGE_AUTO_DETECT
+        _old_default = _Settings.DEFAULT_REPLY_LANGUAGE
+        self.addCleanup(
+            lambda: (
+                setattr(_Settings, "LANGUAGE_AUTO_DETECT", _old_auto),
+                setattr(_Settings, "DEFAULT_REPLY_LANGUAGE", _old_default),
+            )
+        )
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
 
@@ -845,10 +859,12 @@ class QtWindowTests(unittest.TestCase):
         self.assertFalse(w.chat_sidebar_panel.isVisible())
         self.assertTrue(w.sidebar_settings_btn.isVisible())
         self.assertTrue(w._workspace_buttons["Code"].isChecked())
-        # One tree only, and it lives in the sidebar panel.
+        # The file tree lives in the sidebar panel. The Code Studio
+        # outline tree (codeOutline, inside the right-bar tabs) is a
+        # different, intended tree, so scope the check to file trees.
         trees = w.findChildren(QTreeWidget)
-        self.assertEqual(len(trees), 1)
-        self.assertIs(trees[0], w.file_tree)
+        file_trees = [tr for tr in trees if tr is w.file_tree]
+        self.assertEqual(len(file_trees), 1)
         self.assertIs(w.file_tree.parent(), w.code_explorer)
         self.assertGreaterEqual(w.file_tree.topLevelItemCount(), 1)
         self.assertTrue(w.sidebar_project_label.text())

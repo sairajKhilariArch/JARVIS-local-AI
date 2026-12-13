@@ -87,6 +87,7 @@ class MayaEngine(SpeechEngine):
         self._latencies = []
         self._last_error = ""
         self._stopped = threading.Event()
+        self._stop_requested = threading.Event()
 
     # -- facts ------------------------------------------------------------
 
@@ -180,10 +181,13 @@ class MayaEngine(SpeechEngine):
 
     def stop(self):
         """Stop current playback only. The service keeps running."""
-        # Speech Service playback is chunk-player owned by the agent
-        # worker; stopping means dropping the current request result.
-        # For Maya the WAV is short; the agent drops playback by not
-        # calling play. Nothing is faked here.
+        self._stop_requested.set()
+        try:
+            import sounddevice as sd
+
+            sd.stop()
+        except Exception:
+            pass
         return None
 
     # -- voice choice --------------------------------------------------------
@@ -233,6 +237,7 @@ class MayaEngine(SpeechEngine):
         if not self.loaded and not self.load():
             return False
 
+        self._stop_requested.clear()
         started = time.perf_counter()
         try:
             wav_data, _info = self._request_speech(text, code)
@@ -247,6 +252,9 @@ class MayaEngine(SpeechEngine):
             self._last_error = "Maya service returned no audio."
             return False
 
+        if self._stop_requested.is_set():
+            self._last_error = "Speech stopped."
+            return False
         try:
             played = _play_wav_bytes(wav_data)
         except Exception as error:
@@ -259,10 +267,11 @@ class MayaEngine(SpeechEngine):
     def _request_speech(self, text, code):
         body = json.dumps(
             {
-                "text": text,
+                "model": "maya3",
+                "input": text,
                 "language": code,
                 "voice": self.voice_for(code),
-                "format": "wav",
+                "response_format": "wav",
             }
         ).encode("utf-8")
         return self._http_post(self.base_url + "/v1/audio/speech", body)

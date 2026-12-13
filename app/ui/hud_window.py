@@ -62,6 +62,27 @@ class HudCanvas(QWidget):
         super().__init__(parent)
         self.colors = colors
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        # Phase 8.1: while collapsed the window height must follow
+        # the 178px compact target, not the expanded-mode size hint
+        # (303px). The layout minimum in compact mode is ~119px, so
+        # allowing the hint to drop to it never clips controls.
+        self._compact_hint = False
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        if self._compact_hint and self.layout() is not None:
+            minimum = self.layout().minimumSize()
+            if minimum.height() > 0 and hint.height() > minimum.height():
+                hint.setHeight(minimum.height())
+        return hint
+
+    def minimumSizeHint(self):
+        # The layout minimum is what Qt enforces on a shown window.
+        # In compact mode it is ~119px; without this override the
+        # cached expanded hint (303px) grew the window back up.
+        if self._compact_hint and self.layout() is not None:
+            return self.layout().minimumSize()
+        return super().minimumSizeHint()
 
     def set_colors(self, colors):
         self.colors = colors
@@ -945,13 +966,25 @@ class JarvisHud(QWidget):
         if collapsed:
             if self.height() > 200:
                 self._expanded_size = self.size()
+            self.canvas._compact_hint = True
+            self.canvas.updateGeometry()
+            self.updateGeometry()
             self.setFixedHeight(178)
+            # setFixedHeight alone does not shrink an already-shown
+            # window on Windows: it kept the expanded height (303px
+            # measured on the real desktop). Resize explicitly so the
+            # compact height really becomes 178px. Compact content
+            # needs only ~119px, so nothing essential is clipped.
+            self.resize(self.width(), 178)
         else:
             # Read the saved expanded size FIRST, then clear the fixed
             # collapsed height. (Clearing first shrinks to minimum and
             # resizeEvent overwrites _expanded_size with the minimum.)
             saved = self._expanded_size
             # Clear the fixed collapsed height before restoring size.
+            self.canvas._compact_hint = False
+            self.canvas.updateGeometry()
+            self.updateGeometry()
             self.setMinimumHeight(180)
             self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
             if saved is not None and saved.height() > 200:
@@ -972,8 +1005,15 @@ class JarvisHud(QWidget):
         self.expand_btn.setText("⌄" if self._collapsed else "⌃")
         if self._collapsed:
             self._expanded_size = self.size()
+            self.canvas._compact_hint = True
+            self.canvas.updateGeometry()
+            self.updateGeometry()
             self.setFixedHeight(178)
+            self.resize(self.width(), 178)
         else:
+            self.canvas._compact_hint = False
+            self.canvas.updateGeometry()
+            self.updateGeometry()
             self.setMinimumHeight(180)
             self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
             if self.height() < 180 or self.height() > 2000:
@@ -1119,7 +1159,15 @@ class JarvisHud(QWidget):
         kind = event.get("type")
         if kind == "stream_chunk":
             self._live_text = str(event.get("text", "") or "")
-            self.set_status("Generating…")
+            stream = {}
+            try:
+                stream = self.voice.stream_status() or {}
+            except Exception:
+                stream = {}
+            if stream.get("active"):
+                self.set_status("Speaking…")
+            else:
+                self.set_status("Generating…")
             # Re-render from the stored history plus the live tail.
             # The live tail is NOT stored yet, so append it here only.
             try:
@@ -1189,6 +1237,20 @@ class JarvisHud(QWidget):
             self._refresh_activity()
             self._refresh_dots()
         elif kind == "speaking":
+            self._refresh_activity()
+            self._refresh_dots()
+        elif kind == "speech_state":
+            state = str(event.get("state", "") or "")
+            labels = {
+                "waiting": "Waiting…",
+                "preparing": "Preparing speech…",
+                "speaking": "Speaking…",
+                "interrupted": "Interrupted",
+                "completed": "Done speaking",
+                "error": "Speech error",
+            }
+            if state in labels:
+                self.set_status(labels[state])
             self._refresh_activity()
             self._refresh_dots()
         elif kind == "voice_state":
@@ -2145,6 +2207,12 @@ class JarvisHud(QWidget):
 
     def stop_speaking(self):
         """Stop JARVIS speaking now (interrupt)."""
+        try:
+            if hasattr(self.voice, "stream_active") and self.voice.stream_active():
+                self.voice.stream_cancel()
+                return
+        except Exception:
+            pass
         try:
             if hasattr(self.voice, "interrupt_speech"):
                 self.voice.interrupt_speech()

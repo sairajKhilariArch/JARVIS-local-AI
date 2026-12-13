@@ -688,6 +688,45 @@ class QtSettingsDialog(QDialog):
         self.mode_box.currentTextChanged.connect(self._mode_changed)
         row.layout().addWidget(self.mode_box, 0, Qt.AlignmentFlag.AlignLeft)
 
+        # Speech engine (TTS): Piper is always available. Maya 2
+        # Native appears only when its service files are installed.
+        # Switching unloads the other engine first (agent rule).
+        row = self._row(
+            page,
+            "Speech engine",
+            "Only one runs at a time. Piper stays as the fallback.",
+        )
+        self.engine_box = QComboBox()
+        self.engine_box.setMinimumWidth(300)
+        labels = {"piper": "Piper (works now, CPU voice)"}
+        try:
+            engines = list(self.app.voice.status().get("speech_engines") or [])
+        except Exception:
+            engines = ["piper"]
+        if "maya" in engines:
+            labels["maya"] = "Maya 2 Native (natural voice, GPU)"
+        active_engine = "piper"
+        try:
+            active_engine = self.app.voice.status().get("speech_engine") or "piper"
+        except Exception:
+            pass
+        saved_engine = str(self.app.prefs.get("speech_engine") or active_engine)
+        for engine_id, label in labels.items():
+            self.engine_box.addItem(label, engine_id)
+        chosen = saved_engine if saved_engine in labels else active_engine
+        for index in range(self.engine_box.count()):
+            if self.engine_box.itemData(index) == chosen:
+                self.engine_box.setCurrentIndex(index)
+                break
+        self.engine_box.currentIndexChanged.connect(self._engine_changed)
+        row.layout().addWidget(
+            self.engine_box, 0, Qt.AlignmentFlag.AlignLeft
+        )
+        self.engine_note = QLabel("")
+        self.engine_note.setWordWrap(True)
+        self.engine_note.setFont(self.fonts["small"])
+        page.addWidget(self.engine_note)
+
         self.voice_boxes = {}
         self.voice_preview_buttons = {}
 
@@ -1940,6 +1979,43 @@ class QtSettingsDialog(QDialog):
                 break
         self._set_response_language(code)
         self._refresh_voice_labels()
+
+    def _engine_changed(self, index):
+        if index < 0:
+            return
+        engine_id = self.engine_box.itemData(index)
+        agent = None
+        try:
+            agent = self.app.voice.speech_agent()
+        except Exception:
+            agent = None
+        if agent is None:
+            self.engine_note.setText("Speech service is not ready.")
+            return
+        # Switching is lazy: nothing loads now. The new engine loads
+        # on the next spoken reply, in the background. set_engine
+        # unloads the old engine first, so memory is freed, not held.
+        if agent.set_engine(engine_id):
+            self.app.prefs.set("speech_engine", engine_id)
+            if engine_id == "maya":
+                self.engine_note.setText(
+                    "Maya 2 Native will load on the next spoken reply. "
+                    "It needs about 10 GB of GPU memory on its own. "
+                    "If that fails, Piper speaks instead."
+                )
+            else:
+                self.engine_note.setText(
+                    "Piper is active. Maya stopped and its GPU memory is free."
+                )
+        else:
+            self.engine_note.setText(agent.last_error or "Engine not available.")
+            box = self.engine_box
+            box.blockSignals(True)
+            for i in range(box.count()):
+                if box.itemData(i) == agent.active_engine_id:
+                    box.setCurrentIndex(i)
+                    break
+            box.blockSignals(False)
 
     def _preview_voice(self, code):
         box = getattr(self, "voice_boxes", {}).get(code)
