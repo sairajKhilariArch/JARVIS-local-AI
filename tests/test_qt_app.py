@@ -899,6 +899,27 @@ class QtWindowTests(unittest.TestCase):
         QApplication.processEvents()
         self.assertTrue(self.window.sidebar_stack.isVisible())
 
+    def test_task_tab_shows_the_live_plan(self):
+        self.window._handle_event({
+            "type": "plan_update",
+            "plan": {
+                "goal": "open Notepad then set the volume",
+                "status": "running",
+                "steps": [
+                    {
+                        "tool": "open_app",
+                        "status": "done",
+                        "message": "Notepad is open.",
+                    },
+                    {"tool": "set_volume", "status": "running", "message": ""},
+                ],
+            },
+        })
+        text = self.window.context_task_detail.text()
+        self.assertIn("Plan: open Notepad then set the volume", text)
+        self.assertIn("✓ 1.", text)
+        self.assertIn("▶ 2.", text)
+
     def test_studio_context_tabs_exist(self):
         keys = set(self.window._context_tabs)
         self.assertEqual(

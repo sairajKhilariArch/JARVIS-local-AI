@@ -695,6 +695,8 @@ class QtJarvisWindow(QMainWindow):
         self._terminal_procs = []
         self._context_tabs = {}
         self._run_started = None
+        # The last plan from the assistant, shown in the Task tab.
+        self._plan_state = {}
         self._last_metrics = {}
         self._metrics_busy = False
 
@@ -2018,6 +2020,7 @@ class QtJarvisWindow(QMainWindow):
             return
 
         self.service.switch(conversation_id)
+        self._plan_state = {}
         self._render_current()
         self._refresh_history()
         self._set_activity("Conversation loaded")
@@ -2089,6 +2092,7 @@ class QtJarvisWindow(QMainWindow):
             return
 
         self.service.new_conversation()
+        self._plan_state = {}
         self._render_current()
         self._refresh_history()
         self._set_activity("Ready")
@@ -2137,6 +2141,7 @@ class QtJarvisWindow(QMainWindow):
             self._end_busy()
 
         self.service.delete(conversation_id)
+        self._plan_state = {}
         self._render_current()
         self._refresh_history()
 
@@ -2165,6 +2170,7 @@ class QtJarvisWindow(QMainWindow):
         self.service.clear(conversation_id)
 
         if conversation_id == self.service.current_id:
+            self._plan_state = {}
             self._render_current()
 
         self._refresh_history()
@@ -2893,6 +2899,12 @@ class QtJarvisWindow(QMainWindow):
                 pass
 
         kind = event.get("type")
+
+        if kind == "plan_update":
+            plan = event.get("plan")
+            self._plan_state = plan if isinstance(plan, dict) else {}
+            self._refresh_task_tab()
+            return
 
         if kind == "attachment_ready":
             name = str(event.get("item_name", "") or "")
@@ -5543,10 +5555,32 @@ class QtJarvisWindow(QMainWindow):
         if self._run_started is not None:
             seconds = max(0, int(time.monotonic() - self._run_started))
             elapsed = f"Elapsed {seconds}s. "
-        lines = [
+        lines = []
+        plan = getattr(self, "_plan_state", None)
+        if isinstance(plan, dict) and plan:
+            marks = {
+                "done": "✓", "failed": "✕", "waiting": "!",
+                "skipped": "–", "running": "▶",
+            }
+            lines.append(f"Plan: {plan.get('goal', '')}")
+            lines.append(
+                f"Plan state: {str(plan.get('status', '')).capitalize()}"
+            )
+            for number, step in enumerate(plan.get("steps") or [], 1):
+                status = str(step.get("status", ""))
+                line = (
+                    f"{marks.get(status, '○')} {number}. "
+                    f"{tool_label(str(step.get('tool', '')))}"
+                )
+                detail = " ".join(str(step.get("message") or "").split())
+                if detail:
+                    line += f" — {detail[:160]}"
+                lines.append(line)
+            lines.append("")
+        lines.extend([
             f"State: {state}",
             f"{elapsed}Tool actions in this conversation: {len(records)}.",
-        ]
+        ])
         if records:
             lines.append("")
             for record in records[-8:]:

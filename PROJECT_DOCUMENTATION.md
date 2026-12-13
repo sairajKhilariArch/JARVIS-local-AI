@@ -760,7 +760,7 @@ This table reflects the project information and source inspection available when
 | Weather service                    | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                  |
 | Web search service                 | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`             |
 | Persistent assistant memory        | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
-| Full autonomous task planning      | Planned / not verified                            | Do not assume autonomous multi-step execution is complete                |
+| Multi-step task planning           | Implemented (bounded)                             | `tasks/planner.py`, `tests/test_task_planner.py`. 2-6 registered tool calls, fixed plan, stops on failure |
 | Cross-platform support             | Not established                                   | Current documentation focuses on Windows                                 |
 
 **Status meanings**
@@ -811,6 +811,23 @@ The roadmap below describes a sensible direction for development. It is not a cl
 - Retrieve only relevant context for each request.
 - Keep memory storage separate from the LLM client.
 - Test persistence across application restarts.
+
+### Task planning (added)
+
+A request that joins two or more actions with "then" becomes one checked plan
+of registered tool calls (`tasks/planner.py`). The plan is validated against
+the tool registry, runs in order through the normal `ToolExecutor`, stops at
+the first failed step, and waits for a real "yes" before a destructive step.
+The Task tab shows every step's live state (`plan_update` events).
+
+Limits, stated honestly:
+
+- At most `TASK_PLAN_MAX_STEPS` (6) steps.
+- The plan is fixed before it runs; a step cannot use an earlier step's result.
+- Only tools already in the registry can run. An unknown tool, bad argument or
+  duplicate step rejects the whole plan, and the normal assistant path answers.
+- A message without a clear sequence ("then", "after that", a numbered list)
+  does not use the planner.
 
 ### Integrations (added)
 

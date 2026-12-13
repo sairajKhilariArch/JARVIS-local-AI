@@ -345,7 +345,7 @@ JARVIS is an evolving project. The following roadmap describes its development d
 - [x] Persistent memory
 - [x] Weather and news integration (no API key)
 - [x] Local calendar integration (local file, no account)
-- [ ] Intelligent task planning
+- [x] Intelligent task planning (bounded: 2 to 6 registered tool calls, in order)
 - [x] Advanced security and permissions
 - [x] Desktop interface
 - [ ] Complete personal AI assistant experience
@@ -432,6 +432,12 @@ Layout regions, all connected to the existing backend:
 - **Message queue**: sending while JARVIS is busy queues the message; the queue
   card supports move up/down, edit last (back into the composer), and clear.
   Queued messages send in order when the current answer finishes.
+- **Task planning**: a request that joins two or more actions with "then"
+  becomes one checked plan (`tasks/planner.py`). Every step uses a registered
+  tool and checked arguments, and runs through the normal tool executor.
+  A failed step stops the plan. A risky step waits for a real "yes". The Task
+  tab shows each step's live state. Limits: at most 6 steps, and the plan is
+  fixed before it runs.
 - **Attachments**: the Attach button inserts a chosen text file as context text
   at the start of the next message.
 - **Bottom status bar**: current task text, real LM Studio model/provider state,

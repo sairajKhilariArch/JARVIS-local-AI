@@ -496,6 +496,13 @@ class Settings:
     # commands or code.
     TASK_EXECUTION_ENABLED = True
 
+    # Plan-first tasks: a request with two or more actions joined by
+    # "then" becomes one checked plan of registered tool calls. Every
+    # step runs through the normal tool executor with the normal
+    # permissions and confirmation rules.
+    TASK_PLANNING_ENABLED = True
+    TASK_PLAN_MAX_STEPS = 6
+
 
     # ==========================================
     # COMPUTER CONTROL (MOUSE, KEYBOARD, SCREEN)

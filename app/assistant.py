@@ -46,6 +46,7 @@ from news.commands import NewsController
 from news.service import NewsService
 from app.model_commands import ModelController
 from tasks.controller import TaskController
+from tasks.planner import TaskPlanner
 from weather.service import WeatherService
 from weather.toolset import build_weather_registry, looks_like_weather_request
 from tools.pipeline import ToolPipeline
@@ -353,6 +354,22 @@ class JARVIS:
         else:
             self.tool_system = None
 
+        # Plan-first tasks use the same registry and executor as every
+        # other tool call. The planner only builds a plan from registered
+        # tools; it cannot add a new action.
+        self.planner = None
+
+        if Settings.TASK_PLANNING_ENABLED:
+            plan_registry = getattr(self.tool_system, "registry", None)
+            plan_executor = getattr(self.tool_system, "executor", None)
+
+            if plan_registry is not None and plan_executor is not None:
+                self.planner = TaskPlanner(
+                    llm=self.llm,
+                    registry=plan_registry,
+                    executor=plan_executor,
+                )
+
         if control is not None:
             self.control = control
         elif Settings.COMPUTER_CONTROL_ENABLED:
@@ -515,6 +532,16 @@ class JARVIS:
 
             if control_reply is not None:
                 return control_reply
+
+        # A request with two or more actions joined by "then" becomes
+        # one checked plan. Each step runs through the normal executor.
+        if getattr(self, "planner", None) is not None:
+            plan_reply = self.planner.handle(
+                message, should_stop=should_stop
+            )
+
+            if plan_reply is not None:
+                return plan_reply
 
         # Clipboard commands are answered locally and never reach the LLM,
         # so clipboard text is never sent to the language model by itself.

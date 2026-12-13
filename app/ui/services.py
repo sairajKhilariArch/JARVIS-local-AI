@@ -90,6 +90,12 @@ class DesktopService:
         self.current_id = None
         self.activity = "Ready"
 
+        # The Task tab shows the live plan. The assistant runs in a
+        # worker thread, so the plan travels as an event.
+        planner = getattr(self.assistant, "planner", None)
+        if planner is not None:
+            planner.on_update = self._on_plan_update
+
         self.files = getattr(self.assistant, "files", None)
         self.background = None
 
@@ -224,6 +230,15 @@ class DesktopService:
             return []
 
         return list(audit.records[mark:])
+
+    def _on_plan_update(self, plan):
+        """Publish one plan change for the Task tab."""
+
+        self.events.put({
+            "type": "plan_update",
+            "plan": plan,
+            "conversation": self.current_id,
+        })
 
     def _on_background_complete(self, job, result):
         """Append the background result to the conversation it belongs to."""
