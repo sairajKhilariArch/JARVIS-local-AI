@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QScrollArea,
     QSizePolicy,
@@ -251,17 +252,61 @@ class JarvisHud(QWidget):
 
         self.hide_btn = Button("–", kind="hud_icon", parent=header)
         self.hide_btn.setFixedSize(28, 28)
-        self.hide_btn.setToolTip("Hide HUD (Ctrl+Shift+H shows it again)")
+        self.hide_btn.setToolTip("Hide the HUD and show the main window")
         self.hide_btn.setCursor(Qt.PointingHandCursor)
         self.hide_btn.clicked.connect(self.hide_hud)
         header_layout.addWidget(self.hide_btn)
 
         self.close_btn = Button("✕", kind="hud_icon", parent=header)
         self.close_btn.setFixedSize(28, 28)
-        self.close_btn.setToolTip("Close HUD. JARVIS keeps running.")
+        self.close_btn.setToolTip("Close the HUD and show the main window")
         self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.clicked.connect(self.close_hud)
         header_layout.addWidget(self.close_btn)
+
+        # One menu, like the main window top bar. It can return to the
+        # main window and reach the same view actions.
+        self.view_menu_button = Button(
+            "", kind="hud_icon", icon_name="menu", colors=self.colors,
+            parent=header,
+        )
+        self.view_menu_button.setFixedSize(28, 28)
+        self.view_menu_button.setToolTip("View menu")
+        self.view_menu_button.setAccessibleName("View menu")
+        self.view_menu_button.setCursor(Qt.PointingHandCursor)
+        self.view_menu = QMenu(self.view_menu_button)
+        self.view_menu.aboutToShow.connect(self._refresh_view_menu)
+        self.hud_main_action = self.view_menu.addAction("Show main window")
+        self.hud_main_action.triggered.connect(self.open_full)
+        self.view_menu.addSeparator()
+        self.hud_left_action = self.view_menu.addAction("Left panel")
+        self.hud_left_action.setCheckable(True)
+        self.hud_left_action.triggered.connect(
+            lambda: self._run_in_main(self.main.toggle_sidebar)
+        )
+        self.hud_right_action = self.view_menu.addAction("Right panel")
+        self.hud_right_action.setCheckable(True)
+        self.hud_right_action.triggered.connect(
+            lambda: self._run_in_main(self.main.toggle_right_panel)
+        )
+        self.hud_hud_action = self.view_menu.addAction("HUD")
+        self.hud_hud_action.setCheckable(True)
+        self.hud_hud_action.setChecked(True)
+        self.hud_hud_action.triggered.connect(self.hide_hud)
+        self.hud_details_action = self.view_menu.addAction("Details")
+        self.hud_details_action.setCheckable(True)
+        self.hud_details_action.triggered.connect(
+            lambda: self._run_in_main(self.main._toggle_details_page)
+        )
+        self.view_menu.addSeparator()
+        self.hud_settings_action = self.view_menu.addAction("Settings")
+        self.hud_settings_action.triggered.connect(
+            lambda: self._run_in_main(
+                lambda: self.main.open_settings("general")
+            )
+        )
+        self.view_menu_button.setMenu(self.view_menu)
+        header_layout.addWidget(self.view_menu_button)
 
         self._header = header
         outer.addWidget(header)
@@ -885,18 +930,40 @@ class JarvisHud(QWidget):
         self.apply_prefs()
         self._keep_on_screen()
         self.sync_from_main()
+        # The HUD and the main window take turns.
+        if self.main is not None and self.main.isVisible():
+            self.main.hide()
         self.show()
         self._keep_on_screen()
         self._raise()
         self.input_edit.setFocus()
 
     def hide_hud(self):
-        """Hide only. Replies, voice and tasks keep running."""
+        """Hide the HUD and return to the main window."""
         self._save_geometry()
         self.hide()
+        win = self.main
+        if win is not None and not win.isVisible():
+            if win.isMinimized():
+                win.showNormal()
+            else:
+                win.show()
+            win.raise_()
+            win.activateWindow()
+            if hasattr(win, "input"):
+                try:
+                    win.input.setFocus()
+                except Exception:
+                    pass
+
+    def hide_for_main(self):
+        """The main window is showing, so put the HUD away only."""
+        if self.isVisible():
+            self._save_geometry()
+            self.hide()
 
     def close_hud(self):
-        """Hide only. The main window and backend keep running."""
+        """Close the HUD and show the main window. JARVIS keeps running."""
         self.hide_hud()
 
     def toggle_visible(self):
@@ -911,8 +978,12 @@ class JarvisHud(QWidget):
 
     def open_full(self):
         self._save_geometry()
+        self.hide()
         win = self.main
-        win.show()
+        if win.isMinimized():
+            win.showNormal()
+        else:
+            win.show()
         win.raise_()
         win.activateWindow()
         if hasattr(win, "input"):
@@ -920,6 +991,28 @@ class JarvisHud(QWidget):
                 win.input.setFocus()
             except Exception:
                 pass
+
+    def _run_in_main(self, callback):
+        """Return to the main window, then run one real action there."""
+        self.open_full()
+        QTimer.singleShot(0, callback)
+
+    def _refresh_view_menu(self):
+        try:
+            self.hud_left_action.setChecked(
+                not bool(getattr(self.main, "_sidebar_collapsed", False))
+            )
+            self.hud_right_action.setChecked(
+                bool(getattr(self.main, "_right_panel_visible", True))
+            )
+            pages = getattr(self.main, "pages", None)
+            self.hud_details_action.setChecked(
+                pages is not None and pages.currentIndex() == 2
+            )
+            # This menu is open on the HUD, so the HUD is present.
+            self.hud_hud_action.setChecked(True)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # expand / collapse and drag

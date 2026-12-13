@@ -685,6 +685,34 @@ class QtWindowTests(unittest.TestCase):
         self.assertTrue(w.activity_panel.isVisible())
         self.assertTrue(self.prefs.get("right_panel"))
 
+    def test_top_bar_view_menu_holds_the_view_actions(self):
+        w = self.window
+        menu = w.view_menu_button.menu()
+        self.assertIsNotNone(menu)
+        labels = [a.text() for a in menu.actions() if not a.isSeparator()]
+        for label in ("Left panel", "Right panel", "HUD", "Details", "Settings"):
+            self.assertIn(label, labels)
+        for action in (
+            w.view_menu_left_action, w.view_menu_right_action,
+            w.view_menu_hud_action, w.view_menu_details_action,
+        ):
+            self.assertTrue(action.isCheckable())
+        # The old top-bar buttons are moved into the menu.
+        for button in (
+            w.sidebar_expand_btn, w.activity_toggle, w.hud_button,
+            w.header_settings_btn, w.details_workspace_btn,
+        ):
+            self.assertTrue(button.isHidden())
+        # The menu actions reach the real toggles.
+        right = w._right_panel_visible
+        w.view_menu_right_action.trigger()
+        self.assertNotEqual(w._right_panel_visible, right)
+        w.view_menu_right_action.trigger()
+        left = w._sidebar_collapsed
+        w.view_menu_left_action.trigger()
+        self.assertNotEqual(w._sidebar_collapsed, left)
+        w.view_menu_left_action.trigger()
+
     def test_switch_accepts_real_mouse_and_keyboard_input(self):
         # Regression: a custom-painted QCheckBox only accepts clicks on
         # its small indicator box. The whole pill must accept clicks.

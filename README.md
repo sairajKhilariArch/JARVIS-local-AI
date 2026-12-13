@@ -422,6 +422,10 @@ Layout regions, all connected to the existing backend:
 - **Conversation spine**: a thin strip beside the left bar shows each message in
   the open conversation as a small colored block (you, JARVIS, a tool, or an
   error). Hover a block to see a short preview. It shows real messages only.
+- **Top-bar View menu**: one menu at the upper right holds Left panel, Right
+  panel, HUD, Details and Settings. The HUD has the same menu, with a "Show main
+  window" action. The main window and the HUD take turns: when one shows, the
+  other hides.
 - **Code Studio** (Code tab): the one file explorer is in the left bar when
   Code mode is on, with file-type icons, lazy folder loading, search, and a
   context menu. The editor has tabs with icons and unsaved dots, save/save all,

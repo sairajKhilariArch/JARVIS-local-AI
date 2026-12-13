@@ -1471,7 +1471,8 @@ class QtJarvisWindow(QMainWindow):
         menu.setIconSize(QSize(19, 19))
         menu.setCursor(Qt.PointingHandCursor)
         menu.clicked.connect(self.toggle_sidebar)
-        header_layout.addWidget(menu)
+        # Moved into the View menu at the top right.
+        menu.setVisible(False)
         self.sidebar_expand_btn = menu
 
         self.workspace_title = QLabel("Chat")
@@ -1512,7 +1513,8 @@ class QtJarvisWindow(QMainWindow):
         )
         self.details_workspace_btn.clicked.connect(self._toggle_details_page)
         ws_group.addButton(self.details_workspace_btn)
-        header_layout.addWidget(self.details_workspace_btn)
+        # Moved into the View menu at the top right.
+        self.details_workspace_btn.setVisible(False)
         self._workspace_buttons["Details"] = self.details_workspace_btn
         self._details_group = ws_group
 
@@ -1556,7 +1558,8 @@ class QtJarvisWindow(QMainWindow):
         self.activity_box = self.activity_toggle
         _act_on = bool(getattr(self, "_right_panel_visible", True))
         self.activity_toggle.setChecked(_act_on)
-        header_layout.addWidget(self.activity_toggle)
+        # Moved into the View menu at the top right.
+        self.activity_toggle.setVisible(False)
 
         self.hud_button = QPushButton("HUD")
         self.hud_button.setObjectName("activityButton")
@@ -1566,7 +1569,8 @@ class QtJarvisWindow(QMainWindow):
         self.hud_button.setToolTip("Show or hide floating HUD (Ctrl+Shift+H)")
         self.hud_button.setFocusPolicy(Qt.StrongFocus)
         self.hud_button.clicked.connect(self.toggle_hud)
-        header_layout.addWidget(self.hud_button)
+        # Moved into the View menu at the top right.
+        self.hud_button.setVisible(False)
 
         settings_button = QPushButton()
         settings_button.setObjectName("iconButton")
@@ -1576,8 +1580,50 @@ class QtJarvisWindow(QMainWindow):
         settings_button.setCursor(Qt.PointingHandCursor)
         settings_button.setToolTip("Settings")
         settings_button.clicked.connect(lambda: self.open_settings("general"))
-        header_layout.addWidget(settings_button)
+        # Moved into the View menu at the top right.
+        settings_button.setVisible(False)
         self.header_settings_btn = settings_button
+
+        # One View menu at the top right, like the Hermes agent.
+        self.view_menu_button = QPushButton()
+        self.view_menu_button.setObjectName("iconButton")
+        self.view_menu_button.setFixedSize(34, 34)
+        self.view_menu_button.setIcon(ds_icon("menu", self.colors, 19))
+        self.view_menu_button.setIconSize(QSize(19, 19))
+        self.view_menu_button.setCursor(Qt.PointingHandCursor)
+        self.view_menu_button.setToolTip("View menu")
+        self.view_menu_button.setAccessibleName("View menu")
+        self.view_menu_button.setStyleSheet(
+            "QPushButton::menu-indicator { image: none; width: 0px; }"
+        )
+        self.view_menu = QMenu(self.view_menu_button)
+        self.view_menu.aboutToShow.connect(self._refresh_view_menu)
+        self.view_menu_left_action = self.view_menu.addAction("Left panel")
+        self.view_menu_left_action.setCheckable(True)
+        self.view_menu_left_action.triggered.connect(
+            lambda: self.toggle_sidebar()
+        )
+        self.view_menu_right_action = self.view_menu.addAction("Right panel")
+        self.view_menu_right_action.setCheckable(True)
+        self.view_menu_right_action.triggered.connect(
+            lambda: self.toggle_right_panel()
+        )
+        self.view_menu_hud_action = self.view_menu.addAction("HUD")
+        self.view_menu_hud_action.setCheckable(True)
+        self.view_menu_hud_action.triggered.connect(lambda: self.toggle_hud())
+        self.view_menu_details_action = self.view_menu.addAction("Details")
+        self.view_menu_details_action.setCheckable(True)
+        self.view_menu_details_action.triggered.connect(
+            lambda: self._toggle_details_page()
+        )
+        self.view_menu.addSeparator()
+        self.view_menu_settings_action = self.view_menu.addAction("Settings")
+        self.view_menu_settings_action.triggered.connect(
+            lambda: self.open_settings("general")
+        )
+        self.view_menu_button.setMenu(self.view_menu)
+        self._refresh_view_menu()
+        header_layout.addWidget(self.view_menu_button)
 
         layout.addWidget(header)
 
@@ -4058,6 +4104,25 @@ class QtJarvisWindow(QMainWindow):
         """Open the Details page. Used when a detail tab is opened."""
         self._open_details_page()
 
+    def _refresh_view_menu(self):
+        """Show the real state of each view toggle in the menu."""
+        if not hasattr(self, "view_menu_left_action"):
+            return
+        self.view_menu_left_action.setChecked(
+            not bool(getattr(self, "_sidebar_collapsed", False))
+        )
+        self.view_menu_right_action.setChecked(
+            bool(getattr(self, "_right_panel_visible", True))
+        )
+        pages = getattr(self, "pages", None)
+        self.view_menu_details_action.setChecked(
+            pages is not None and pages.currentIndex() == 2
+        )
+        hud = getattr(self, "hud", None)
+        self.view_menu_hud_action.setChecked(
+            hud is not None and hud.isVisible()
+        )
+
     def toggle_right_panel(self):
         visible = bool(
             getattr(self, "_right_panel_visible", self.activity_panel.isVisible())
@@ -6532,6 +6597,13 @@ class QtJarvisWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        # The main window and the HUD take turns.
+        hud = getattr(self, "hud", None)
+        if hud is not None:
+            try:
+                hud.hide_for_main()
+            except Exception:
+                pass
         # winId exists now; (re)register the global hotkey once.
         try:
             if self.prefs.get("hud_enabled", True) and not getattr(

@@ -59,9 +59,15 @@ def main():
     check_dependencies()
 
     window = QtJarvisWindow()
-    window.show()
-    window.raise_()
-    window.activateWindow()
+    hud = getattr(window, "hud", None)
+    if hud is not None and hud.isVisible():
+        # "Open HUD on start" chose the HUD. Keep the main window hidden.
+        hud.raise_()
+        hud.activateWindow()
+    else:
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     try:
         return application.exec()

@@ -297,6 +297,32 @@ class PolishTests(unittest.TestCase):
         self.assertIn("still here", hud.messages_label.text())
         win.close()
 
+    def test_hud_and_main_take_turns(self):
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        # The HUD starts visible; showing the main puts the HUD away.
+        win.show()
+        app.processEvents()
+        self.assertFalse(hud.isVisible())
+        # Showing the HUD hides the main window.
+        win.show_hud()
+        app.processEvents()
+        self.assertFalse(win.isVisible())
+        self.assertTrue(hud.isVisible())
+        # The HUD has the same View menu, with a way back.
+        self.assertIsNotNone(hud.view_menu_button.menu())
+        labels = [a.text() for a in hud.view_menu.actions() if not a.isSeparator()]
+        for label in (
+            "Show main window", "Left panel", "Right panel",
+            "HUD", "Details", "Settings",
+        ):
+            self.assertIn(label, labels)
+        hud.open_full()
+        app.processEvents()
+        self.assertTrue(win.isVisible())
+        self.assertFalse(hud.isVisible())
+        win.close()
+
     # 7 + 8 notifications ----------------------------------------------
     def test_notification_once_and_dismiss(self):
         app, win, svc, voice, prefs, tmp = self._window()
