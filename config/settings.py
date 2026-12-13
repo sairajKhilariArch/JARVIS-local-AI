@@ -394,6 +394,12 @@ class Settings:
     # Allow searching past conversations.
     SESSION_SEARCH_ENABLED = True
 
+    # Allow running short Python snippets in a subprocess.
+    CODE_RUNNER_ENABLED = True
+
+    # Allow scheduling reminders and recurring tasks.
+    SCHEDULER_ENABLED = True
+
     # Projects must live inside one of these folders.
     PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
 

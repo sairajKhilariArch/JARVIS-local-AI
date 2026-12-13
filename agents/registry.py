@@ -5,6 +5,8 @@ from agents.file_agent import FileAgent
 from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
 from agents.memory_agent import MemoryAgent
+from agents.code_runner_agent import CodeRunnerAgent
+from agents.scheduler_agent import SchedulerAgent
 from agents.session_search_agent import SessionSearchAgent
 from agents.tts_text_agent import TtsTextAgent
 from agents.location_agent import LocationAgent
@@ -38,6 +40,14 @@ AGENT_CLASSES = {
     "history_search": SessionSearchAgent,
     "past_chats": SessionSearchAgent,
     "conversation_search": SessionSearchAgent,
+    "scheduler": SchedulerAgent,
+    "cron": SchedulerAgent,
+    "cronjob": SchedulerAgent,
+    "reminders": SchedulerAgent,
+    "code_runner": CodeRunnerAgent,
+    "execute_code": CodeRunnerAgent,
+    "python_runner": CodeRunnerAgent,
+    "code_execution": CodeRunnerAgent,
     "reviewer": CodeReviewerAgent,
     "code_reviewer": CodeReviewerAgent,
     "code-reviewer": CodeReviewerAgent,

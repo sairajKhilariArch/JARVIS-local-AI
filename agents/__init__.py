@@ -7,6 +7,12 @@ from agents.code_reviewer_agent import (
     ReviewAgent,
     ReviewerAgent,
 )
+from agents.code_runner_agent import (
+    CodeExecutionAgent,
+    CodeRunnerAgent,
+    ExecuteCodeAgent,
+    PythonRunnerAgent,
+)
 from agents.document_agent import (
     AnalysisAgent,
     DocumentAgent,
@@ -29,6 +35,13 @@ from agents.memory_agent import (
     HermesMemoryAgent,
     MemoryAgent,
     PersistentMemoryAgent,
+)
+from agents.scheduler_agent import (
+    CronAgent,
+    CronJobAgent,
+    ReminderAgent,
+    SchedulerAgent,
+    TaskSchedulerAgent,
 )
 from agents.session_search_agent import (
     ConversationSearchAgent,
@@ -54,8 +67,12 @@ from agents.registry import AGENT_CLASSES, build_agents, get_agent
 __all__ = [
     "Agent",
     "AnalysisAgent",
+    "CodeExecutionAgent",
     "CodeReviewAgent",
     "CodeReviewerAgent",
+    "CodeRunnerAgent",
+    "ExecuteCodeAgent",
+    "PythonRunnerAgent",
     "DocumentAgent",
     "DocumentAnalyzer",
     "DocumentAnalyzerAgent",
@@ -85,6 +102,11 @@ __all__ = [
     "VoiceTextAgent",
     "RepoAgent",
     "RepoResearcherAgent",
+    "ReminderAgent",
+    "SchedulerAgent",
+    "CronAgent",
+    "CronJobAgent",
+    "TaskSchedulerAgent",
     "SessionSearchAgent",
     "ConversationSearchAgent",
     "HistorySearchAgent",

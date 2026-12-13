@@ -11,6 +11,8 @@ from agents.document_agent import DocumentAgent
 from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
 from agents.memory_agent import MemoryAgent
+from agents.code_runner_agent import CodeRunnerAgent
+from agents.scheduler_agent import SchedulerAgent
 from agents.session_search_agent import SessionSearchAgent
 from agents.tts_text_agent import TtsTextAgent
 
@@ -301,6 +303,8 @@ class JARVIS:
         memory=None,
         tts_text=None,
         session_search=None,
+        code_runner=None,
+        scheduler=None,
         code=None,
 
         modifications=None,
@@ -518,6 +522,24 @@ class JARVIS:
             self.session_search = SessionSearchAgent()
         else:
             self.session_search = None
+
+        if code_runner is not None:
+            self.code_runner = code_runner
+        elif getattr(Settings, "CODE_RUNNER_ENABLED", False):
+            self.code_runner = CodeRunnerAgent()
+        else:
+            self.code_runner = None
+
+        if scheduler is not None:
+            self.scheduler = scheduler
+        elif getattr(Settings, "SCHEDULER_ENABLED", False):
+            self.scheduler = SchedulerAgent()
+            try:
+                self.scheduler.start()
+            except Exception:
+                pass
+        else:
+            self.scheduler = None
 
 
 
@@ -1477,6 +1499,13 @@ class JARVIS:
 
             if session_reply is not None:
                 return session_reply
+
+        # Run short Python snippets.
+        if getattr(self, "code_runner", None) is not None:
+            runner_reply = self.code_runner.handle(message)
+
+            if runner_reply is not None:
+                return runner_reply
 
 
 
