@@ -226,58 +226,69 @@ class JarvisHud(QWidget):
         self.conn_dot = QLabel("●", header)
         self.conn_dot.setFixedSize(16, 16)
         self.conn_dot.setAlignment(Qt.AlignCenter)
+        self.conn_dot.setToolTip("Model connection")
         header_layout.addWidget(self.conn_dot)
         self.mic_dot = QLabel("●", header)
         self.mic_dot.setFixedSize(16, 16)
         self.mic_dot.setAlignment(Qt.AlignCenter)
+        self.mic_dot.setToolTip("Microphone state")
         header_layout.addWidget(self.mic_dot)
 
-        self.expand_btn = Button("⌃", kind="hud_icon", parent=header)
-        # (objectName hudIconButton set by Button kind hud_icon)
-        self.expand_btn.setFixedSize(28, 28)
-        self.expand_btn.setToolTip("Expand or collapse")
+        # Clear word buttons. The older glyphs were hard to recognise.
+        # Collapse and close now live in the menu, so they cannot be
+        # confused with the Main and Menu buttons.
+        self.expand_btn = Button("Collapse", kind="hud_text", parent=header)
+        self.expand_btn.setObjectName("hudActionButton")
+        self.expand_btn.setFixedHeight(26)
+        self.expand_btn.setToolTip("Expand or collapse the HUD body")
         self.expand_btn.setCursor(Qt.PointingHandCursor)
         self.expand_btn.clicked.connect(self.toggle_collapse)
-        header_layout.addWidget(self.expand_btn)
+        self.expand_btn.setVisible(False)
 
-        self.screen_btn = Button(
-            "", kind="hud_icon", icon_name="eye", colors=self.colors,
-            parent=header,
-        )
-        self.screen_btn.setFixedSize(28, 28)
-        self.screen_btn.setToolTip("Look at screen (menu, preview, then analyse)")
+        self.screen_btn = Button("Screen", kind="hud_text", parent=header)
+        self.screen_btn.setObjectName("hudActionButton")
+        self.screen_btn.setFixedHeight(26)
+        self.screen_btn.setMinimumWidth(52)
+        self.screen_btn.setToolTip("Look at the screen: menu, preview, then analyse")
         self.screen_btn.setCursor(Qt.PointingHandCursor)
         self.screen_btn.clicked.connect(self.screen_action)
         header_layout.addWidget(self.screen_btn)
 
-        self.hide_btn = Button("–", kind="hud_icon", parent=header)
-        self.hide_btn.setFixedSize(28, 28)
+        self.hide_btn = Button("Main", kind="hud_text", parent=header)
+        self.hide_btn.setObjectName("hudActionButton")
+        self.hide_btn.setFixedHeight(26)
+        self.hide_btn.setMinimumWidth(44)
         self.hide_btn.setToolTip("Hide the HUD and show the main window")
         self.hide_btn.setCursor(Qt.PointingHandCursor)
         self.hide_btn.clicked.connect(self.hide_hud)
         header_layout.addWidget(self.hide_btn)
 
-        self.close_btn = Button("✕", kind="hud_icon", parent=header)
-        self.close_btn.setFixedSize(28, 28)
+        self.close_btn = Button("Close", kind="hud_text", parent=header)
+        self.close_btn.setObjectName("hudActionButton")
+        self.close_btn.setFixedHeight(26)
         self.close_btn.setToolTip("Close the HUD and show the main window")
         self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.clicked.connect(self.close_hud)
-        header_layout.addWidget(self.close_btn)
+        self.close_btn.setVisible(False)
 
         # One menu, like the main window top bar. It can return to the
         # main window and reach the same view actions.
-        self.view_menu_button = Button(
-            "", kind="hud_icon", icon_name="menu", colors=self.colors,
-            parent=header,
-        )
-        self.view_menu_button.setFixedSize(28, 28)
+        self.view_menu_button = Button("Menu", kind="hud_text", parent=header)
+        self.view_menu_button.setObjectName("hudActionButton")
+        self.view_menu_button.setFixedHeight(26)
+        self.view_menu_button.setMinimumWidth(50)
         self.view_menu_button.setToolTip("View menu")
         self.view_menu_button.setAccessibleName("View menu")
         self.view_menu_button.setCursor(Qt.PointingHandCursor)
+        self.view_menu_button.setStyleSheet(
+            "QPushButton::menu-indicator { image: none; width: 0px; }"
+        )
         self.view_menu = QMenu(self.view_menu_button)
         self.view_menu.aboutToShow.connect(self._refresh_view_menu)
         self.hud_main_action = self.view_menu.addAction("Show main window")
         self.hud_main_action.triggered.connect(self.open_full)
+        self.hud_size_action = self.view_menu.addAction("Collapse HUD")
+        self.hud_size_action.triggered.connect(self.toggle_collapse)
         self.view_menu.addSeparator()
         self.hud_left_action = self.view_menu.addAction("Left panel")
         self.hud_left_action.setCheckable(True)
@@ -289,7 +300,7 @@ class JarvisHud(QWidget):
         self.hud_right_action.triggered.connect(
             lambda: self._run_in_main(self.main.toggle_right_panel)
         )
-        self.hud_hud_action = self.view_menu.addAction("HUD")
+        self.hud_hud_action = self.view_menu.addAction("Hide HUD")
         self.hud_hud_action.setCheckable(True)
         self.hud_hud_action.setChecked(True)
         self.hud_hud_action.triggered.connect(self.hide_hud)
@@ -495,8 +506,10 @@ class JarvisHud(QWidget):
         compact_layout.setContentsMargins(0, 0, 0, 0)
         compact_layout.setSpacing(6)
 
-        self.compact_mic_btn = Button("", kind="hud_icon", icon_name="mic", colors=self.colors, parent=self.compact_row)
-        self.compact_mic_btn.setFixedSize(30, 30)
+        self.compact_mic_btn = Button("Mic", kind="hud_text", parent=self.compact_row)
+        self.compact_mic_btn.setObjectName("hudActionButton")
+        self.compact_mic_btn.setFixedHeight(30)
+        self.compact_mic_btn.setMinimumWidth(46)
         self.compact_mic_btn.setToolTip(
             "Microphone: click to start. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -581,8 +594,10 @@ class JarvisHud(QWidget):
         )
         composer_layout.addWidget(self.input_edit, 1)
 
-        self.mic_btn = Button("", kind="hud_icon", icon_name="mic", colors=self.colors, parent=self.composer)
-        self.mic_btn.setFixedSize(32, 32)
+        self.mic_btn = Button("Mic", kind="hud_text", parent=self.composer)
+        self.mic_btn.setObjectName("hudActionButton")
+        self.mic_btn.setFixedHeight(32)
+        self.mic_btn.setMinimumWidth(46)
         self.mic_btn.setToolTip(
             "Click to start listening. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -1009,6 +1024,9 @@ class JarvisHud(QWidget):
             self.hud_details_action.setChecked(
                 pages is not None and pages.currentIndex() == 2
             )
+            self.hud_size_action.setText(
+                "Expand HUD" if self._collapsed else "Collapse HUD"
+            )
             # This menu is open on the HUD, so the HUD is present.
             self.hud_hud_action.setChecked(True)
         except Exception:
@@ -1029,7 +1047,6 @@ class JarvisHud(QWidget):
         self.attach_chips_box.setVisible(
             not collapsed and self.attach_chips_box.isVisible()
         )
-        self.expand_btn.setText("⌄" if collapsed else "⌃")
         self.expand_btn.setToolTip(
             "Expand HUD (more room)" if collapsed else "Collapse HUD"
         )
@@ -1076,7 +1093,6 @@ class JarvisHud(QWidget):
         self.body.setVisible(not self._collapsed)
         self.composer.setVisible(not self._collapsed)
         self.voice_row.setVisible(not self._collapsed)
-        self.expand_btn.setText("⌄" if self._collapsed else "⌃")
         if self._collapsed:
             self._expanded_size = self.size()
             self.canvas._compact_hint = True

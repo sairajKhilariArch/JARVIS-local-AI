@@ -614,6 +614,26 @@ QPushButton#hudIconButton:hover {
     background: $card;
     color: $text;
 }
+QPushButton#hudActionButton {
+    background: $panel_alt;
+    border: 1px solid $border_soft;
+    border-radius: 7px;
+    color: $text;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 8px;
+}
+QPushButton#hudActionButton:hover {
+    background: $card_hover;
+    border-color: $border;
+}
+QPushButton#hudActionButton:pressed {
+    background: $selection;
+}
+QPushButton#hudActionButton:disabled {
+    background: transparent;
+    color: $subtle;
+}
 QPushButton#hudSendButton {
     background: $accent;
     color: $on_accent;

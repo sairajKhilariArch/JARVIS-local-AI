@@ -1608,7 +1608,7 @@ class QtJarvisWindow(QMainWindow):
         self.view_menu_right_action.triggered.connect(
             lambda: self.toggle_right_panel()
         )
-        self.view_menu_hud_action = self.view_menu.addAction("HUD")
+        self.view_menu_hud_action = self.view_menu.addAction("Show HUD")
         self.view_menu_hud_action.setCheckable(True)
         self.view_menu_hud_action.triggered.connect(lambda: self.toggle_hud())
         self.view_menu_details_action = self.view_menu.addAction("Details")

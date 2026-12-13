@@ -313,10 +313,20 @@ class PolishTests(unittest.TestCase):
         self.assertIsNotNone(hud.view_menu_button.menu())
         labels = [a.text() for a in hud.view_menu.actions() if not a.isSeparator()]
         for label in (
-            "Show main window", "Left panel", "Right panel",
-            "HUD", "Details", "Settings",
+            "Show main window", "Collapse HUD", "Left panel",
+            "Right panel", "Hide HUD", "Details", "Settings",
         ):
             self.assertIn(label, labels)
+        # The header uses readable words, not unclear glyphs.
+        for button, text in (
+            (hud.screen_btn, "Screen"),
+            (hud.hide_btn, "Main"),
+            (hud.view_menu_button, "Menu"),
+        ):
+            self.assertEqual(button.text(), text)
+            self.assertTrue(button.isVisible())
+        self.assertFalse(hud.expand_btn.isVisible())
+        self.assertFalse(hud.close_btn.isVisible())
         hud.open_full()
         app.processEvents()
         self.assertTrue(win.isVisible())

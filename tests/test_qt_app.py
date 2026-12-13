@@ -690,7 +690,9 @@ class QtWindowTests(unittest.TestCase):
         menu = w.view_menu_button.menu()
         self.assertIsNotNone(menu)
         labels = [a.text() for a in menu.actions() if not a.isSeparator()]
-        for label in ("Left panel", "Right panel", "HUD", "Details", "Settings"):
+        for label in (
+            "Left panel", "Right panel", "Show HUD", "Details", "Settings"
+        ):
             self.assertIn(label, labels)
         for action in (
             w.view_menu_left_action, w.view_menu_right_action,
