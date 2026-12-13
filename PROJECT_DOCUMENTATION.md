@@ -42,7 +42,7 @@
 | Item                             | Description                           |
 | -------------------------------- | ------------------------------------- |
 | Project name                     | JARVIS                                |
-| Version                          | 2.0.0                                 |
+| Version                          | 3.0.0                                 |
 | Project type                     | Voice-first personal AI assistant     |
 | Primary language                 | Python                                |
 | Primary AI interface             | LM Studio local OpenAI-compatible API |
@@ -2029,7 +2029,7 @@ When changing a status, include evidence from the implementation or a test. Keep
 
 **Project principle:** Build a reliable assistant one verified capability at a time.
 
-## Premium AI Agent Desktop Studio (version 2.0.0 interface)
+## Premium AI Agent Desktop Studio (version 3.0.0 interface)
 
 JARVIS now opens as a unified desktop studio in the **Studio dark** theme
 (warm yellow accent on charcoal). Light and the older cyan/blue themes remain

@@ -21,7 +21,7 @@
 ![AI](https://img.shields.io/badge/Artificial_Intelligence-Powered-00D9FF?style=for-the-badge)
 ![Voice](https://img.shields.io/badge/Voice-Enabled-8A2BE2?style=for-the-badge)
 ![Status](https://img.shields.io/badge/Development-Active-success?style=for-the-badge)
-![Version](https://img.shields.io/badge/Version-2.0.0-2ea44f?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-3.0.0-2ea44f?style=for-the-badge)
 
 <br/>
 
@@ -402,7 +402,7 @@ Add your chosen open-source license here before publishing the repository.
 
 </div>
 
-## Premium AI Agent Desktop Studio (version 2.0.0 interface)
+## Premium AI Agent Desktop Studio (version 3.0.0 interface)
 
 JARVIS now opens as a unified desktop studio in the **Studio dark** theme
 (warm yellow accent on charcoal). Light and the older cyan/blue themes remain
