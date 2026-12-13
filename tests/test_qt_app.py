@@ -1066,6 +1066,29 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(w.conversation_spine.message_count(), 0)
         w._render_current()
 
+    def test_collapsed_sidebar_holds_the_conversation_spine(self):
+        w = self.window
+        w.toggle_sidebar()
+        QApplication.processEvents()
+        spine = w.conversation_spine
+        self.assertTrue(w._sidebar_collapsed)
+        self.assertIs(spine.parentWidget(), w.sidebar)
+        self.assertTrue(spine.isVisible())
+        # It sits on the rail's right edge, below the top button row
+        # and above the Settings button.
+        self.assertEqual(spine.x() + spine.width(), w.sidebar.width())
+        self.assertGreaterEqual(spine.y(), 40)
+        self.assertLessEqual(
+            spine.y() + spine.height(), w.sidebar.height() - 40
+        )
+
+        w.toggle_sidebar()
+        QApplication.processEvents()
+        self.assertFalse(w._sidebar_collapsed)
+        self.assertIs(spine.parentWidget(), w.center)
+        self.assertEqual(spine.width(), 22)
+        self.assertEqual(w._center_row.count(), 2)
+
     def test_studio_metrics_label_updates_from_real_data(self):
         self.window._update_metrics_label({"cpu": 12.0, "ram": 40.0})
         self.assertIn("CPU 12%", self.window.status_metrics.text())

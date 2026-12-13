@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -1181,6 +1181,8 @@ class QtJarvisWindow(QMainWindow):
         colors = self.colors
         fonts = self.fonts
         sidebar = self.sidebar
+        # The conversation spine moves onto this bar when it is collapsed.
+        sidebar.installEventFilter(self)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(10, 10, 10, 8)
         layout.setSpacing(6)
@@ -1448,6 +1450,7 @@ class QtJarvisWindow(QMainWindow):
         row = QHBoxLayout(center)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
+        self._center_row = row
         self.conversation_spine = ConversationSpine(colors, center)
         row.addWidget(self.conversation_spine)
         content = QWidget()
@@ -3962,6 +3965,62 @@ class QtJarvisWindow(QMainWindow):
             if len(sizes) >= 1:
                 sizes[0] = width
                 splitter.setSizes(sizes)
+
+        self._move_spine_for_sidebar(collapsed)
+        QTimer.singleShot(0, self._place_spine_on_rail)
+
+    def _move_spine_for_sidebar(self, collapsed):
+        """Put the conversation trace on the rail when it is collapsed."""
+        spine = getattr(self, "conversation_spine", None)
+        row = getattr(self, "_center_row", None)
+        if spine is None or row is None:
+            return
+
+        if collapsed:
+            if spine.parentWidget() is not self.sidebar:
+                row.removeWidget(spine)
+                spine.setParent(self.sidebar)
+            spine.setMinimumHeight(20)
+            spine.show()
+            spine.raise_()
+            self._place_spine_on_rail()
+            return
+
+        if spine.parentWidget() is not self.center:
+            spine.setParent(self.center)
+        if row.indexOf(spine) < 0:
+            row.insertWidget(0, spine)
+        spine.setMinimumHeight(80)
+        spine.show()
+
+    def _place_spine_on_rail(self):
+        """Keep the trace on the right edge, clear of the rail buttons."""
+        spine = getattr(self, "conversation_spine", None)
+        if (
+            spine is None
+            or not getattr(self, "_sidebar_collapsed", False)
+            or spine.parentWidget() is not self.sidebar
+        ):
+            return
+        top = 44  # below the logo and collapse button
+        bottom = 52  # above Settings
+        height = max(20, self.sidebar.height() - top - bottom)
+        spine.setGeometry(
+            max(0, self.sidebar.width() - spine.width()),
+            top,
+            spine.width(),
+            height,
+        )
+        spine.raise_()
+
+    def eventFilter(self, obj, event):
+        if (
+            obj is getattr(self, "sidebar", None)
+            and event.type() == QEvent.Resize
+            and getattr(self, "_sidebar_collapsed", False)
+        ):
+            self._place_spine_on_rail()
+        return super().eventFilter(obj, event)
 
     def _open_details_page(self):
         """Show the Details page (top-bar third option)."""
