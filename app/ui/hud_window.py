@@ -38,7 +38,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
@@ -46,7 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import qt_theme
-from app.ui.design_system import Switch, icon as ds_icon
+from app.ui.design_system import Button, Switch, icon as ds_icon
 
 
 def _escape(text):
@@ -232,33 +231,32 @@ class JarvisHud(QWidget):
         self.mic_dot.setAlignment(Qt.AlignCenter)
         header_layout.addWidget(self.mic_dot)
 
-        self.expand_btn = QPushButton("⌃", header)
-        self.expand_btn.setObjectName("hudIconButton")
+        self.expand_btn = Button("⌃", kind="hud_icon", parent=header)
+        # (objectName hudIconButton set by Button kind hud_icon)
         self.expand_btn.setFixedSize(28, 28)
         self.expand_btn.setToolTip("Expand or collapse")
         self.expand_btn.setCursor(Qt.PointingHandCursor)
         self.expand_btn.clicked.connect(self.toggle_collapse)
         header_layout.addWidget(self.expand_btn)
 
-        self.screen_btn = QPushButton(header)
-        self.screen_btn.setObjectName("hudIconButton")
+        self.screen_btn = Button(
+            "", kind="hud_icon", icon_name="eye", colors=self.colors,
+            parent=header,
+        )
         self.screen_btn.setFixedSize(28, 28)
-        self.screen_btn.setIcon(ds_icon("eye", self.colors, 16))
         self.screen_btn.setToolTip("Look at screen (menu, preview, then analyse)")
         self.screen_btn.setCursor(Qt.PointingHandCursor)
         self.screen_btn.clicked.connect(self.screen_action)
         header_layout.addWidget(self.screen_btn)
 
-        self.hide_btn = QPushButton("–", header)
-        self.hide_btn.setObjectName("hudIconButton")
+        self.hide_btn = Button("–", kind="hud_icon", parent=header)
         self.hide_btn.setFixedSize(28, 28)
         self.hide_btn.setToolTip("Hide HUD (Ctrl+Shift+H shows it again)")
         self.hide_btn.setCursor(Qt.PointingHandCursor)
         self.hide_btn.clicked.connect(self.hide_hud)
         header_layout.addWidget(self.hide_btn)
 
-        self.close_btn = QPushButton("✕", header)
-        self.close_btn.setObjectName("hudIconButton")
+        self.close_btn = Button("✕", kind="hud_icon", parent=header)
         self.close_btn.setFixedSize(28, 28)
         self.close_btn.setToolTip("Close HUD. JARVIS keeps running.")
         self.close_btn.setCursor(Qt.PointingHandCursor)
@@ -342,13 +340,11 @@ class JarvisHud(QWidget):
         approval_row = QHBoxLayout()
         approval_row.setContentsMargins(0, 0, 0, 0)
         approval_row.setSpacing(6)
-        self.approve_btn = QPushButton("Approve", self.approval_box)
-        self.approve_btn.setObjectName("hudSendButton")
+        self.approve_btn = Button("Approve", kind="hud_primary", parent=self.approval_box)
         self.approve_btn.setCursor(Qt.PointingHandCursor)
         self.approve_btn.clicked.connect(self._on_approve)
         approval_row.addWidget(self.approve_btn)
-        self.reject_btn = QPushButton("Reject", self.approval_box)
-        self.reject_btn.setObjectName("hudOpenButton")
+        self.reject_btn = Button("Reject", kind="hud_text", parent=self.approval_box)
         self.reject_btn.setCursor(Qt.PointingHandCursor)
         self.reject_btn.clicked.connect(self._on_reject)
         approval_row.addWidget(self.reject_btn)
@@ -381,8 +377,7 @@ class JarvisHud(QWidget):
         self.history_box.setVisible(False)
         body_layout.addWidget(self.history_box)
 
-        self.cancel_btn = QPushButton("Cancel running task", self.body)
-        self.cancel_btn.setObjectName("hudOpenButton")
+        self.cancel_btn = Button("Cancel running task", kind="hud_text", parent=self.body)
         self.cancel_btn.setCursor(Qt.PointingHandCursor)
         self.cancel_btn.setToolTip(
             "Stop the current answer, or cancel a waiting workflow. "
@@ -416,8 +411,7 @@ class JarvisHud(QWidget):
         )
         voice_layout.addWidget(self.voice_state_label)
 
-        self.mic_mute_btn = QPushButton("Mute mic", self.voice_row)
-        self.mic_mute_btn.setObjectName("hudOpenButton")
+        self.mic_mute_btn = Button("Mute mic", kind="hud_text", parent=self.voice_row)
         self.mic_mute_btn.setToolTip(
             "Mute or unmute the microphone in the HUD"
         )
@@ -438,8 +432,7 @@ class JarvisHud(QWidget):
         self.handsfree_switch.toggled.connect(self._on_handsfree_toggled)
         voice_layout.addWidget(self.handsfree_switch)
 
-        self.stop_speaking_btn = QPushButton("Stop speaking", self.voice_row)
-        self.stop_speaking_btn.setObjectName("hudOpenButton")
+        self.stop_speaking_btn = Button("Stop speaking", kind="hud_text", parent=self.voice_row)
         self.stop_speaking_btn.setToolTip("Stop JARVIS speaking now")
         self.stop_speaking_btn.setCursor(Qt.PointingHandCursor)
         self.stop_speaking_btn.clicked.connect(self.stop_speaking)
@@ -457,10 +450,8 @@ class JarvisHud(QWidget):
         compact_layout.setContentsMargins(0, 0, 0, 0)
         compact_layout.setSpacing(6)
 
-        self.compact_mic_btn = QPushButton(self.compact_row)
-        self.compact_mic_btn.setObjectName("hudIconButton")
+        self.compact_mic_btn = Button("", kind="hud_icon", icon_name="mic", colors=self.colors, parent=self.compact_row)
         self.compact_mic_btn.setFixedSize(30, 30)
-        self.compact_mic_btn.setIcon(ds_icon("mic", self.colors, 16))
         self.compact_mic_btn.setToolTip(
             "Microphone: click to start. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -482,8 +473,7 @@ class JarvisHud(QWidget):
         self.compact_input.textSubmitted.connect(self._send_compact)
         compact_layout.addWidget(self.compact_input, 1)
 
-        self.compact_new_btn = QPushButton("New", self.compact_row)
-        self.compact_new_btn.setObjectName("hudOpenButton")
+        self.compact_new_btn = Button("New", kind="hud_text", parent=self.compact_row)
         self.compact_new_btn.setFixedHeight(30)
         self.compact_new_btn.setToolTip(
             "Start a new conversation (same history as the main window)"
@@ -504,8 +494,7 @@ class JarvisHud(QWidget):
         self.notif_label.setObjectName("hudNotifText")
         self.notif_label.setWordWrap(True)
         notif_layout.addWidget(self.notif_label, 1)
-        self.notif_close_btn = QPushButton("✕", self.notif_box)
-        self.notif_close_btn.setObjectName("hudIconButton")
+        self.notif_close_btn = Button("✕", kind="hud_icon", parent=self.notif_box)
         self.notif_close_btn.setFixedSize(24, 24)
         self.notif_close_btn.setAccessibleName("Dismiss notification")
         self.notif_close_btn.setToolTip("Dismiss this notification (Esc)")
@@ -521,8 +510,7 @@ class JarvisHud(QWidget):
         composer_layout.setSpacing(6)
         composer_layout.setContentsMargins(0, 0, 0, 0)
 
-        self.attach_btn = QPushButton("Attach", self.composer)
-        self.attach_btn.setObjectName("hudAttachButton")
+        self.attach_btn = Button("Attach", kind="hud_attach", parent=self.composer)
         self.attach_btn.setFixedHeight(32)
         self.attach_btn.setToolTip(
             "Attach text, code or picture files. Pictures need a local "
@@ -548,10 +536,8 @@ class JarvisHud(QWidget):
         )
         composer_layout.addWidget(self.input_edit, 1)
 
-        self.mic_btn = QPushButton(self.composer)
-        self.mic_btn.setObjectName("hudIconButton")
+        self.mic_btn = Button("", kind="hud_icon", icon_name="mic", colors=self.colors, parent=self.composer)
         self.mic_btn.setFixedSize(32, 32)
-        self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
         self.mic_btn.setToolTip(
             "Click to start listening. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -560,16 +546,14 @@ class JarvisHud(QWidget):
         self.mic_btn.clicked.connect(self.toggle_mic)
         composer_layout.addWidget(self.mic_btn)
 
-        self.send_btn = QPushButton("Send", self.composer)
-        self.send_btn.setObjectName("hudSendButton")
+        self.send_btn = Button("Send", kind="hud_primary", parent=self.composer)
         self.send_btn.setFixedSize(62, 32)
         self.send_btn.setCursor(Qt.PointingHandCursor)
         self.send_btn.setToolTip("Send message (Enter)")
         self.send_btn.clicked.connect(self.send_text)
         composer_layout.addWidget(self.send_btn)
 
-        self.stop_btn = QPushButton("Stop", self.composer)
-        self.stop_btn.setObjectName("hudOpenButton")
+        self.stop_btn = Button("Stop", kind="hud_text", parent=self.composer)
         self.stop_btn.setFixedHeight(32)
         self.stop_btn.setToolTip("Stop the current answer")
         self.stop_btn.setCursor(Qt.PointingHandCursor)
@@ -590,8 +574,7 @@ class JarvisHud(QWidget):
         self.voice_label = QLabel("", footer)
         self.voice_label.setObjectName("hudFooter")
         footer_layout.addWidget(self.voice_label)
-        self.copy_btn = QPushButton("Copy reply", footer)
-        self.copy_btn.setObjectName("hudOpenButton")
+        self.copy_btn = Button("Copy reply", kind="hud_text", parent=footer)
         self.copy_btn.setCursor(Qt.PointingHandCursor)
         self.copy_btn.setToolTip(
             "Copy the latest JARVIS reply to the clipboard"
@@ -599,8 +582,7 @@ class JarvisHud(QWidget):
         self.copy_btn.clicked.connect(self.copy_last_reply)
         footer_layout.addWidget(self.copy_btn)
 
-        self.new_btn = QPushButton("New chat", footer)
-        self.new_btn.setObjectName("hudOpenButton")
+        self.new_btn = Button("New chat", kind="hud_text", parent=footer)
         self.new_btn.setCursor(Qt.PointingHandCursor)
         self.new_btn.setToolTip(
             "Start a new conversation (Ctrl+Shift+N). Same history as "
@@ -609,8 +591,7 @@ class JarvisHud(QWidget):
         self.new_btn.clicked.connect(self.new_conversation)
         footer_layout.addWidget(self.new_btn)
 
-        self.open_btn = QPushButton("Open JARVIS", footer)
-        self.open_btn.setObjectName("hudOpenButton")
+        self.open_btn = Button("Open JARVIS", kind="hud_text", parent=footer)
         self.open_btn.setCursor(Qt.PointingHandCursor)
         self.open_btn.setToolTip("Open the full JARVIS window")
         self.open_btn.clicked.connect(self.open_full)
@@ -1631,11 +1612,10 @@ class JarvisHud(QWidget):
                         row_layout.setContentsMargins(0, 0, 0, 0)
                         row_layout.setSpacing(6)
                         expanded = key in self._history_expanded
-                        expand_btn = QPushButton(
+                        expand_btn = Button(
                             "Collapse" if expanded else "Expand",
-                            btn_row,
+                            kind="hud_text", parent=btn_row,
                         )
-                        expand_btn.setObjectName("hudOpenButton")
                         expand_btn.setCursor(Qt.PointingHandCursor)
                         expand_btn.setToolTip(
                             "Show arguments, code and time for this step"
@@ -1653,8 +1633,7 @@ class JarvisHud(QWidget):
                         from app.ui.hud_activity import _row_has_path
 
                         if _row_has_path(self.service, row):
-                            open_btn = QPushButton("Open", btn_row)
-                            open_btn.setObjectName("hudOpenButton")
+                            open_btn = Button("Open", kind="hud_text", parent=btn_row)
                             open_btn.setCursor(Qt.PointingHandCursor)
                             open_btn.setToolTip(
                                 "Open the file or folder from this step"
@@ -1981,8 +1960,7 @@ class JarvisHud(QWidget):
             elif item.get("error"):
                 label.setText(attachment_label(item) + " · failed")
             row_layout.addWidget(label, 1)
-            remove = QPushButton("Remove", row)
-            remove.setObjectName("hudOpenButton")
+            remove = Button("Remove", kind="hud_text", parent=row)
             remove.setCursor(Qt.PointingHandCursor)
             remove.clicked.connect(
                 lambda _checked=False, i=idx: self._remove_attachment(i)

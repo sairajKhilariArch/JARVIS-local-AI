@@ -450,20 +450,32 @@ _BUTTON_KINDS = {
     "ghost": "ghost",
     "danger": "danger",
     "success": "success",
+    # HUD kinds keep their existing stylesheet object names.
+    "hud_primary": "hudSendButton",
+    "hud_text": "hudOpenButton",
+    "hud_icon": "hudIconButton",
+    "hud_attach": "hudAttachButton",
+    # Code Studio kinds keep their existing stylesheet object names.
+    "ai": "aiAction",
+    "code_tab": "codeTabButton",
 }
 
 
 class Button(QPushButton):
     """Universal button. kind: primary, secondary, tertiary (ghost),
-    danger, success. Optional Lucide icon name, sized by token."""
+    danger, success, hud_primary, hud_text, hud_icon, hud_attach.
+    Optional Lucide icon name, sized by token. The caller may change
+    the object name after construction for screen-specific styles."""
 
     def __init__(self, text="", kind="secondary", icon_name=None,
-                 colors=None, parent=None):
+                 colors=None, parent=None, tool_tip=""):
         super().__init__(text, parent)
         self.setObjectName(_BUTTON_KINDS.get(kind, "secondary"))
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(_tokens.CONTROL_HEIGHT)
+        if tool_tip:
+            self.setToolTip(tool_tip)
         if icon_name:
             apply_icon(self, icon_name, colors or {}, _tokens.ICON_SIZE)
 

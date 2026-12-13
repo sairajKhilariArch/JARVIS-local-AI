@@ -41,6 +41,66 @@ _CACHE_DIR = ENGINE_DIR / "cache"
 # refused here, never silently spoken with a wrong voice.
 SUPPORTED_LANGUAGES = ("en", "hi", "mr")
 
+# Named voices shipped with the Maya 2 release (voices/voices.json).
+# The service registers all of them at startup. Names match
+# case-insensitively. Only the languages each voice was trained on
+# are offered in Settings.
+VOICES = (
+    {"name": "Ahana", "gender": "female", "langs": ("en", "hi", "mr"),
+     "description": "Young female voice, bright, youthful"},
+    {"name": "Vaidehi", "gender": "female", "langs": ("en", "hi", "mr"),
+     "description": "Adult female voice, calm, gentle"},
+    {"name": "Malini", "gender": "female", "langs": ("en", "hi", "mr"),
+     "description": "Mature female voice, steady narrator"},
+    {"name": "Charvi", "gender": "female", "langs": ("en", "hi", "mr"),
+     "description": "Young female voice, energetic, upbeat"},
+    {"name": "Jahnavi", "gender": "female", "langs": ("en", "hi", "mr"),
+     "description": "Adult female voice, warm, friendly"},
+    {"name": "Anirban", "gender": "male", "langs": ("en", "hi", "mr"),
+     "description": "Adult male voice, steady narrator"},
+    {"name": "Nakul", "gender": "male", "langs": ("en", "hi", "mr"),
+     "description": "Young male voice, bright, youthful"},
+    {"name": "Vasant", "gender": "male", "langs": ("en", "hi", "mr"),
+     "description": "Mature male voice, steady narrator"},
+    {"name": "Siddhant", "gender": "male", "langs": ("en", "hi", "mr"),
+     "description": "Adult male voice, clear, professional"},
+    {"name": "Satvik", "gender": "male", "langs": ("en", "hi", "mr"),
+     "description": "Young male voice, warm, friendly"},
+    {"name": "Abhay", "gender": "male", "langs": ("en", "hi"),
+     "description": "Adult male voice, conversational"},
+    {"name": "Nivedita", "gender": "female", "langs": ("en", "hi"),
+     "description": "Adult female voice, conversational"},
+    {"name": "Ishwari", "gender": "female", "langs": ("hi",),
+     "description": "Adult female voice, conversational Hindi"},
+    {"name": "Ritvik", "gender": "male", "langs": ("hi",),
+     "description": "Adult male voice, conversational Hindi"},
+    {"name": "Vrinda", "gender": "female", "langs": ("hi",),
+     "description": "Young female voice, conversational Hindi"},
+    {"name": "Sreekar", "gender": "male", "langs": ("en", "hi"),
+     "description": "Adult male voice, conversational"},
+    {"name": "Kayal", "gender": "female", "langs": ("en",),
+     "description": "Adult female voice, conversational English"},
+    {"name": "Shaunak", "gender": "male", "langs": ("en", "hi"),
+     "description": "Young male voice, conversational"},
+    {"name": "Akshat", "gender": "male", "langs": ("en", "hi"),
+     "description": "Adult male voice, conversational"},
+    {"name": "Tanushree", "gender": "female", "langs": ("en", "hi"),
+     "description": "Adult female voice, conversational"},
+)
+
+DEFAULT_VOICE = "Ahana"
+
+
+def voice_names():
+    """Every named voice the service registers, in release order."""
+    return [info["name"] for info in VOICES]
+
+
+def voices_for(language):
+    """Named voices trained on one language."""
+    code = str(language or "").strip().lower()
+    return [info for info in VOICES if code in info["langs"]]
+
 # Piper answers samples in well under a second; this service answers
 # real sentences in a few seconds on a free GPU. The cap keeps a
 # stuck service from holding the agent hostage.
@@ -193,19 +253,27 @@ class MayaEngine(SpeechEngine):
     # -- voice choice --------------------------------------------------------
 
     def set_voice(self, language, voice_id):
-        """Remember the voice name for one language."""
+        """Remember the voice name for one language.
+
+        Only names Maya really has are accepted. A Piper id or a
+        misspelled name is refused here, so the service never gets
+        a request it must reject.
+        """
         code = str(language or "").strip().lower()
         if code not in SUPPORTED_LANGUAGES:
             self._last_error = f"Maya does not support language {language!r}."
             return False
-        if not str(voice_id or "").strip():
+        name = _canonical_voice(voice_id)
+        if name is None:
+            self._last_error = f"Maya does not have voice {voice_id!r}."
             return False
-        self._voice_by_language[code] = str(voice_id)
+        self._voice_by_language[code] = name
         return True
 
     def voice_for(self, language):
         code = str(language or "").strip().lower()
-        return self._voice_by_language.get(code, "plain")
+        stored = self._voice_by_language.get(code)
+        return _canonical_voice(stored) or DEFAULT_VOICE
 
     def preview_voice(self, language, voice_id):
         """Speak one short sample with the given voice name."""
@@ -213,8 +281,12 @@ class MayaEngine(SpeechEngine):
         if code not in SUPPORTED_LANGUAGES:
             self._last_error = f"Maya does not support language {language!r}."
             return False
+        name = _canonical_voice(voice_id)
+        if name is None:
+            self._last_error = f"Maya does not have voice {voice_id!r}."
+            return False
         previous = self._voice_by_language.get(code)
-        self._voice_by_language[code] = str(voice_id)
+        self._voice_by_language[code] = name
         try:
             ok = self.speak(_preview_text(code), language=code)
             return bool(ok)
@@ -251,6 +323,10 @@ class MayaEngine(SpeechEngine):
         if not wav_data:
             self._last_error = "Maya service returned no audio."
             return False
+
+        # The service streams WAV with placeholder sizes (0xFFFFFFFF).
+        # Rebuild the header from the real data before playback.
+        wav_data = _fixed_wav_bytes(wav_data)
 
         if self._stop_requested.is_set():
             self._last_error = "Speech stopped."
@@ -326,6 +402,47 @@ def _preview_text(code):
         "hi": "नमस्ते! मैं जार्विस हूँ। यह मेरी आवाज़ है।",
         "mr": "नमस्कार! मी जार्विस आहे. हा माझा आवाज आहे.",
     }.get(code, "Hello! I am JARVIS. This is my voice.")
+
+
+def _canonical_voice(voice_id):
+    """Release spelling of a voice name, or None when Maya lacks it."""
+    name = str(voice_id or "").strip()
+    if not name:
+        return None
+    lowered = name.lower()
+    if lowered == "plain":
+        return "plain"
+    for info in VOICES:
+        if info["name"].lower() == lowered:
+            return info["name"]
+    return None
+
+
+def _fixed_wav_bytes(wav_data):
+    """Return WAV bytes with honest sizes.
+
+    maya3.server writes a streamed RIFF header with sizes 0xFFFFFFFF
+    and nframes 2147483647. Players then cannot trust the length.
+    Read the PCM once and write one small, correct 44-byte header.
+    """
+    import io
+
+    try:
+        with wave.open(io.BytesIO(wav_data), "rb") as source:
+            channels = source.getnchannels()
+            width = source.getsampwidth()
+            rate = source.getframerate()
+            frames = source.readframes(source.getnframes())
+    except Exception:
+        return wav_data
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(channels)
+        out.setsampwidth(width)
+        out.setframerate(rate)
+        out.writeframes(frames)
+    return buffer.getvalue()
 
 
 def _play_wav_bytes(wav_data):

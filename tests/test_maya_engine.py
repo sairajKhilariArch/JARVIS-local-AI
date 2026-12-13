@@ -68,6 +68,7 @@ class MayaEngineTests(unittest.TestCase):
             self.assertEqual(payload["model"], "maya3")
             self.assertEqual(payload["input"], "Hello.")
             self.assertEqual(payload["response_format"], "wav")
+            self.assertEqual(payload["voice"], "Ahana")
 
     def test_service_error_is_honest_false(self):
         def post(url, body):
@@ -95,9 +96,32 @@ class MayaEngineTests(unittest.TestCase):
 
     def test_set_voice_only_supported_languages(self):
         engine = MayaEngine()
-        self.assertTrue(engine.set_voice("mr", "Asha"))
-        self.assertEqual(engine.voice_for("mr"), "Asha")
-        self.assertFalse(engine.set_voice("fr", "Asha"))
+        self.assertTrue(engine.set_voice("mr", "Ahana"))
+        self.assertEqual(engine.voice_for("mr"), "Ahana")
+        self.assertFalse(engine.set_voice("fr", "Ahana"))
+
+    def test_voice_ids_from_piper_are_refused(self):
+        # Settings used to send "en:hfc_female" to Maya. The service
+        # answered 400 and Piper spoke instead. The client must keep
+        # a real Maya default and refuse a foreign id.
+        engine = MayaEngine()
+        self.assertFalse(engine.set_voice("en", "en:hfc_female"))
+        self.assertIn("does not have voice", engine._last_error)
+        self.assertEqual(engine.voice_for("en"), "Ahana")
+        self.assertTrue(engine.set_voice("hi", "vaidehi"))
+        self.assertEqual(engine.voice_for("hi"), "Vaidehi")
+
+    def test_streamed_wav_header_is_repaired(self):
+        # maya3.server streams WAV with 0xFFFFFFFF sizes. Playback must
+        # not trust that header.
+        from voice.maya_engine import _fixed_wav_bytes
+
+        data = bytearray(_wav_bytes())
+        data[4:8] = b"\xff\xff\xff\xff"
+        data[40:44] = b"\xff\xff\xff\xff"
+        fixed = _fixed_wav_bytes(bytes(data))
+        with wave.open(io.BytesIO(fixed), "rb") as wav:
+            self.assertEqual(wav.getnframes(), 240)
 
     def test_agent_falls_back_to_piper_when_maya_fails(self):
         class DeadMaya:

@@ -123,6 +123,17 @@ class ComponentTests(unittest.TestCase):
             for name in ("home", "settings", "mic", "code"):
                 self.assertFalse(icon(name, colors, 18).isNull(), name)
 
+    def test_hud_button_kinds_keep_object_names(self):
+        for kind, object_name in (
+            ("hud_primary", "hudSendButton"),
+            ("hud_text", "hudOpenButton"),
+            ("hud_attach", "hudAttachButton"),
+            ("ai", "aiAction"),
+            ("code_tab", "codeTabButton"),
+        ):
+            button = Button("X", kind=kind)
+            self.assertEqual(button.objectName(), object_name)
+
     def test_theme_switch_keeps_switch_working(self):
         # Simulate Settings theme switch: new palette, apply, toggle.
         for key in ("light_teal", "dark_violet"):

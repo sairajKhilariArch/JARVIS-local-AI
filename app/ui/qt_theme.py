@@ -347,12 +347,11 @@ QPushButton#navButton:hover, QPushButton#navLabel:hover {
 }
 QPushButton#navButton:checked, QPushButton#navLabel:checked {
     background: $selection;
-    border: 1px solid $info;
     color: $text;
     font-weight: bold;
 }
 QPushButton#navButton:focus, QPushButton#navLabel:focus {
-    border: 2px solid $focus;
+    background: $panel_alt;
 }
 QPushButton#sidebarCollapse {
     background: transparent;
@@ -655,10 +654,6 @@ QLabel#hudNotifText {
 QWidget#hudCompactRow {
     background: transparent;
 }
-QPushButton:focus {
-    outline: 2px solid $accent;
-    outline-offset: 1px;
-}
 QPlainTextEdit:focus {
     outline: 2px solid $accent;
     outline-offset: 1px;
@@ -768,13 +763,12 @@ QPushButton {
 }
 QPushButton:hover {
     background: $card_hover;
-    border: 1px solid $info;
 }
 QPushButton:pressed {
     background: $selection;
 }
 QPushButton:focus {
-    border: 2px solid $focus;
+    background: $card_hover;
 }
 QPushButton:disabled {
     color: $subtle;
@@ -803,7 +797,6 @@ QPushButton#secondary {
 }
 QPushButton#secondary:hover {
     background: $elevated;
-    border: 1px solid $info;
 }
 QPushButton#success {
     background: $success;
@@ -813,7 +806,6 @@ QPushButton#success {
 }
 QPushButton#success:hover {
     background: $success;
-    border: 1px solid $text;
 }
 QPushButton#aiAction {
     background: $ai;
@@ -823,7 +815,6 @@ QPushButton#aiAction {
 }
 QPushButton#aiAction:hover {
     background: $ai;
-    border: 1px solid $text;
 }
 QPushButton#danger {
     background: $danger;
@@ -833,7 +824,6 @@ QPushButton#danger {
 }
 QPushButton#danger:hover {
     background: $danger;
-    border: 2px solid $text;
 }
 QPushButton#danger:pressed {
     background: $error;
@@ -880,9 +870,6 @@ QPushButton#workspaceButton:hover {
 QPushButton#workspaceButton:checked {
     background: $accent_soft;
     color: $accent;
-}
-QPushButton#workspaceButton:focus {
-    border: 2px solid $focus;
 }
 QPushButton#modeSegment:checked {
     background: $accent_soft;
@@ -955,7 +942,7 @@ QPushButton#settingToggle:checked {
     color: $accent;
 }
 QPushButton#settingToggle:focus {
-    border: 2px solid $focus;
+    background: $panel_alt;
 }
 QPushButton#activityButton {
     background: transparent;
@@ -975,7 +962,7 @@ QPushButton#activityButton:checked {
     color: $text;
 }
 QPushButton#activityButton:focus {
-    border: 2px solid $focus;
+    background: $panel_alt;
 }
 QPushButton#copyButton {
     background: transparent;

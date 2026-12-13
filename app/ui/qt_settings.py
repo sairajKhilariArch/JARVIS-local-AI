@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
@@ -41,7 +40,7 @@ from PySide6.QtWidgets import (
 from pathlib import Path
 
 from app.ui import qt_theme
-from app.ui.design_system import PAGE_ICONS, Switch, SwitchRow, icon
+from app.ui.design_system import PAGE_ICONS, Button, Switch, SwitchRow, icon
 from app.ui.prefs import VOICE_MODES
 from app.ui._version import APP_VERSION
 from app.ui.services import probe_lmstudio
@@ -218,7 +217,7 @@ class QtSettingsDialog(QDialog):
         titles_layout.addWidget(subtitle)
         header_layout.addWidget(titles, 1)
 
-        close = QPushButton("✕")
+        close = Button("✕", kind="tertiary")  # iconButton set below
         close.setObjectName("iconButton")
         close.setFixedSize(32, 32)
         close.clicked.connect(self.reject)
@@ -333,6 +332,83 @@ class QtSettingsDialog(QDialog):
         default = " \u00b7 Default" if info.get("default") else ""
         return f"{name}{suffix}{default}"
 
+    def _active_engine_id(self):
+        """Engine that really speaks now. Piper when unsure."""
+        try:
+            return str(self.app.voice.status().get("speech_engine") or "piper")
+        except Exception:
+            return "piper"
+
+    def _voice_info(self, voice_id):
+        """Details for one voice id, from the active engine's list."""
+        if self._active_engine_id() == "maya":
+            from voice.maya_engine import VOICES
+
+            for info in VOICES:
+                if info["name"] == voice_id:
+                    return info
+            return {}
+        return getattr(Settings, "PIPER_VOICES", {}).get(voice_id or "", {})
+
+    def _fill_voice_box(self, box, code):
+        """Fill one voice list for the engine that speaks now."""
+        from voice.maya_engine import DEFAULT_VOICE, voices_for
+
+        box.blockSignals(True)
+        try:
+            box.clear()
+            if self._active_engine_id() == "maya":
+                saved = dict(self.app.prefs.get("maya_voice_choices") or {})
+                picked = str(saved.get(code) or DEFAULT_VOICE)
+                for info in voices_for(code):
+                    box.addItem(
+                        f'{info["name"]} \u00b7 {info["gender"]}', info["name"]
+                    )
+                index = box.findData(picked)
+                if index < 0 and box.count():
+                    index = 0
+                if index >= 0:
+                    box.setCurrentIndex(index)
+                box.setEnabled(box.count() > 0)
+                return
+
+            catalog = getattr(Settings, "PIPER_VOICES", {})
+            picked = Settings.PIPER_VOICE_CHOICES.get(code)
+            for voice_id, info in catalog.items():
+                if info.get("language") != code:
+                    continue
+                if not Path(info.get("path", "")).is_file():
+                    continue
+                box.addItem(self._voice_label(voice_id, info), voice_id)
+                if voice_id == picked:
+                    box.setCurrentIndex(box.count() - 1)
+            if box.count() == 0:
+                box.addItem("No voice downloaded", "")
+            box.setEnabled(box.count() > 0 and bool(box.itemData(0)))
+        finally:
+            box.blockSignals(False)
+
+    def _voice_hint_text(self):
+        if self._active_engine_id() == "maya":
+            return (
+                "Maya has 20 voices of its own. Nothing to download. "
+                "The first reply waits while Maya loads on the GPU."
+            )
+        return (
+            "Add a voice: download a Piper voice to models/piper, for "
+            "example en_US-lessac-medium.onnx and its .onnx.json file. "
+            "Then reopen Settings. Source: "
+            + str(getattr(Settings, "PIPER_VOICE_SOURCE", ""))
+        )
+
+    def _update_voice_tools(self):
+        hint = getattr(self, "voice_hint_label", None)
+        if hint is not None:
+            hint.setText(self._voice_hint_text())
+        button = getattr(self, "copy_voice_command_button", None)
+        if button is not None:
+            button.setEnabled(self._active_engine_id() != "maya")
+
     def _response_code(self):
         stored = self.app.prefs.get("language")
         if stored in LANGUAGES:
@@ -379,6 +455,15 @@ class QtSettingsDialog(QDialog):
 
     def _refresh_voice_warning(self):
         if not hasattr(self, "voice_warning_label"):
+            return
+        if self._active_engine_id() == "maya":
+            self.voice_warning_label.setText(
+                "Maya speaks English, Hindi and Marathi with its own "
+                "voices. It needs about 10 GB of GPU memory."
+            )
+            self.voice_warning_label.setStyleSheet(
+                f"color:{self.colors.get('muted', '')};"
+            )
             return
         code = self._response_code()
         picked = None
@@ -611,11 +696,11 @@ class QtSettingsDialog(QDialog):
         buttons_layout.setContentsMargins(0, 0, 0, 0)
         buttons_layout.setSpacing(8)
 
-        self.refresh_button = QPushButton("Refresh models")
+        self.refresh_button = Button("Refresh models")
         self.refresh_button.clicked.connect(self.refresh_models)
         buttons_layout.addWidget(self.refresh_button)
 
-        test_button = QPushButton("Test connection")
+        test_button = Button("Test connection")
         test_button.clicked.connect(self.refresh_models)
         buttons_layout.addWidget(test_button)
 
@@ -666,7 +751,7 @@ class QtSettingsDialog(QDialog):
         self.mic_box.currentIndexChanged.connect(self._mic_changed)
         row.layout().addWidget(self.mic_box, 0, Qt.AlignmentFlag.AlignLeft)
 
-        refresh_mics = QPushButton("Refresh microphones")
+        refresh_mics = Button("Refresh microphones")
         refresh_mics.clicked.connect(self.load_microphones)
         page.addWidget(refresh_mics)
 
@@ -730,39 +815,22 @@ class QtSettingsDialog(QDialog):
         self.voice_boxes = {}
         self.voice_preview_buttons = {}
 
-        catalog = getattr(Settings, "PIPER_VOICES", {})
-
         for code, name in (("en", "English"), ("hi", "Hindi"), ("mr", "Marathi")):
             row = self._row(
                 page,
                 f"{name} voice",
-                "Name and gender show when the catalog knows them.",
+                "Names come from the active speech engine.",
             )
             box = QComboBox()
             box.setMinimumWidth(300)
-            picked = Settings.PIPER_VOICE_CHOICES.get(code)
-
-            for voice_id, info in catalog.items():
-                if info.get("language") != code:
-                    continue
-                if not Path(info.get("path", "")).is_file():
-                    continue
-                box.addItem(self._voice_label(voice_id, info), voice_id)
-                if voice_id == picked:
-                    box.setCurrentIndex(box.count() - 1)
-
-            if box.count() == 0:
-                box.addItem("No voice downloaded", "")
-                box.setEnabled(False)
-
             box.currentIndexChanged.connect(
                 lambda _i, c=code: self._voice_changed(c)
             )
+            self._fill_voice_box(box, code)
             row.layout().addWidget(box, 0, Qt.AlignmentFlag.AlignLeft)
             self.voice_boxes[code] = box
 
-            preview = QPushButton("Preview Voice")
-            preview.setObjectName("secondary")
+            preview = Button("Preview Voice", kind="secondary")
             preview.setEnabled(box.isEnabled())
             preview.clicked.connect(
                 lambda _checked=False, c=code: self._preview_voice(c)
@@ -782,22 +850,18 @@ class QtSettingsDialog(QDialog):
         self.voice_warning_label.setFont(self.fonts["small"])
         page.addWidget(self.voice_warning_label)
 
-        hint = QLabel(
-            "Add a voice: download a Piper voice to models/piper, for "
-            "example en_US-lessac-medium.onnx and its .onnx.json file. "
-            "Then reopen Settings. Source: "
-            + str(getattr(Settings, "PIPER_VOICE_SOURCE", ""))
-        )
+        hint = QLabel(self._voice_hint_text())
         hint.setWordWrap(True)
         hint.setFont(self.fonts["tiny"])
         hint.setStyleSheet(f"color:{self.colors['muted']};")
         page.addWidget(hint)
+        self.voice_hint_label = hint
 
-        copy_cmd = QPushButton("Copy download command")
-        copy_cmd.setObjectName("secondary")
-        copy_cmd.setToolTip("Copies a curl command for the selected voice.")
+        copy_cmd = Button("Copy download command", kind="secondary", tool_tip="Copies a curl command for the selected voice.")
         copy_cmd.clicked.connect(self._copy_download_command)
+        copy_cmd.setEnabled(self._active_engine_id() != "maya")
         page.addWidget(copy_cmd)
+        self.copy_voice_command_button = copy_cmd
 
         page = self._section(
             layout,
@@ -839,7 +903,7 @@ class QtSettingsDialog(QDialog):
             self.wake_var,
         )
 
-        test_voice = QPushButton("Test voice")
+        test_voice = Button("Test voice")
         test_voice.clicked.connect(self.test_voice)
         page.addWidget(test_voice)
 
@@ -952,13 +1016,11 @@ class QtSettingsDialog(QDialog):
         buttons_layout.setContentsMargins(0, 0, 0, 0)
         buttons_layout.setSpacing(8)
 
-        edit_button = QPushButton("Change location")
-        edit_button.setToolTip("Point this row at a different folder")
+        edit_button = Button("Change location", tool_tip="Point this row at a different folder")
         edit_button.clicked.connect(self._edit_selected_path)
         buttons_layout.addWidget(edit_button)
 
-        remove_button = QPushButton("Remove folder")
-        remove_button.setToolTip("Stop allowing JARVIS to use this folder")
+        remove_button = Button("Remove folder", tool_tip="Stop allowing JARVIS to use this folder")
         remove_button.clicked.connect(self._remove_selected)
         buttons_layout.addWidget(remove_button)
 
@@ -976,7 +1038,7 @@ class QtSettingsDialog(QDialog):
         self.access_path_var = QLineEdit()
         self.access_path_var.setPlaceholderText("C:\\Users\\You\\Documents")
         self.access_path_var.setMinimumWidth(420)
-        browse = QPushButton("Browse…")
+        browse = Button("Browse…")
         browse.clicked.connect(self._browse_folder)
         add_section.addWidget(self.access_path_var)
         add_section.addWidget(browse)
@@ -987,24 +1049,19 @@ class QtSettingsDialog(QDialog):
         options_layout.setSpacing(16)
 
         # The words are the buttons. No separate switch or label.
-        self.access_read_var = QPushButton("Read files (list, open, search)")
+        self.access_read_var = Button("Read files (list, open, search)", kind="tertiary", tool_tip="Read files (list, open, search)")
         self.access_read_var.setObjectName("settingToggle")
         self.access_read_var.setCheckable(True)
         self.access_read_var.setChecked(True)
-        self.access_read_var.setCursor(Qt.PointingHandCursor)
-        self.access_read_var.setToolTip("Read files (list, open, search)")
-        self.access_modify_var = QPushButton("Change files (create, write, rename, move, copy)")
+        self.access_modify_var = Button("Change files (create, write, rename, move, copy)", kind="tertiary", tool_tip="Change files (create, write, rename, move, copy)")
         self.access_modify_var.setObjectName("settingToggle")
         self.access_modify_var.setCheckable(True)
         self.access_modify_var.setChecked(True)
-        self.access_modify_var.setCursor(Qt.PointingHandCursor)
-        self.access_modify_var.setToolTip("Change files (create, write, rename, move, copy)")
         options_layout.addWidget(self.access_read_var)
         options_layout.addWidget(self.access_modify_var)
         add_section.addWidget(options)
 
-        add_button = QPushButton("Add folder")
-        add_button.setObjectName("primary")
+        add_button = Button("Add folder", kind="primary")
         add_button.clicked.connect(self._add_folder)
         add_section.addWidget(add_button)
 
@@ -1293,11 +1350,11 @@ class QtSettingsDialog(QDialog):
         self.hud_position_label = QLabel(f"Position: {pos_text}   Size: {size_text}")
         page.addWidget(self.hud_position_label)
 
-        reset = QPushButton("Reset HUD position and size")
+        reset = Button("Reset HUD position and size")
         reset.clicked.connect(self._hud_reset_geometry)
         page.addWidget(reset)
 
-        show = QPushButton("Show HUD now")
+        show = Button("Show HUD now")
         show.clicked.connect(self._hud_show_now)
         page.addWidget(show)
 
@@ -1436,8 +1493,7 @@ class QtSettingsDialog(QDialog):
             row_layout.addWidget(action_label, 1)
             page.addWidget(row)
 
-        close = QPushButton("Close settings")
-        close.setObjectName("primary")
+        close = Button("Close settings", kind="primary")
         close.clicked.connect(self.accept)
         layout.addWidget(close)
 
@@ -1942,7 +1998,6 @@ class QtSettingsDialog(QDialog):
 
     def _refresh_voice_labels(self):
         code = self._response_code()
-        catalog = getattr(Settings, "PIPER_VOICES", {})
         if hasattr(self, "voice_selected_label"):
             if code == "auto":
                 self.voice_selected_label.setText(
@@ -1953,7 +2008,7 @@ class QtSettingsDialog(QDialog):
                 voice_id = None
                 if box is not None and box.currentIndex() >= 0:
                     voice_id = box.itemData(box.currentIndex())
-                info = catalog.get(voice_id or "", {})
+                info = self._voice_info(voice_id)
                 label = self._voice_label(voice_id or "", info) if voice_id else "none"
                 self.voice_selected_label.setText(
                     f"Selected voice: {label} ({LANGUAGES.get(code, code)})."
@@ -1997,6 +2052,12 @@ class QtSettingsDialog(QDialog):
         # unloads the old engine first, so memory is freed, not held.
         if agent.set_engine(engine_id):
             self.app.prefs.set("speech_engine", engine_id)
+            # The voice names belong to the engine. Refill every list
+            # so the boxes never show Piper ids while Maya speaks.
+            for code, box in getattr(self, "voice_boxes", {}).items():
+                self._fill_voice_box(box, code)
+            self._update_voice_tools()
+            self._refresh_voice_labels()
             if engine_id == "maya":
                 self.engine_note.setText(
                     "Maya 2 Native will load on the next spoken reply. "
@@ -2059,7 +2120,9 @@ class QtSettingsDialog(QDialog):
                     pass
         if not ok:
             try:
-                self.app._set_activity("Voice preview did not play. Check the voice file.")
+                self.app._set_activity(
+                    "Voice preview did not play. Maya may still be loading."
+                )
             except Exception:
                 pass
 
@@ -2109,10 +2172,15 @@ class QtSettingsDialog(QDialog):
         if not voice_id:
             return
 
-        choices = dict(self.app.prefs.get("voice_choices") or {})
-        choices[code] = voice_id
-        self.app.prefs.set("voice_choices", choices)
-        Settings.PIPER_VOICE_CHOICES[code] = voice_id
+        if self._active_engine_id() == "maya":
+            choices = dict(self.app.prefs.get("maya_voice_choices") or {})
+            choices[code] = voice_id
+            self.app.prefs.set("maya_voice_choices", choices)
+        else:
+            choices = dict(self.app.prefs.get("voice_choices") or {})
+            choices[code] = voice_id
+            self.app.prefs.set("voice_choices", choices)
+            Settings.PIPER_VOICE_CHOICES[code] = voice_id
 
         changed = self.app.voice.set_voice(code, voice_id)
 
