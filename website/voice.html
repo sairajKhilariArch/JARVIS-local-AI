@@ -6,64 +6,90 @@
   <title>Voice — JARVIS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/css/style.css">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#faf7f2;--ink:#1a1a1a;--muted:#5a5650;--line:#d9d3c7;--accent:#7a1f1f;--code-bg:#1a1a1a;--code-fg:#faf7f2;--max:720px}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html{scroll-behavior:smooth}
+    body{font-family:"Inter",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration:none}
+    .wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+    nav{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line)}
+    nav .inner{max-width:960px;margin:0 auto;padding:14px 24px;display:flex;justify-content:space-between;align-items:baseline}
+    .logo{font-weight:600;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+    .logo span{color:var(--accent)}
+    .navlinks{display:flex;gap:24px;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+    .navlinks a{color:var(--muted);transition:color .2s}
+    .navlinks a:hover,.navlinks a.active{color:var(--ink)}
+    .navlinks a.active{color:var(--accent)}
+    .page-hero{padding:80px 0 40px;border-bottom:1px solid var(--line)}
+    .eyebrow{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--accent);letter-spacing:.2em;text-transform:uppercase;margin-bottom:24px}
+    h1{font-family:"Fraunces",serif;font-size:clamp(36px,6vw,64px);line-height:1.0;font-weight:300;letter-spacing:-1.5px;margin-bottom:16px}
+    .page-hero p{color:var(--muted);font-size:16px;max-width:560px}
+    .section{padding:56px 0}
+    .section h2{font-family:"Fraunces",serif;font-size:clamp(24px,3vw,36px);line-height:1.1;font-weight:300;letter-spacing:-1px;margin-bottom:12px}
+    .section p{color:var(--muted);font-size:15px;max-width:600px;margin-bottom:20px}
+    .lang{padding:20px 0;border-bottom:1px solid var(--line)}
+    .lang .name{font-weight:500;font-size:16px;margin-bottom:4px}
+    .lang .name span{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--accent);margin-right:12px}
+    .lang p{color:var(--muted);font-size:14px}
+    .code{background:var(--code-bg);color:var(--code-fg);padding:24px 28px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.7;margin:24px 0}
+    .code .p{color:var(--accent);user-select:none}
+    footer{border-top:1px solid var(--line);padding:40px 0;font-size:12px;color:var(--muted);letter-spacing:.06em}
+    footer .row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    footer a{transition:color .2s}
+    footer a:hover{color:var(--accent)}
+  </style>
 </head>
 <body>
-  <nav class="nav">
-    <div class="nav-inner">
-      <a class="logo" href="index.html"><span class="logo-mark"></span>JARVIS</a>
-      <div class="nav-links">
+  <nav>
+    <div class="inner">
+      <a class="logo" href="index.html">JARVIS<span>.</span></a>
+      <div class="navlinks">
         <a href="index.html">Home</a>
         <a href="features.html">Features</a>
         <a href="agents.html">Agents</a>
-        <a href="voice.html">Voice</a>
-        <a href="get-started.html">Get started</a>
+        <a href="voice.html" class="active">Voice</a>
+        <a href="docs.html">Docs</a>
+        <a href="get-started.html">Start</a>
       </div>
-      <a class="nav-cta" href="get-started.html">Download</a>
     </div>
   </nav>
 
-  <section class="page-hero">
-    <div class="container">
+  <main class="wrap">
+    <div class="page-hero">
       <div class="eyebrow">Voice</div>
       <h1>Speaks your language.</h1>
-      <p style="color:var(--muted);font-size:17px;max-width:620px">Local Piper voices. No cloud. English, Hindi, and Marathi.</p>
+      <p>Local Piper voices. No cloud. English, Hindi, and Marathi.</p>
     </div>
-  </section>
 
-  <section>
-    <div class="container">
-      <div class="grid" data-reveal>
-        <div class="card"><div class="icon">EN</div><h3>English</h3><p>Natural English voice. Reads code and numbers clearly.</p></div>
-        <div class="card"><div class="icon">HI</div><h3>Hindi</h3><p>हिंदी में बोलता है. Local model, no network.</p></div>
-        <div class="card"><div class="icon">MR</div><h3>Marathi</h3><p>मराठीत बोलतो. On-device synthesis.</p></div>
+    <section class="section">
+      <div class="lang"><div class="name"><span>EN</span>English</div><p>Natural English voice. Reads code and numbers clearly.</p></div>
+      <div class="lang"><div class="name"><span>HI</span>Hindi</div><p>हिंदी में बोलता है. Local model, no network.</p></div>
+      <div class="lang"><div class="name"><span>MR</span>Marathi</div><p>मराठीत बोलतो. On-device synthesis.</p></div>
+    </section>
+
+    <hr style="border:none;border-top:1px solid var(--line)">
+
+    <section class="section">
+      <h2>Speech-ready text</h2>
+      <p>JARVIS cleans text before speaking. Abbreviations like "e.g." become "for example". Symbols become words.</p>
+      <div class="code">
+<span class="p">&gt;</span> "Use e.g. &amp; etc. in 5km, 3%." <span style="color:var(--muted)">-&gt;</span><br>
+<span class="p">&lt;</span> "Use for example and so on in 5 km, 3 percent."
       </div>
-      <div style="margin-top:60px" data-reveal>
-        <h2>Speech-ready text</h2>
-        <p style="color:var(--muted);max-width:700px;margin-bottom:24px">JARVIS cleans text before speaking. Abbreviations like "e.g." become "for example". Symbols become words.</p>
-        <div class="code-block">
-<span class="prompt">&gt;</span> "Use e.g. &amp; etc. in 5km, 3%." <span style="color:var(--muted)">-&gt;</span><br>
-<span class="prompt">&lt;</span> "Use for example and so on in 5 km, 3 percent."
-        </div>
-      </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
   <footer>
-    <div class="container">
-      <div class="footer-grid">
-        <div><a class="logo" href="index.html"><span class="logo-mark"></span>JARVIS</a><p style="margin-top:14px;max-width:320px">A local-first AI desktop assistant.</p></div>
-        <div><h4>Product</h4><a href="features.html">Features</a><a href="agents.html">Agents</a><a href="voice.html">Voice</a><a href="get-started.html">Get started</a></div>
-        <div><h4>Resources</h4><a href="#">Documentation</a><a href="#">Changelog</a><a href="#">GitHub</a></div>
-        <div><h4>Community</h4><a href="#">Discord</a><a href="#">Issues</a><a href="#">Contributing</a></div>
+    <div class="wrap">
+      <div class="row">
+        <span>JARVIS — local-first AI desktop assistant</span>
+        <span><a href="features.html">Features</a> · <a href="agents.html">Agents</a> · <a href="voice.html">Voice</a> · <a href="get-started.html">Start</a> · <a href="#">GitHub</a></span>
       </div>
-      <div class="footer-bottom"><span>© 2026 JARVIS. Local-first.</span><span>Built with Python, PySide6, Piper.</span></div>
     </div>
   </footer>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
-  <script src="assets/js/main.js"></script>
+  <script src="assets/js/main.js" defer></script>
 </body>
 </html>

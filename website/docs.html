@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Docs — JARVIS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,600&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#faf7f2;--ink:#1a1a1a;--muted:#5a5650;--line:#d9d3c7;--accent:#7a1f1f;--code-bg:#1a1a1a;--code-fg:#faf7f2;--max:720px}
+    *{box-sizing:border-box;margin:0;padding:0}
+    html{scroll-behavior:smooth}
+    body{font-family:"Inter",system-ui,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased}
+    a{color:inherit;text-decoration:none}
+    .wrap{max-width:var(--max);margin:0 auto;padding:0 24px}
+    nav{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line)}
+    nav .inner{max-width:960px;margin:0 auto;padding:14px 24px;display:flex;justify-content:space-between;align-items:baseline}
+    .logo{font-weight:600;font-size:14px;letter-spacing:.14em;text-transform:uppercase}
+    .logo span{color:var(--accent)}
+    .navlinks{display:flex;gap:24px;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+    .navlinks a{color:var(--muted);transition:color .2s}
+    .navlinks a:hover,.navlinks a.active{color:var(--ink)}
+    .navlinks a.active{color:var(--accent)}
+    .page-hero{padding:80px 0 40px;border-bottom:1px solid var(--line)}
+    .eyebrow{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--accent);letter-spacing:.2em;text-transform:uppercase;margin-bottom:24px}
+    h1{font-family:"Fraunces",serif;font-size:clamp(36px,6vw,64px);line-height:1.0;font-weight:300;letter-spacing:-1.5px;margin-bottom:16px}
+    .page-hero p{color:var(--muted);font-size:16px;max-width:560px}
+    .section{padding:48px 0;border-bottom:1px solid var(--line)}
+    .section:last-child{border-bottom:none}
+    .section h2{font-family:"Fraunces",serif;font-size:clamp(22px,3vw,32px);line-height:1.1;font-weight:300;letter-spacing:-1px;margin-bottom:12px}
+    .section p{color:var(--muted);font-size:15px;max-width:640px;margin-bottom:12px}
+    .section ul{color:var(--muted);font-size:15px;padding-left:20px;margin-bottom:12px}
+    .section li{margin-bottom:6px}
+    .code{background:var(--code-bg);color:var(--code-fg);padding:20px 24px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.7;margin:16px 0}
+    .code .p{color:var(--accent);user-select:none}
+    footer{border-top:1px solid var(--line);padding:40px 0;font-size:12px;color:var(--muted);letter-spacing:.06em}
+    footer .row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+    footer a{transition:color .2s}
+    footer a:hover{color:var(--accent)}
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="inner">
+      <a class="logo" href="index.html">JARVIS<span>.</span></a>
+      <div class="navlinks">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="voice.html">Voice</a>
+        <a href="docs.html" class="active">Docs</a>
+        <a href="get-started.html">Start</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <div class="page-hero">
+      <div class="eyebrow">Documentation</div>
+      <h1>How to use<br>JARVIS.</h1>
+      <p>Setup, running, and the main features.</p>
+    </div>
+
+    <section class="section">
+      <h2>Install</h2>
+      <p>Clone the repo, create a virtual environment, and install dependencies.</p>
+      <div class="code">
+<span class="p">$</span> git clone https://github.com/.../JARVIS-local-AI.git<br>
+<span class="p">$</span> cd JARVIS-local-AI<br>
+<span class="p">$</span> python -m venv .venv<br>
+<span class="p">$</span> .venv/Scripts/pip install -r requirements.txt
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Run</h2>
+      <p>Start LM Studio first and load a model. Then run:</p>
+      <div class="code">
+<span class="p">$</span> .venv/Scripts/python.exe -m app.main
+      </div>
+      <p>Text and voice share one window and one history.</p>
+    </section>
+
+    <section class="section">
+      <h2>Settings</h2>
+      <p>Open Settings from the app. Pages: General, AI, Voice, Computer, Access, About.</p>
+      <ul>
+        <li>AI: pick the model, creativity, and max answer length.</li>
+        <li>Access: see each folder and its read or change permission.</li>
+        <li>Voice: start or stop the wake word and continuous mode.</li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2>Agents</h2>
+      <p>Twelve specialists handle files, code, memory, voice, and more. See the <a href="agents.html" style="border-bottom:1px solid var(--accent);color:var(--accent)">Agents</a> page for the list.</p>
+    </section>
+
+    <section class="section">
+      <h2>Voice</h2>
+      <p>Press Start voice to listen for "Hey Jarvis". Press Continuous for hands-free follow-ups. Say "Goodbye Jarvis" to end. See the <a href="voice.html" style="border-bottom:1px solid var(--accent);color:var(--accent)">Voice</a> page.</p>
+    </section>
+
+    <section class="section">
+      <h2>Memory</h2>
+      <p>Facts are stored in MEMORY.md and USER.md. Past chats are searchable. Nothing is sent to the cloud.</p>
+    </section>
+
+    <section class="section">
+      <h2>Tests</h2>
+      <p>Run the test suite from the repo root:</p>
+      <div class="code">
+<span class="p">$</span> .venv/Scripts/python.exe -m unittest discover -s tests -v
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="row">
+        <span>JARVIS — local-first AI desktop assistant</span>
+        <span><a href="features.html">Features</a> · <a href="agents.html">Agents</a> · <a href="voice.html">Voice</a> · <a href="docs.html">Docs</a> · <a href="get-started.html">Start</a> · <a href="#">GitHub</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
