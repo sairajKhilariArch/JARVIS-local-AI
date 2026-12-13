@@ -865,9 +865,13 @@ class QtWindowTests(unittest.TestCase):
         trees = w.findChildren(QTreeWidget)
         file_trees = [tr for tr in trees if tr is w.file_tree]
         self.assertEqual(len(file_trees), 1)
-        self.assertIs(w.file_tree.parent(), w.code_explorer)
+        self.assertTrue(w.code_sidebar_panel.isAncestorOf(w.file_tree))
+        self.assertEqual(w.code_splitter.count(), 2)
         self.assertGreaterEqual(w.file_tree.topLevelItemCount(), 1)
         self.assertTrue(w.sidebar_project_label.text())
+        root = w.file_tree.topLevelItem(0)
+        self.assertGreaterEqual(root.childCount(), 1)
+        self.assertFalse(root.child(0).icon(0).isNull())
 
         # Open a file, switch back: editor tab and conversation survive.
         readme = Path("README.md")
@@ -954,6 +958,59 @@ class QtWindowTests(unittest.TestCase):
         QApplication.processEvents()
         self.assertGreaterEqual(self.window.code_editor.height(), 100)
         self.assertEqual(self.window.file_tree.topLevelItemCount(), 1)
+
+    def test_code_editor_settings_are_real_and_applied(self):
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        self.window._set_workspace_mode("Code", save=False)
+        editor = self.window.code_editor
+        editor.apply_settings({
+            "font_size": 15,
+            "tab_size": 2,
+            "spaces": True,
+            "word_wrap": True,
+            "auto_save": False,
+            "line_numbers": False,
+        })
+        self.assertEqual(editor.font().pixelSize(), 15)
+        self.assertEqual(editor._tab_size, 2)
+        self.assertGreater(editor.tabStopDistance(), 0)
+        self.assertEqual(editor.lineWrapMode(), QPlainTextEdit.WidgetWidth)
+        self.assertFalse(editor._line_numbers)
+        editor.apply_settings({
+            "font_size": 12,
+            "tab_size": 4,
+            "spaces": True,
+            "word_wrap": False,
+            "auto_save": False,
+            "line_numbers": True,
+        })
+
+    def test_code_editor_line_commands_and_comment(self):
+        self.window._set_workspace_mode("Code", save=False)
+        editor = self.window.code_editor
+        editor.setProperty("path", "sample.py")
+        from PySide6.QtGui import QTextCursor
+
+        editor.setPlainText("one\ntwo\nthree")
+        cursor = editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        cursor.movePosition(QTextCursor.MoveOperation.Down)
+        editor.setTextCursor(cursor)
+        editor._duplicate_lines()
+        self.assertEqual(editor.toPlainText(), "one\ntwo\ntwo\nthree")
+        editor._move_lines(-1)
+        self.assertEqual(editor.toPlainText(), "one\ntwo\ntwo\nthree")
+        editor._delete_lines()
+        self.assertEqual(editor.toPlainText(), "one\ntwo\nthree")
+        editor.toggle_comment()
+        self.assertIn("one\n# two\nthree", editor.toPlainText())
+
+    def test_file_type_icons_are_drawn(self):
+        from app.ui.design_system import file_icon
+
+        for name in ("main.py", "app.ts", "data.json", "README.md", "x.unknown"):
+            self.assertFalse(file_icon(name, self.window.colors).isNull(), name)
 
     def test_studio_metrics_label_updates_from_real_data(self):
         self.window._update_metrics_label({"cpu": 12.0, "ram": 40.0})

@@ -52,6 +52,15 @@ DEFAULTS = {
     "hud_voice": True,
     "hud_screen_permission": False,
     "hud_collapsed": False,
+    # Code Studio editor choices (real settings, saved as typed).
+    "code_editor": {
+        "font_size": 12,
+        "tab_size": 4,
+        "spaces": True,
+        "word_wrap": False,
+        "auto_save": False,
+        "line_numbers": True,
+    },
 }
 
 VOICE_MODES = {

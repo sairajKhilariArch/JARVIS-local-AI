@@ -388,10 +388,38 @@ QTreeWidget#fileTree {
     outline: none;
 }
 QTreeWidget#fileTree::item {
-    padding: 3px 6px;
+    padding: 2px 4px;
+    border-radius: 5px;
     color: $text;
 }
+QTreeWidget#fileTree::item:hover {
+    background: $panel_alt;
+}
 QTreeWidget#fileTree::item:selected {
+    background: $selection;
+    color: $text;
+}
+QDialog#quickPick, QDialog#codeSettingsDialog {
+    background: $panel;
+}
+QLineEdit#quickPickSearch {
+    background: $panel_alt;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: $text;
+}
+QListWidget#quickPickList {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+QListWidget#quickPickList::item {
+    color: $text;
+    padding: 7px 9px;
+    border-radius: 6px;
+}
+QListWidget#quickPickList::item:selected {
     background: $selection;
     color: $text;
 }

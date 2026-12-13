@@ -9,6 +9,7 @@ panel.
 """
 
 import json
+import os
 import queue
 import re
 import subprocess
@@ -22,6 +23,7 @@ from PySide6.QtGui import (
     QColor,
     QDesktopServices,
     QFont,
+    QFontDatabase,
     QPainter,
     QKeySequence,
     QShortcut,
@@ -61,9 +63,10 @@ from PySide6.QtWidgets import (
 from app.ui import qt_theme, qt_render
 from app.ui.design_system import (
     NAV_ICONS, Button, Card, IconButton, SegmentedControl, Switch,
-    apply_icon, apply_switch_theme, heading_label, icon as ds_icon,
-    refresh_switches,
+    apply_icon, apply_switch_theme, file_icon, heading_label,
+    icon as ds_icon, refresh_switches,
 )
+from app.ui.code_tools import CodeSettingsDialog, QuickPickDialog
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
@@ -137,6 +140,10 @@ class CodeEditor(QPlainTextEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("codeEditor")
+        # These must exist before the first gutter sync.
+        self._tab_size = 4
+        self._use_spaces = True
+        self._line_numbers = True
         self._gutter = QWidget(self)
         self._gutter.setObjectName("lineNumberArea")
         self._gutter.paintEvent = self._paint_gutter
@@ -149,9 +156,49 @@ class CodeEditor(QPlainTextEdit):
         self._hl_timer.timeout.connect(self._highlight)
         self.textChanged.connect(lambda: self._hl_timer.start())
 
+        # Editor choices (real values, applied by apply_settings).
+        self._apply_font(12)
+
+    def _apply_font(self, size):
+        families = set(QFontDatabase.families()) if QFontDatabase else set()
+        family = "Cascadia Code" if "Cascadia Code" in families else "Consolas"
+        font = QFont(family, int(size))
+        font.setStyleHint(QFont.Monospace)
+        self.setFont(font)
+        # The app style sheet sets a global UI font. A widget-level font
+        # rule is the reliable way to keep the code font and its size.
+        self.setStyleSheet(
+            f"font-family: '{family}'; font-size: {int(size)}px;"
+        )
+        self.ensurePolished()
+        self.setTabStopDistance(
+            self.fontMetrics().horizontalAdvance(" ") * self._tab_size
+        )
+
+    def apply_settings(self, values):
+        """Apply the saved editor choices to the real editor."""
+        data = dict(values or {})
+        self._tab_size = max(1, min(8, int(data.get("tab_size", 4) or 4)))
+        self._use_spaces = bool(data.get("spaces", True))
+        size = max(9, min(24, int(data.get("font_size", 12) or 12)))
+        self._apply_font(size)
+        self.setLineWrapMode(
+            QPlainTextEdit.WidgetWidth
+            if data.get("word_wrap")
+            else QPlainTextEdit.NoWrap
+        )
+        self.set_line_numbers(bool(data.get("line_numbers", True)))
+
+    def set_line_numbers(self, visible):
+        self._line_numbers = bool(visible)
+        self._gutter.setVisible(self._line_numbers)
+        self._sync_gutter()
+
     def _gutter_width(self):
+        if not self._line_numbers:
+            return 0
         digits = max(1, len(str(max(1, self.blockCount()))))
-        return 28 + digits * 8
+        return 22 + self.fontMetrics().horizontalAdvance("9") * digits
 
     def _sync_gutter(self):
         w = self._gutter_width()
@@ -193,6 +240,277 @@ class CodeEditor(QPlainTextEdit):
             if top > self._gutter.height():
                 break
         painter.end()
+
+    # ---------- small editor commands (VS Code keys) ----------
+
+    def _selected_blocks(self):
+        cursor = self.textCursor()
+        doc = self.document()
+        start = cursor.selectionStart()
+        end = cursor.selectionEnd()
+        first = doc.findBlock(start).blockNumber()
+        last = doc.findBlock(end).blockNumber()
+
+        if cursor.hasSelection() and end == doc.findBlock(end).position() and last > first:
+            last -= 1
+
+        return first, last
+
+    def _select_blocks(self, first, last):
+        doc = self.document()
+        top = doc.findBlockByNumber(first)
+        bottom = doc.findBlockByNumber(last)
+        cursor = QTextCursor(top)
+        cursor.setPosition(
+            bottom.position() + bottom.length() - 1, QTextCursor.KeepAnchor
+        )
+        self.setTextCursor(cursor)
+
+    def _indent_selection(self):
+        first, last = self._selected_blocks()
+        unit = " " * self._tab_size if self._use_spaces else "\t"
+        doc = self.document()
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+
+        for number in range(first, last + 1):
+            QTextCursor(doc.findBlockByNumber(number)).insertText(unit)
+
+        edit.endEditBlock()
+        self._select_blocks(first, last)
+
+    def _outdent_selection(self):
+        first, last = self._selected_blocks()
+        doc = self.document()
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+
+        for number in range(first, last + 1):
+            block = doc.findBlockByNumber(number)
+            text = block.text()
+            count = 0
+
+            if text.startswith("\t"):
+                count = 1
+            else:
+                while count < self._tab_size and text[count:count + 1] == " ":
+                    count += 1
+
+            if count:
+                cursor = QTextCursor(block)
+                cursor.setPosition(block.position() + count, QTextCursor.KeepAnchor)
+                cursor.removeSelectedText()
+
+        edit.endEditBlock()
+        self._select_blocks(first, last)
+
+    def _move_lines(self, direction):
+        first, last = self._selected_blocks()
+        doc = self.document()
+
+        if direction < 0 and first == 0:
+            return
+        if direction > 0 and last >= doc.blockCount() - 1:
+            return
+
+        lines = [doc.findBlockByNumber(n).text() for n in range(first, last + 1)]
+        chunk = "\n".join(lines)
+
+        if direction < 0:
+            neighbour = doc.findBlockByNumber(first - 1)
+            start = neighbour.position()
+            end_block = doc.findBlockByNumber(last)
+            end = end_block.position() + end_block.length() - 1
+            new_text = chunk + "\n" + neighbour.text()
+            new_first = first - 1
+        else:
+            neighbour = doc.findBlockByNumber(last + 1)
+            start = doc.findBlockByNumber(first).position()
+            end = neighbour.position() + neighbour.length() - 1
+            new_text = neighbour.text() + "\n" + chunk
+            new_first = first + 1
+
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+        edit.setPosition(start)
+        edit.setPosition(end, QTextCursor.KeepAnchor)
+        edit.insertText(new_text)
+        edit.endEditBlock()
+        cursor = QTextCursor(doc.findBlockByNumber(new_first))
+        cursor.movePosition(QTextCursor.EndOfBlock)
+        self.setTextCursor(cursor)
+
+    def _duplicate_lines(self):
+        first, last = self._selected_blocks()
+        doc = self.document()
+        chunk = "\n".join(
+            doc.findBlockByNumber(n).text() for n in range(first, last + 1)
+        )
+        edit = QTextCursor(doc.findBlockByNumber(last))
+        edit.movePosition(QTextCursor.EndOfBlock)
+        edit.insertText("\n" + chunk)
+        count = last - first + 1
+        self._select_blocks(last + 1, last + count)
+
+    def _delete_lines(self):
+        first, last = self._selected_blocks()
+        doc = self.document()
+        block = doc.findBlockByNumber(first)
+        start = block.position()
+
+        if last + 1 < doc.blockCount():
+            end = doc.findBlockByNumber(last + 1).position()
+        else:
+            end = block.position() + block.length() - 1
+
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+        edit.setPosition(start)
+        edit.setPosition(end, QTextCursor.KeepAnchor)
+        edit.removeSelectedText()
+
+        if last + 1 >= doc.blockCount() and first > 0:
+            # The last line leaves its newline behind. Remove it too.
+            leftover = QTextCursor(doc)
+            leftover.setPosition(max(0, start - 1))
+            leftover.setPosition(start, QTextCursor.KeepAnchor)
+            leftover.removeSelectedText()
+
+        edit.endEditBlock()
+        cursor = QTextCursor(doc.findBlockByNumber(min(first, doc.blockCount() - 1)))
+        self.setTextCursor(cursor)
+
+    def _comment_marks(self):
+        suffix = Path(str(self.property("path") or "")).suffix.lower()
+
+        if suffix in (
+            ".py", ".pyw", ".sh", ".ps1", ".yml", ".yaml", ".toml",
+            ".ini", ".cfg", ".bat", ".cmd",
+        ):
+            return "#"
+
+        if suffix in (
+            ".js", ".jsx", ".mjs", ".ts", ".tsx", ".c", ".h", ".cpp",
+            ".hpp", ".java", ".cs", ".go", ".rs", ".css", ".scss",
+        ):
+            return "//"
+
+        if suffix == ".sql":
+            return "--"
+
+        if not suffix:
+            return "#"
+
+        return ""
+
+    def toggle_comment(self):
+        token = self._comment_marks()
+
+        if not token:
+            return False
+
+        first, last = self._selected_blocks()
+        doc = self.document()
+        filled = [
+            doc.findBlockByNumber(n)
+            for n in range(first, last + 1)
+            if doc.findBlockByNumber(n).text().strip()
+        ]
+
+        if not filled:
+            return False
+
+        commented = all(
+            block.text().lstrip().startswith(token) for block in filled
+        )
+        edit = QTextCursor(doc)
+        edit.beginEditBlock()
+
+        for block in filled:
+            text = block.text()
+            indent = len(text) - len(text.lstrip())
+            start = block.position() + indent
+
+            if commented:
+                length = len(token)
+                if text[indent:].startswith(token + " "):
+                    length += 1
+                cursor = QTextCursor(doc)
+                cursor.setPosition(start)
+                cursor.setPosition(start + length, QTextCursor.KeepAnchor)
+                cursor.removeSelectedText()
+            else:
+                cursor = QTextCursor(doc)
+                cursor.setPosition(start)
+                cursor.insertText(token + " ")
+
+        edit.endEditBlock()
+        self._select_blocks(first, last)
+        return True
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        mods = event.modifiers()
+
+        if key == Qt.Key_Tab and mods == Qt.NoModifier:
+            if self.textCursor().hasSelection():
+                self._indent_selection()
+            elif self._use_spaces:
+                cursor = self.textCursor()
+                column = cursor.positionInBlock()
+                count = self._tab_size - (column % self._tab_size)
+                cursor.insertText(" " * count)
+            else:
+                self.textCursor().insertText("\t")
+            event.accept()
+            return
+
+        if key == Qt.Key_Backtab or (
+            key == Qt.Key_Tab and mods == Qt.ShiftModifier
+        ):
+            self._outdent_selection()
+            event.accept()
+            return
+
+        if key in (Qt.Key_Up, Qt.Key_Down) and mods == Qt.AltModifier:
+            self._move_lines(-1 if key == Qt.Key_Up else 1)
+            event.accept()
+            return
+
+        if key in (Qt.Key_Up, Qt.Key_Down) and mods == (
+            Qt.AltModifier | Qt.ShiftModifier
+        ):
+            self._duplicate_lines()
+            event.accept()
+            return
+
+        if key == Qt.Key_Slash and mods == Qt.ControlModifier:
+            self.toggle_comment()
+            event.accept()
+            return
+
+        if key == Qt.Key_K and mods == (Qt.ControlModifier | Qt.ShiftModifier):
+            self._delete_lines()
+            event.accept()
+            return
+
+        if key in (Qt.Key_Return, Qt.Key_Enter) and mods == Qt.NoModifier:
+            cursor = self.textCursor()
+            if not cursor.hasSelection():
+                line = cursor.block().text()
+                before = line[:cursor.positionInBlock()]
+                indent = before[:len(before) - len(before.lstrip())]
+                extra = ""
+                if cursor.atBlockEnd() and before.rstrip().endswith(
+                    ("{", "[", "(", ":")
+                ):
+                    extra = " " * self._tab_size
+                super().keyPressEvent(event)
+                if indent or extra:
+                    self.textCursor().insertText(indent + extra)
+                return
+
+        super().keyPressEvent(event)
 
     def _highlight(self):
         text = self.toPlainText()[:60000]
@@ -717,12 +1035,12 @@ class QtJarvisWindow(QMainWindow):
             self._start_wake()
 
         QShortcut(QKeySequence("Ctrl+N"), self).activated.connect(
-            self.new_conversation
+            self._new_from_shortcut
         )
         QShortcut(QKeySequence("Ctrl+K"), self).activated.connect(
             lambda: self.search.setFocus()
         )
-        QShortcut(QKeySequence("Ctrl+Comma"), self).activated.connect(
+        QShortcut(QKeySequence("Ctrl+,"), self).activated.connect(
             self.open_settings
         )
         QShortcut(QKeySequence("Escape"), self).activated.connect(self._escape)
@@ -972,6 +1290,11 @@ class QtJarvisWindow(QMainWindow):
         code_layout.setContentsMargins(0, 0, 0, 0)
         code_layout.setSpacing(6)
 
+        explorer_title = QLabel("EXPLORER")
+        explorer_title.setFont(fonts["tiny"])
+        explorer_title.setStyleSheet(f"color:{colors['subtle']}; padding:0 2px;")
+        code_layout.addWidget(explorer_title)
+
         root = self._project_root()
         self.sidebar_project_label = QLabel(root.name or str(root))
         self.sidebar_project_label.setFont(fonts["bold"])
@@ -1020,12 +1343,16 @@ class QtJarvisWindow(QMainWindow):
         self.code_search.textChanged.connect(lambda _t="": self._refresh_file_tree())
         code_layout.addWidget(self.code_search)
 
-        self._code_files_note = QLabel("Files are in the Code Studio explorer.")
-        self._code_files_note.setFont(fonts["small"])
-        self._code_files_note.setStyleSheet(f"color:{colors['subtle']};")
-        self._code_files_note.setWordWrap(True)
+        # The one real file tree is added here by _build_code_studio.
+        self._code_tree_holder = QWidget()
+        self._code_tree_holder_layout = QVBoxLayout(self._code_tree_holder)
+        self._code_tree_holder_layout.setContentsMargins(0, 0, 0, 0)
+        self._code_tree_holder_layout.setSpacing(0)
+        code_layout.addWidget(self._code_tree_holder, 1)
+        # Kept hidden for old code/tests; it no longer shows a note.
+        self._code_files_note = QLabel("")
+        self._code_files_note.setVisible(False)
         code_layout.addWidget(self._code_files_note)
-        code_layout.addStretch(1)
         self.sidebar_stack.addWidget(self.code_sidebar_panel)
 
         # Hidden onboarding/session widgets that other code updates.
@@ -4379,57 +4706,23 @@ class QtJarvisWindow(QMainWindow):
         self.code_splitter.setObjectName("codeSplitter")
         self.code_splitter.setChildrenCollapsible(False)
         root.addWidget(self.code_splitter, 1)
-        self.code_explorer = QWidget()
-        self.code_explorer.setObjectName("codeExplorer")
-        self.code_explorer.setMinimumWidth(170)
-        self.code_explorer.setMaximumWidth(320)
-        _exp_layout = QVBoxLayout(self.code_explorer)
-        _exp_layout.setContentsMargins(8, 8, 8, 8)
-        _exp_layout.setSpacing(6)
-        _exp_head = QWidget()
-        _exp_head_layout = QHBoxLayout(_exp_head)
-        _exp_head_layout.setContentsMargins(0, 0, 0, 0)
-        _exp_head_layout.setSpacing(4)
-        self.code_explorer_title = QLabel("EXPLORER")
-        self.code_explorer_title.setFont(self.fonts["tiny"])
-        self.code_explorer_title.setStyleSheet(f"color:{self.colors['subtle']};")
-        _exp_head_layout.addWidget(self.code_explorer_title, 1)
-        _exp_new = Button("", kind="tertiary", icon_name="plus", colors=self.colors, tool_tip="New file")
-        _exp_new.setObjectName("iconButton")
-        _exp_new.setFixedSize(26, 26)
-        _exp_new.clicked.connect(self._code_new_file)
-        _exp_head_layout.addWidget(_exp_new)
-        _exp_folder = Button("", kind="tertiary", icon_name="folder", colors=self.colors, tool_tip="New folder")
-        _exp_folder.setObjectName("iconButton")
-        _exp_folder.setFixedSize(26, 26)
-        _exp_folder.clicked.connect(self._code_new_folder)
-        _exp_head_layout.addWidget(_exp_folder)
-        _exp_refresh = Button("", kind="tertiary", icon_name="refresh", colors=self.colors, tool_tip="Refresh files")
-        _exp_refresh.setObjectName("iconButton")
-        _exp_refresh.setFixedSize(26, 26)
-        _exp_refresh.clicked.connect(self._refresh_file_tree)
-        _exp_head_layout.addWidget(_exp_refresh)
-        _exp_layout.addWidget(_exp_head)
-        self.code_search_explorer = QLineEdit()
-        self.code_search_explorer.setObjectName("contextSearch")
-        self.code_search_explorer.setPlaceholderText("Search files…")
-        self.code_search_explorer.setToolTip("Search files in this project")
-        self.code_search_explorer.setClearButtonEnabled(True)
-        self.code_search_explorer.setFixedHeight(30)
-        self.code_search_explorer.textChanged.connect(
-            lambda _t="": self._sync_code_search(self.code_search_explorer.text())
-        )
-        _exp_layout.addWidget(self.code_search_explorer)
+        # The one file tree lives in the left bar (Code workspace). It is
+        # created here because the editor needs it, then added to the
+        # sidebar holder built in _build_sidebar.
         self.file_tree = QTreeWidget()
         self.file_tree.setObjectName("fileTree")
         self.file_tree.setHeaderHidden(True)
-        self.file_tree.setAlternatingRowColors(True)
+        self.file_tree.setIndentation(14)
+        self.file_tree.setIconSize(QSize(16, 16))
+        self.file_tree.setUniformRowHeights(True)
+        self.file_tree.setAnimated(True)
         self.file_tree.itemDoubleClicked.connect(self._code_open_tree_item)
         self.file_tree.itemClicked.connect(self._code_tree_clicked)
+        self.file_tree.itemExpanded.connect(self._code_tree_expanded)
         self.file_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.file_tree.customContextMenuRequested.connect(self._code_tree_menu)
-        _exp_layout.addWidget(self.file_tree, 1)
-        self.code_splitter.addWidget(self.code_explorer)
+        if hasattr(self, "_code_tree_holder_layout"):
+            self._code_tree_holder_layout.addWidget(self.file_tree)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -4602,7 +4895,7 @@ class QtJarvisWindow(QMainWindow):
         self.code_rightbar_tabs.addTab(self.code_problems, "Problems")
         _rb_layout.addWidget(_rb_head) if False else None
         self.code_splitter.addWidget(self.code_rightbar)
-        self.code_splitter.setSizes([220, 700, 240])
+        self.code_splitter.setSizes([700, 240])
         root.addWidget(self.code_splitter, 1)
 
         tools_row = QWidget()
@@ -4619,6 +4912,14 @@ class QtJarvisWindow(QMainWindow):
         self._code_tools_btn.clicked.connect(self._toggle_code_tools)
         tools_row_layout.addWidget(self._code_tools_btn)
         tools_row_layout.addStretch(1)
+        self._code_settings_btn = Button(
+            "", kind="tertiary", icon_name="settings", colors=self.colors,
+            tool_tip="Editor settings (font, tab size, wrap, auto save)",
+        )
+        self._code_settings_btn.setObjectName("iconButton")
+        self._code_settings_btn.setFixedSize(30, 30)
+        self._code_settings_btn.clicked.connect(self._code_editor_settings)
+        tools_row_layout.addWidget(self._code_settings_btn)
         root.addWidget(tools_row)
 
         tools_box = QWidget()
@@ -4699,7 +5000,12 @@ class QtJarvisWindow(QMainWindow):
         self._code_tools_tab_layout.addWidget(tools_box, 1)
         self._code_tools_box = tools_box
 
-        QShortcut(QKeySequence("Ctrl+S"), self).activated.connect(self._code_save_active)
+        self._code_autosave_timer = QTimer(self)
+        self._code_autosave_timer.setSingleShot(True)
+        self._code_autosave_timer.setInterval(1200)
+        self._code_autosave_timer.timeout.connect(self._code_autosave_now)
+        self._apply_editor_prefs()
+        self._install_code_shortcuts()
 
         layout.addWidget(panel)
         self.code_studio = panel
@@ -4711,6 +5017,12 @@ class QtJarvisWindow(QMainWindow):
     def _project_root(self):
         return PROJECT_ROOT
 
+    SKIP_TREE_DIRS = {
+        ".git", "__pycache__", ".venv", "venv", "node_modules",
+        ".jarvis_backups", ".cloud-attachments", ".freebuff",
+        "voice_notes", ".pytest_cache", ".mypy_cache", "dist", "build",
+    }
+
     def _refresh_file_tree(self):
         if not hasattr(self, "file_tree"):
             return
@@ -4720,6 +5032,8 @@ class QtJarvisWindow(QMainWindow):
         root_path = self._project_root()
         root = QTreeWidgetItem(self.file_tree, [root_path.name or str(root_path)])
         root.setData(0, Qt.UserRole, str(root_path))
+        root.setData(0, Qt.UserRole + 1, True)
+        root.setIcon(0, ds_icon("folder", self.colors, 16))
         try:
             self._fill_tree(root, root_path, query, depth=0)
         except OSError:
@@ -4733,33 +5047,21 @@ class QtJarvisWindow(QMainWindow):
                 + (f" · filter: {query}" if query else "")
             )
 
-    def _highlight_active_tree_item(self):
-        if not hasattr(self, "file_tree"):
-            return
-        active = getattr(self, "_code_active", None)
-        if not active:
-            return
-        stack = []
-        root = self.file_tree.topLevelItem(0)
-        if root is not None:
-            stack.append(root)
-        while stack:
-            item = stack.pop()
-            if str(item.data(0, Qt.UserRole)) == str(active):
-                self.file_tree.setCurrentItem(item)
-                parent = item.parent()
-                while parent is not None:
-                    parent.setExpanded(True)
-                    parent = parent.parent()
-                item.setExpanded(True)
-                return
-            for i in range(item.childCount()):
-                stack.append(item.child(i))
+    def _tree_item(self, parent, entry, loaded=False):
+        item = QTreeWidgetItem(parent, [entry.name])
+        item.setData(0, Qt.UserRole, str(entry))
+        item.setToolTip(0, str(entry))
+        item.setData(0, Qt.UserRole + 1, bool(loaded))
+        if entry.is_dir():
+            item.setIcon(0, ds_icon("folder", self.colors, 16))
+            item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
+        else:
+            item.setIcon(0, file_icon(entry.name, self.colors, 16))
+        return item
 
     def _fill_tree(self, parent, folder, query, depth):
         if depth > 4:
             return
-        skip = {".git", "__pycache__", ".venv", "venv", "node_modules", ".jarvis_backups", ".cloud-attachments", ".freebuff", "voice_notes", "memory"}
         try:
             entries = sorted(
                 folder.iterdir(),
@@ -4768,17 +5070,76 @@ class QtJarvisWindow(QMainWindow):
         except OSError:
             return
         for entry in entries:
-            if entry.name in skip:
+            if entry.name in self.SKIP_TREE_DIRS:
                 continue
-            if query and query not in entry.name.lower():
-                if not entry.is_dir():
-                    continue
-                # keep dirs that may contain matches; still recurse
-            item = QTreeWidgetItem(parent, [entry.name])
-            item.setData(0, Qt.UserRole, str(entry))
+            if query and query in entry.name.lower():
+                # A matching name is always shown, with its children.
+                item = self._tree_item(parent, entry)
+                if entry.is_dir():
+                    self._fill_tree(item, entry, query, depth + 1)
+                    item.setData(0, Qt.UserRole + 1, True)
+                    item.setExpanded(True)
+                continue
             if entry.is_dir():
-                item.setExpanded(depth == 0)
+                if not query:
+                    # Lazy: one level now, children when the user expands.
+                    self._tree_item(parent, entry, loaded=False)
+                    continue
+                # Filter: keep this folder only if something matches below.
+                item = self._tree_item(parent, entry)
                 self._fill_tree(item, entry, query, depth + 1)
+                if item.childCount() == 0:
+                    parent.removeChild(item)
+                else:
+                    item.setData(0, Qt.UserRole + 1, True)
+                    item.setExpanded(True)
+                continue
+            if not query or query in entry.name.lower():
+                self._tree_item(parent, entry)
+
+    def _code_tree_expanded(self, item):
+        if item is None or item.data(0, Qt.UserRole + 1):
+            return
+        raw = item.data(0, Qt.UserRole)
+        if not raw:
+            return
+        folder = Path(str(raw))
+        if not folder.is_dir():
+            return
+        item.setData(0, Qt.UserRole + 1, True)
+        self.file_tree.blockSignals(True)
+        item.takeChildren()
+        self._fill_tree(item, folder, "", depth=1)
+        self.file_tree.blockSignals(False)
+
+    def _highlight_active_tree_item(self):
+        if not hasattr(self, "file_tree"):
+            return
+        active = getattr(self, "_code_active", None)
+        if not active:
+            return
+        root_path = self._project_root().resolve()
+        try:
+            parts = Path(active).resolve().relative_to(root_path).parts
+        except ValueError:
+            return
+        item = self.file_tree.topLevelItem(0)
+        if item is None:
+            return
+        for index, part in enumerate(parts):
+            child = None
+            for i in range(item.childCount()):
+                candidate = item.child(i)
+                if Path(str(candidate.data(0, Qt.UserRole))).name == part:
+                    child = candidate
+                    break
+            if child is None:
+                return
+            item = child
+            if index < len(parts) - 1:
+                item.setExpanded(True)
+        self.file_tree.setCurrentItem(item)
+        self.file_tree.scrollToItem(item)
 
     def _code_open_tree_item(self, item, _column):
         path = item.data(0, Qt.UserRole)
@@ -4908,8 +5269,259 @@ class QtJarvisWindow(QMainWindow):
         splitter = getattr(self, "code_splitter", None)
         if splitter is not None and bar is not None:
             sizes = splitter.sizes()
-            if len(sizes) == 3 and sizes[2] <= 0:
-                splitter.setSizes([220, 700, 240])
+            if len(sizes) == 2 and sizes[1] <= 0:
+                splitter.setSizes([700, 240])
+
+    # ---------- VS Code keys, quick open, command palette ----------
+
+    def _in_code_mode(self):
+        return getattr(self, "_workspace_mode", "Chat") == "Code"
+
+    def _new_from_shortcut(self):
+        if self._in_code_mode():
+            self._code_new_file()
+        else:
+            self.new_conversation()
+
+    def _apply_editor_prefs(self):
+        values = self.prefs.get("code_editor") or {}
+        editor = getattr(self, "code_editor", None)
+        if editor is not None:
+            editor.apply_settings(values)
+
+    def _code_editor_settings(self):
+        if not hasattr(self, "code_editor"):
+            return
+        values = self.prefs.get("code_editor") or {}
+        dialog = CodeSettingsDialog(values, self.colors, self.fonts, self)
+        if not dialog.exec():
+            return
+        values = dialog.values()
+        self.prefs.set("code_editor", values)
+        self.code_editor.apply_settings(values)
+        self._set_activity("Editor settings saved.")
+
+    def _code_autosave_now(self):
+        values = self.prefs.get("code_editor") or {}
+        if values.get("auto_save") and self._code_dirty:
+            self._code_save_all()
+
+    def _install_code_shortcuts(self):
+        """The common VS Code keys, guarded to the Code workspace."""
+        self._code_shortcuts = []
+
+        def bind(sequence, handler, guard=None):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.activated.connect(
+                lambda: handler() if (guard is None or guard()) else None
+            )
+            self._code_shortcuts.append(shortcut)
+
+        code = self._in_code_mode
+        editor = self.code_editor.hasFocus
+
+        bind("Ctrl+S", self._code_save_active, code)
+        bind("Ctrl+Shift+S", self._code_save_all, code)
+        bind("Ctrl+W", self._code_close_active_tab, code)
+        bind("Ctrl+Tab", lambda: self._code_step_tab(1), code)
+        bind("Ctrl+Shift+Tab", lambda: self._code_step_tab(-1), code)
+        bind("Ctrl+P", self._code_quick_open, code)
+        bind("Ctrl+Shift+P", self._code_command_palette, code)
+        bind("Ctrl+Shift+E", self._code_focus_explorer)
+        bind("Ctrl+B", self.toggle_sidebar)
+        bind("Ctrl+G", self._code_go_to_line, code)
+        bind("Ctrl+Shift+G", self._toggle_code_tools, code)
+        bind("Ctrl+Shift+O", self._code_show_outline, code)
+        bind("Ctrl+Shift+M", self._code_show_problems, code)
+        bind(QKeySequence(Qt.CTRL | Qt.Key_QuoteLeft), self._toggle_code_terminal, code)
+        bind(QKeySequence(Qt.CTRL | Qt.Key_J), self._toggle_code_terminal, code)
+        bind("F3", self._code_find_next, code)
+        bind("Shift+F3", self._code_find_previous, code)
+        bind(
+            "Ctrl+F", lambda: self._open_code_find(False),
+            lambda: code() and editor(),
+        )
+        bind(
+            "Ctrl+H", lambda: self._open_code_find(True),
+            lambda: code() and editor(),
+        )
+
+    def _code_quick_open(self):
+        items = [
+            {"label": relative, "hint": "", "data": relative}
+            for relative in self._project_files()
+        ]
+        dialog = QuickPickDialog(
+            "Quick open", items, self.colors, self.fonts,
+            "Type a file name…", self,
+        )
+        if dialog.exec() and dialog.chosen():
+            self._code_open_file(self._project_root() / str(dialog.chosen()))
+
+    def _code_command_palette(self):
+        commands = self._code_commands()
+        items = [
+            {"label": title, "hint": hint, "data": action}
+            for title, hint, action in commands
+        ]
+        dialog = QuickPickDialog(
+            "Command palette", items, self.colors, self.fonts,
+            "Type a command…", self,
+        )
+        if dialog.exec() and callable(dialog.chosen()):
+            dialog.chosen()()
+
+    def _code_commands(self):
+        return [
+            ("File: New File", "Ctrl+N", self._code_new_file),
+            ("File: New Folder", "", self._code_new_folder),
+            ("File: Save", "Ctrl+S", self._code_save_active),
+            ("File: Save All", "Ctrl+Shift+S", self._code_save_all),
+            ("File: Quick Open", "Ctrl+P", self._code_quick_open),
+            ("File: Close Editor", "Ctrl+W", self._code_close_active_tab),
+            ("File: Refresh Explorer", "", self._refresh_file_tree),
+            ("Edit: Find", "Ctrl+F", lambda: self._open_code_find(False)),
+            ("Edit: Replace", "Ctrl+H", lambda: self._open_code_find(True)),
+            ("Edit: Go to Line", "Ctrl+G", self._code_go_to_line),
+            ("Edit: Toggle Comment", "Ctrl+/", self.code_editor.toggle_comment),
+            ("View: Explorer", "Ctrl+Shift+E", self._code_focus_explorer),
+            ("View: Toggle Sidebar", "Ctrl+B", self.toggle_sidebar),
+            ("View: Toggle Terminal", "Ctrl+`", self._toggle_code_terminal),
+            ("View: Problems", "Ctrl+Shift+M", self._code_show_problems),
+            ("View: Outline", "Ctrl+Shift+O", self._code_show_outline),
+            ("Git: Show Changes", "", lambda: self._refresh_git(prefer_diff=True)),
+            ("Git: Show Status", "", lambda: self._refresh_git(prefer_diff=False)),
+            ("Code: Editor Settings", "", self._code_editor_settings),
+            ("Help: Keyboard Shortcuts", "", self._code_show_shortcuts),
+        ]
+
+    def _project_files(self, limit=4000):
+        root = self._project_root()
+        skip = set(self.SKIP_TREE_DIRS) | {"models"}
+        found = []
+
+        for folder, folders, files in os.walk(root):
+            folders[:] = sorted(name for name in folders if name not in skip)
+            for name in sorted(files):
+                path = Path(folder) / name
+                try:
+                    found.append(path.relative_to(root).as_posix())
+                except ValueError:
+                    continue
+                if len(found) >= limit:
+                    return found
+
+        return found
+
+    def _code_step_tab(self, step):
+        if not self._code_open:
+            return
+        try:
+            index = self._code_open.index(self._code_active)
+        except ValueError:
+            index = 0
+        self._show_code_file(self._code_open[(index + step) % len(self._code_open)])
+
+    def _code_close_active_tab(self):
+        active = getattr(self, "_code_active", None)
+        if active in self._code_open:
+            self._code_close_tab(self._code_open.index(active))
+
+    def _code_focus_explorer(self):
+        if not self._in_code_mode():
+            self._set_workspace_mode("Code")
+        if getattr(self, "_sidebar_collapsed", False):
+            self.toggle_sidebar()
+        self.file_tree.setFocus()
+
+    def _code_show_rightbar_tab(self, name):
+        tabs = getattr(self, "code_rightbar_tabs", None)
+        bar = getattr(self, "code_rightbar", None)
+        if tabs is None or bar is None:
+            return
+        bar.setVisible(True)
+        for index in range(tabs.count()):
+            if name in tabs.tabText(index).strip().lower():
+                tabs.setCurrentIndex(index)
+                break
+        splitter = getattr(self, "code_splitter", None)
+        if splitter is not None:
+            sizes = splitter.sizes()
+            if len(sizes) == 2 and sizes[1] <= 0:
+                splitter.setSizes([700, 240])
+
+    def _code_show_problems(self):
+        self._code_show_rightbar_tab("problems")
+
+    def _code_show_outline(self):
+        self._code_show_rightbar_tab("outline")
+
+    def _open_code_find(self, replace=False):
+        row = getattr(self, "_code_find_row", None)
+        if row is None:
+            return
+        row.setVisible(True)
+        target = self.code_find_replace if replace else self.code_find
+        target.setFocus()
+        target.selectAll()
+
+    def _code_find_previous(self):
+        editor = self._editor_for(self._code_active) if self._code_active else None
+        needle = self.code_find.text()
+        if not needle:
+            self._open_code_find(False)
+            return
+        if editor is None:
+            self._set_activity("Open a file to search in it.")
+            return
+        found = editor.find(needle, QPlainTextEdit.FindBackward)
+        self._set_activity("Found." if found else "Text not found in this file.")
+        editor.setFocus()
+
+    def _code_go_to_line(self):
+        if not self._code_active:
+            self._set_activity("Open a file first.")
+            return
+        last = max(1, self.code_editor.blockCount())
+        line, ok = QInputDialog.getInt(
+            self, "Go to line", "Line number:", 1, 1, last, 1
+        )
+        if not ok:
+            return
+        cursor = QTextCursor(
+            self.code_editor.document().findBlockByNumber(line - 1)
+        )
+        self.code_editor.setTextCursor(cursor)
+        self.code_editor.centerCursor()
+        self.code_editor.setFocus()
+
+    def _code_show_shortcuts(self):
+        QMessageBox.information(
+            self,
+            "Code Studio shortcuts",
+            "Ctrl+P            Quick open file\n"
+            "Ctrl+Shift+P      Command palette\n"
+            "Ctrl+Shift+E      Explorer\n"
+            "Ctrl+B            Toggle sidebar\n"
+            "Ctrl+S            Save\n"
+            "Ctrl+Shift+S      Save all\n"
+            "Ctrl+W            Close editor\n"
+            "Ctrl+Tab          Next editor\n"
+            "Ctrl+Shift+Tab    Previous editor\n"
+            "Ctrl+F / Ctrl+H   Find / replace\n"
+            "F3 / Shift+F3     Find next / previous\n"
+            "Ctrl+G            Go to line\n"
+            "Ctrl+/            Toggle comment\n"
+            "Alt+Up / Down     Move line\n"
+            "Shift+Alt+Up/Down Duplicate line\n"
+            "Ctrl+Shift+K      Delete line\n"
+            "Ctrl+` / Ctrl+J   Terminal\n"
+            "Ctrl+Shift+G      Git tools\n"
+            "Ctrl+Shift+M      Problems\n"
+            "Ctrl+Shift+O      Outline\n"
+            "Ctrl+N            New file in Code\n"
+            "Ctrl+,            JARVIS settings",
+        )
 
     def _flush_code_editor(self):
         """Save the editor text into memory when switching files."""
@@ -4970,15 +5582,6 @@ class QtJarvisWindow(QMainWindow):
 
     # ---------- VS Code right sidebar helpers ----------
 
-    def _sync_code_search(self, text):
-        """Explorer search box drives the shared code_search + tree."""
-        search = getattr(self, "code_search", None)
-        if search is not None and search.text() != text:
-            search.blockSignals(True)
-            search.setText(text)
-            search.blockSignals(False)
-        self._refresh_file_tree()
-
     def _refresh_code_tabs(self):
         """Rebuild editor tab buttons from _code_open (real open files)."""
         bar = getattr(self, "_code_tabs_layout", None)
@@ -5009,6 +5612,8 @@ class QtJarvisWindow(QMainWindow):
                 )
                 buttons[path] = btn
             btn.setText(name)
+            btn.setIcon(file_icon(name, self.colors, 14))
+            btn.setIconSize(QSize(14, 14))
             btn.blockSignals(True)
             btn.setChecked(path == active)
             btn.blockSignals(False)
@@ -5096,6 +5701,9 @@ class QtJarvisWindow(QMainWindow):
         else:
             self._code_dirty.add(path)
         self._code_update_tab_title(path)
+        values = self.prefs.get("code_editor") or {}
+        if values.get("auto_save") and hasattr(self, "_code_autosave_timer"):
+            self._code_autosave_timer.start()
 
     def _code_update_tab_title(self, path):
         # No tabs any more. The file name line above the editor is the title.
@@ -5182,6 +5790,7 @@ class QtJarvisWindow(QMainWindow):
             self._code_dirty.discard(path)
             self._code_update_tab_title(path)
             saved += 1
+        self._refresh_code_tabs()
         self._set_activity(
             f"Saved {saved} file(s)" if saved else "No unsaved files"
         )
@@ -5249,8 +5858,11 @@ class QtJarvisWindow(QMainWindow):
     def _code_find_next(self):
         editor = self._editor_for(self._code_active) if self._code_active else None
         needle = self.code_find.text()
-        if editor is None or not needle:
-            self._set_activity("Open a file and type text to find.")
+        if not needle:
+            self._open_code_find(False)
+            return
+        if editor is None:
+            self._set_activity("Open a file to search in it.")
             return
         found = editor.find(needle)
         self._set_activity("Found." if found else "Text not found in this file.")

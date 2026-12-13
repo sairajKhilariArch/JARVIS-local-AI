@@ -11,7 +11,7 @@ they are the component kinds, styled once in qt_theme.py.
 from pathlib import Path
 
 from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from app.ui import design_tokens as _tokens
@@ -78,6 +78,115 @@ def icon(name, colors=None, size=18):
 
 def clear_icon_cache():
     _ICON_CACHE.clear()
+
+
+# File-type badges for the explorer and editor tabs. They look like the
+# small coloured file logos in a code editor, but they are drawn here: no
+# new asset files and no external icon pack.
+_FILE_NAMES = {
+    "package.json": ("N", "#CB3837"),
+    "package-lock.json": ("N", "#7A4B3A"),
+    "requirements.txt": ("PY", "#3572A5"),
+    "pyproject.toml": ("PY", "#3572A5"),
+    "readme.md": ("MD", "#519ABA"),
+    ".gitignore": ("G", "#F05032"),
+    ".gitattributes": ("G", "#F05032"),
+    "dockerfile": ("D", "#2496ED"),
+    "makefile": ("M", "#6D8086"),
+    "license": ("L", "#D4A72C"),
+    "license.txt": ("L", "#D4A72C"),
+}
+
+_FILE_BADGES = {
+    ".py": ("PY", "#3572A5"),
+    ".pyw": ("PY", "#3572A5"),
+    ".js": ("JS", "#EAB308"),
+    ".jsx": ("JS", "#61DAFB"),
+    ".mjs": ("JS", "#EAB308"),
+    ".ts": ("TS", "#3178C6"),
+    ".tsx": ("TS", "#3178C6"),
+    ".json": ("{}", "#CBCB41"),
+    ".md": ("MD", "#519ABA"),
+    ".rst": ("R", "#6D8086"),
+    ".html": ("<>", "#E34C26"),
+    ".htm": ("<>", "#E34C26"),
+    ".css": ("#", "#563D7C"),
+    ".scss": ("S", "#C6538C"),
+    ".txt": ("T", "#9CA3AF"),
+    ".yml": ("Y", "#CB171E"),
+    ".yaml": ("Y", "#CB171E"),
+    ".toml": ("T", "#9C6B3C"),
+    ".ini": ("I", "#6D8086"),
+    ".cfg": ("C", "#6D8086"),
+    ".sh": (">_", "#4EAA25"),
+    ".bash": (">_", "#4EAA25"),
+    ".bat": (">_", "#4EAA25"),
+    ".cmd": (">_", "#4EAA25"),
+    ".ps1": (">_", "#4EAA25"),
+    ".png": ("IMG", "#A855F7"),
+    ".jpg": ("IMG", "#A855F7"),
+    ".jpeg": ("IMG", "#A855F7"),
+    ".gif": ("IMG", "#A855F7"),
+    ".webp": ("IMG", "#A855F7"),
+    ".svg": ("<>", "#FFB13B"),
+    ".ico": ("IMG", "#A855F7"),
+    ".pdf": ("PDF", "#DC2626"),
+    ".db": ("DB", "#0EA5E9"),
+    ".sqlite": ("DB", "#0EA5E9"),
+    ".sql": ("DB", "#0EA5E9"),
+    ".lock": ("L", "#9CA3AF"),
+    ".log": ("LOG", "#9CA3AF"),
+    ".onnx": ("AI", "#22C55E"),
+    ".gguf": ("AI", "#22C55E"),
+    ".whl": ("WHL", "#EAB308"),
+}
+
+
+def file_icon(name, colors=None, size=16):
+    """A small coloured badge for one file name (explorer and tabs)."""
+    leaf = Path(str(name or "")).name.lower()
+    badge = _FILE_NAMES.get(leaf)
+
+    if badge is None:
+        badge = _FILE_BADGES.get(Path(leaf).suffix.lower())
+
+    if badge is None:
+        suffix = Path(leaf).suffix.lower().lstrip(".")
+
+        if not suffix:
+            return icon("file", colors, size)
+
+        badge = (suffix[:2].upper(), "#64748B")
+
+    text, color = badge
+    key = ("file-badge", text, color, size)
+
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+
+    scale = 2
+    pix = QPixmap(size * scale, size * scale)
+    pix.setDevicePixelRatio(scale)
+    pix.fill(Qt.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(color))
+    # Paint in logical pixels: the painter scales to the 2x pixmap.
+    painter.drawRoundedRect(0, 0, size, size, max(2, size // 4), max(2, size // 4))
+    fill = QColor(color)
+    dark = fill.lightness() > 160
+    painter.setPen(QColor("#111827") if dark else QColor("#FFFFFF"))
+    font = QFont("Segoe UI")
+    font.setBold(True)
+    font.setPixelSize(max(6, int(size * (0.46 if len(text) > 2 else 0.62))))
+    painter.setFont(font)
+    painter.drawText(0, 0, size, size, Qt.AlignCenter, text)
+    painter.end()
+    result = QIcon(pix)
+    _ICON_CACHE[key] = result
+
+    return result
 
 
 # --- Switch colours (kept in sync with qt_theme palette via set_theme) ---

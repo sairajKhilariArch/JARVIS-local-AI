@@ -419,12 +419,16 @@ Layout regions, all connected to the existing backend:
   root is this repository (`PROJECT_ROOT`).
 - **Main chat workspace** with the existing full-width bubbles, markdown, code
   highlighting, run log, and Build/Plan/Mission/Skills prompt chips.
-- **Code Studio** (Code tab): real file tree under the project root with
-  search, double-click to open, context-menu rename/delete, new file/folder,
-  multi-tab editor with unsaved-change indicator and save, an integrated
-  terminal (real `cmd.exe`/`bash` subprocess per tab, streaming output, stop
-  and clear), and real Git actions (status, diff, stage/unstage all, commit,
-  push, pull) using the system `git`.
+- **Code Studio** (Code tab): the one file explorer is in the left bar when
+  Code mode is on, with file-type icons, lazy folder loading, search, and a
+  context menu. The editor has tabs with icons and unsaved dots, save/save all,
+  find and replace, go to line, line move/duplicate/delete, comment toggle, and
+  an editor settings dialog (font size, tab size, spaces, wrap, auto save, line
+  numbers). Key tools: Quick Open `Ctrl+P`, command palette `Ctrl+Shift+P`,
+  explorer `Ctrl+Shift+E`, terminal ``Ctrl+` ``, and the common VS Code keys.
+  An integrated terminal (real `cmd.exe`/`bash` subprocess per tab, streaming
+  output, stop and clear) and real Git actions (status, diff, stage/unstage
+  all, commit, push, pull) use the system `git`.
 - **Right contextual panel** tabs: Task, Context, Changes, Review, Memory,
   Agents, Environment. Content comes only from real state (stored tool records,
   `git status`, conversation messages). Agents tab states honestly that this is
