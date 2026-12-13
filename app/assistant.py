@@ -11,6 +11,8 @@ from agents.document_agent import DocumentAgent
 from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
 from agents.memory_agent import MemoryAgent
+from agents.session_search_agent import SessionSearchAgent
+from agents.tts_text_agent import TtsTextAgent
 
 from agents.location_agent import LocationAgent
 
@@ -297,6 +299,8 @@ class JARVIS:
                 librarian=None,
         reviewer=None,
         memory=None,
+        tts_text=None,
+        session_search=None,
         code=None,
 
         modifications=None,
@@ -500,6 +504,20 @@ class JARVIS:
             self.memory = MemoryAgent()
         else:
             self.memory = None
+
+        if tts_text is not None:
+            self.tts_text = tts_text
+        elif getattr(Settings, "TTS_TEXT_ENABLED", False):
+            self.tts_text = TtsTextAgent()
+        else:
+            self.tts_text = None
+
+        if session_search is not None:
+            self.session_search = session_search
+        elif getattr(Settings, "SESSION_SEARCH_ENABLED", False):
+            self.session_search = SessionSearchAgent()
+        else:
+            self.session_search = None
 
 
 
@@ -1445,6 +1463,20 @@ class JARVIS:
 
             if memory_reply is not None:
                 return memory_reply
+
+        # Speech text normalization (clean text for TTS).
+        if getattr(self, "tts_text", None) is not None:
+            tts_reply = self.tts_text.handle(message)
+
+            if tts_reply is not None:
+                return tts_reply
+
+        # Search past conversations.
+        if getattr(self, "session_search", None) is not None:
+            session_reply = self.session_search.handle(message)
+
+            if session_reply is not None:
+                return session_reply
 
 
 

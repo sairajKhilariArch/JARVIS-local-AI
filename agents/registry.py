@@ -5,6 +5,8 @@ from agents.file_agent import FileAgent
 from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
 from agents.memory_agent import MemoryAgent
+from agents.session_search_agent import SessionSearchAgent
+from agents.tts_text_agent import TtsTextAgent
 from agents.location_agent import LocationAgent
 
 
@@ -29,6 +31,13 @@ AGENT_CLASSES = {
     "memory": MemoryAgent,
     "persistent_memory": MemoryAgent,
     "hermes_memory": MemoryAgent,
+    "tts_text": TtsTextAgent,
+    "speech_text": TtsTextAgent,
+    "voice_text": TtsTextAgent,
+    "session_search": SessionSearchAgent,
+    "history_search": SessionSearchAgent,
+    "past_chats": SessionSearchAgent,
+    "conversation_search": SessionSearchAgent,
     "reviewer": CodeReviewerAgent,
     "code_reviewer": CodeReviewerAgent,
     "code-reviewer": CodeReviewerAgent,

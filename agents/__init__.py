@@ -30,6 +30,18 @@ from agents.memory_agent import (
     MemoryAgent,
     PersistentMemoryAgent,
 )
+from agents.session_search_agent import (
+    ConversationSearchAgent,
+    HistorySearchAgent,
+    PastChatAgent,
+    SessionSearchAgent,
+)
+from agents.tts_text_agent import (
+    SpeechTextAgent,
+    TtsAgent,
+    TtsTextAgent,
+    VoiceTextAgent,
+)
 from agents.librarian_agent import (
     GitHubAgent,
     LibrarianAgent,
@@ -67,8 +79,16 @@ __all__ = [
     "ReaderAgent",
     "ReviewAgent",
     "ReviewerAgent",
+    "SpeechTextAgent",
+    "TtsAgent",
+    "TtsTextAgent",
+    "VoiceTextAgent",
     "RepoAgent",
     "RepoResearcherAgent",
+    "SessionSearchAgent",
+    "ConversationSearchAgent",
+    "HistorySearchAgent",
+    "PastChatAgent",
     "AGENT_CLASSES",
     "build_agents",
     "get_agent",

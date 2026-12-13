@@ -388,6 +388,12 @@ class Settings:
     # Allow persistent curated memory files (MEMORY.md, USER.md).
     MEMORY_ENABLED = True
 
+    # Allow cleaning/normalizing text for text-to-speech.
+    TTS_TEXT_ENABLED = True
+
+    # Allow searching past conversations.
+    SESSION_SEARCH_ENABLED = True
+
     # Projects must live inside one of these folders.
     PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
 

@@ -144,6 +144,11 @@ def clean_speech_text(text):
     result = _STRIKE.sub("", result)
     result = _EMPHASIS.sub("", result)
 
+    # Normalize hard-to-pronounce tokens before the final filter:
+    # abbreviations, symbols, units and short forms become spoken words,
+    # so Piper reads "for example" instead of "e.g.".
+    result = _normalize_for_speech(result)
+
     # Decorative emojis and symbols go silently. Letters, numbers,
     # marks and common punctuation stay in every script.
     result = "".join(char for char in result if _keep_char(char))
@@ -153,3 +158,126 @@ def clean_speech_text(text):
     result = _SPACE_BEFORE_PUNCT.sub(r"\1", result)
 
     return result.strip()
+
+
+# ----------------------------------------------------------------------
+# Normalisation of hard-to-pronounce tokens (abbreviations, symbols,
+# units, short forms). Applied inside clean_speech_text so every engine
+# hears spoken words instead of "e.g.", "etc.", "&", "%", etc.
+# ----------------------------------------------------------------------
+
+_ABBREVIATION_MAP = [
+    # (pattern, replacement). Longer / dotted forms first.
+    (r"\be\.g\.(?![A-Za-z])", "for example"),
+    (r"\beg\b", "for example"),
+    (r"\bi\.e\.(?![A-Za-z])", "that is"),
+    (r"\bie\b", "that is"),
+    (r"\betc\.(?![A-Za-z])", "and so on"),
+    (r"\betc\b", "and so on"),
+    (r"\bvs\.(?![A-Za-z])", "versus"),
+    (r"\bvs\b", "versus"),
+    (r"\bdr\.(?![A-Za-z])", "doctor"),
+    (r"\bmr\.(?![A-Za-z])", "mister"),
+    (r"\bmrs\.(?![A-Za-z])", "missus"),
+    (r"\bms\.(?![A-Za-z])", "miss"),
+    (r"\bprof\.(?![A-Za-z])", "professor"),
+    (r"\bsr\.(?![A-Za-z])", "senior"),
+    (r"\bjr\.(?![A-Za-z])", "junior"),
+    (r"\bst\.(?![A-Za-z])", "saint"),
+    (r"\bapprox\.(?![A-Za-z])", "approximately"),
+    (r"\bapprox\b", "approximately"),
+    (r"\bdept\.(?![A-Za-z])", "department"),
+    (r"\bdept\b", "department"),
+    (r"\bfig\.(?![A-Za-z])", "figure"),
+    (r"\bvol\.(?![A-Za-z])", "volume"),
+    (r"\brev\.(?![A-Za-z])", "reverend"),
+    (r"\bhon\.(?![A-Za-z])", "honorable"),
+    (r"\bcf\.(?![A-Za-z])", "compare"),
+    (r"\bviz\.(?![A-Za-z])", "namely"),
+    (r"\bviz\b", "namely"),
+    (r"\bet al\.(?![A-Za-z])", "and others"),
+    (r"\bet al\b", "and others"),
+    (r"\bibid\.(?![A-Za-z])", "same source"),
+    (r"\baka\.(?![A-Za-z])", "also known as"),
+    (r"\baka\b", "also known as"),
+    (r"\bw/(?![A-Za-z])", "with"),
+    (r"\bw/o\b", "without"),
+    (r"\bb/c\b", "because"),
+    (r"\bthx\b", "thanks"),
+    (r"\bpls\b", "please"),
+    (r"\bplz\b", "please"),
+    (r"\binfo\b", "information"),
+    (r"\bmin\b", "minutes"),
+    (r"\bsec\b", "seconds"),
+    (r"\bhrs\b", "hours"),
+    (r"\bhr\b", "hour"),
+    (r"\bms\b", "milliseconds"),
+    (r"\bpx\b", "pixels"),
+    (r"\bkb\b", "kilobytes"),
+    (r"\bmb\b", "megabytes"),
+    (r"\bgb\b", "gigabytes"),
+    (r"\btb\b", "terabytes"),
+    (r"\bcm\b", "centimeters"),
+    (r"\bmm\b", "millimeters"),
+    (r"\bkm\b", "kilometers"),
+    (r"\bkg\b", "kilograms"),
+]
+
+_SYMBOL_MAP = [
+    ("&", " and "),
+    ("%", " percent"),
+    ("+", " plus "),
+    ("=", " equals "),
+    ("#", " number "),
+    ("@", " at "),
+    ("$", " dollars "),
+    ("\u20ac", " euros "),
+    ("\u00a3", " pounds "),
+    ("\u00d7", " times "),
+    ("\u00f7", " divided by "),
+    ("\u00b0", " degrees "),
+    (">=", " greater than or equal to "),
+    ("<=", " less than or equal to "),
+    ("\u2260", " not equal to "),
+    ("\u2192", " to "),
+    ("\u2190", " from "),
+    ("\u2248", " approximately "),
+    ("\u221e", " infinity "),
+    ("\u00a9", " copyright "),
+    ("\u00ae", " registered trademark "),
+    ("\u2122", " trademark "),
+]
+
+
+def _normalize_for_speech(text):
+    """Turn hard-to-pronounce tokens into spoken words."""
+
+    if not text:
+        return text
+
+    result = str(text)
+
+    # Symbols first, so "&" becomes "and" before abbreviation pass.
+    for symbol, spoken in _SYMBOL_MAP:
+        result = result.replace(symbol, spoken)
+
+    # "No." means "number" only when followed by a digit.
+    result = re.sub(r"\bno\.\s*(\d)", r"number \1", result, flags=re.IGNORECASE)
+
+    # Abbreviations: case-insensitive, whole word.
+    for pattern, spoken in _ABBREVIATION_MAP:
+        result = re.sub(pattern, spoken, result, flags=re.IGNORECASE)
+
+    # Units attached to numbers: "5km" -> "5 kilometers" (spacing).
+    result = re.sub(r"(\d)(km|kg|cm|mm|mb|gb|tb|ms|min|sec|hr|hrs|px)\b",
+                    lambda m: m.group(1) + " " + m.group(2), result,
+                    flags=re.IGNORECASE)
+
+    # Avoid doubled conjunctions introduced by "&" next to an expansion.
+    result = re.sub(r"\band\s+and\b", "and", result, flags=re.IGNORECASE)
+    result = re.sub(r"\bor\s+or\b", "or", result, flags=re.IGNORECASE)
+
+    # Collapse any double spaces we may have introduced.
+    result = re.sub(r"\s+", " ", result)
+
+    return result
