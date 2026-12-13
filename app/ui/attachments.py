@@ -21,8 +21,6 @@ Vision calls can take a while, so image analysis is prepared on a
 worker thread by the caller. This module only reads and validates.
 """
 
-import re
-import time
 from pathlib import Path
 
 from app.vision import VisionClient, VisionFailed, VisionUnavailable

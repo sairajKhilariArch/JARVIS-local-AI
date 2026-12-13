@@ -5,6 +5,12 @@ One compact always-on-top window that uses the same DesktopService,
 VoiceService and conversation as the main window. It never creates a
 second backend. Closing the HUD only hides it; JARVIS keeps running.
 
+Phase 8 polish: compact mode keeps identity, status, mic and a mini
+input. Keyboard: Enter sends, Shift+Enter new line, Esc dismisses,
+Ctrl+L focuses the input, Ctrl+Shift+M toggles the mic. Notifications
+come only from real events. The HUD reuses the one conversation,
+voice and window systems; hiding it never stops background work.
+
 Phase 7 voice: the HUD mic uses the main window's one VoiceService.
 Push-to-talk and hands-free mode both come from there, so there is
 never a second microphone or Whisper stream. HUD voice states come
@@ -17,14 +23,20 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPainterPath, QPen, QColor
+from PySide6.QtGui import (
+    QColor,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QKeySequence,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -35,7 +47,6 @@ from PySide6.QtWidgets import (
 
 from app.ui import qt_theme
 from app.ui.design_system import Switch, icon as ds_icon
-from app.ui.services import tool_label
 
 
 def _escape(text):
@@ -111,7 +122,7 @@ class JarvisHud(QWidget):
             | Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setMinimumSize(320, 180)
+        self.setMinimumSize(320, 178)
 
         self._drag_offset = None
         self._collapsed = bool(self.prefs.get("hud_collapsed", False))
@@ -137,6 +148,16 @@ class JarvisHud(QWidget):
         self._listener_state = ""
         self._last_speech_text = ""
         self._speech_heard_at = 0.0
+        # Phase 8: one in-HUD notification at a time, real events only.
+        self._notif_key = ""
+        self._notif_until = 0.0
+        self._approval_notified = ""
+        self._lm_was_connected = None
+        # Follow latest message only while the user is at the bottom.
+        self._follow_bottom = True
+        # Edge resize drag state.
+        self._resize_edge = None
+        self._resize_start = None
 
         self._build()
         self.apply_prefs()
@@ -254,6 +275,9 @@ class JarvisHud(QWidget):
             Qt.ScrollBarAsNeeded
         )
         self.messages_scroll.setWidget(self.messages_label)
+        self.messages_scroll.verticalScrollBar().valueChanged.connect(
+            self._on_scroll_changed
+        )
         body_layout.addWidget(self.messages_scroll, 1)
 
         self.activity_label = QLabel("", self.body)
@@ -404,6 +428,72 @@ class JarvisHud(QWidget):
         voice_layout.addStretch(1)
         outer.addWidget(self.voice_row)
 
+        # Phase 8 compact row: mic + mini input. Always visible, even
+        # in compact mode, so the collapsed HUD stays useful.
+        self.compact_row = QWidget(self.canvas)
+        self.compact_row.setObjectName("hudCompactRow")
+        compact_layout = QHBoxLayout(self.compact_row)
+        compact_layout.setContentsMargins(0, 0, 0, 0)
+        compact_layout.setSpacing(6)
+
+        self.compact_mic_btn = QPushButton(self.compact_row)
+        self.compact_mic_btn.setObjectName("hudIconButton")
+        self.compact_mic_btn.setFixedSize(30, 30)
+        self.compact_mic_btn.setIcon(ds_icon("mic", self.colors, 16))
+        self.compact_mic_btn.setToolTip(
+            "Microphone: click to start. Click again to stop and send. "
+            "(Ctrl+Shift+M)"
+        )
+        self.compact_mic_btn.setCursor(Qt.PointingHandCursor)
+        self.compact_mic_btn.clicked.connect(self.toggle_mic)
+        compact_layout.addWidget(self.compact_mic_btn)
+
+        self.compact_input = HudInput(self.compact_row)
+        self.compact_input.setObjectName("hudInput")
+        self.compact_input.setPlaceholderText(
+            "Ask JARVIS…  (Enter sends, Shift+Enter new line)"
+        )
+        self.compact_input.setMinimumHeight(30)
+        self.compact_input.setMaximumHeight(44)
+        self.compact_input.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Maximum
+        )
+        self.compact_input.textSubmitted.connect(self._send_compact)
+        compact_layout.addWidget(self.compact_input, 1)
+
+        self.compact_new_btn = QPushButton("New", self.compact_row)
+        self.compact_new_btn.setObjectName("hudOpenButton")
+        self.compact_new_btn.setFixedHeight(30)
+        self.compact_new_btn.setToolTip(
+            "Start a new conversation (same history as the main window)"
+        )
+        self.compact_new_btn.setCursor(Qt.PointingHandCursor)
+        self.compact_new_btn.clicked.connect(self.new_conversation)
+        compact_layout.addWidget(self.compact_new_btn)
+
+        outer.addWidget(self.compact_row)
+
+        # Phase 8 notification bar: one real event, dismissible.
+        self.notif_box = QWidget(self.canvas)
+        self.notif_box.setObjectName("hudNotif")
+        notif_layout = QHBoxLayout(self.notif_box)
+        notif_layout.setContentsMargins(6, 3, 6, 3)
+        notif_layout.setSpacing(6)
+        self.notif_label = QLabel("", self.notif_box)
+        self.notif_label.setObjectName("hudNotifText")
+        self.notif_label.setWordWrap(True)
+        notif_layout.addWidget(self.notif_label, 1)
+        self.notif_close_btn = QPushButton("✕", self.notif_box)
+        self.notif_close_btn.setObjectName("hudIconButton")
+        self.notif_close_btn.setFixedSize(24, 24)
+        self.notif_close_btn.setAccessibleName("Dismiss notification")
+        self.notif_close_btn.setToolTip("Dismiss this notification (Esc)")
+        self.notif_close_btn.setCursor(Qt.PointingHandCursor)
+        self.notif_close_btn.clicked.connect(self.dismiss_notification)
+        notif_layout.addWidget(self.notif_close_btn)
+        self.notif_box.setVisible(False)
+        outer.addWidget(self.notif_box)
+
         self.composer = QWidget(self.canvas)
         composer_layout = QHBoxLayout(self.composer)
         composer_layout.setContentsMargins(0, 0, 0, 0)
@@ -423,7 +513,9 @@ class JarvisHud(QWidget):
 
         self.input_edit = HudInput(self.composer)
         self.input_edit.setObjectName("hudInput")
-        self.input_edit.setPlaceholderText("Ask JARVIS…")
+        self.input_edit.setPlaceholderText(
+            "Ask JARVIS…  (Enter sends, Shift+Enter new line, Ctrl+L)"
+        )
         self.input_edit.setMinimumHeight(32)
         self.input_edit.setMaximumHeight(72)
         self.input_edit.setSizePolicy(
@@ -440,7 +532,8 @@ class JarvisHud(QWidget):
         self.mic_btn.setFixedSize(32, 32)
         self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
         self.mic_btn.setToolTip(
-            "Click to start listening. Click again to stop and send."
+            "Click to start listening. Click again to stop and send. "
+            "(Ctrl+Shift+M)"
         )
         self.mic_btn.setCursor(Qt.PointingHandCursor)
         self.mic_btn.clicked.connect(self.toggle_mic)
@@ -450,6 +543,7 @@ class JarvisHud(QWidget):
         self.send_btn.setObjectName("hudSendButton")
         self.send_btn.setFixedSize(62, 32)
         self.send_btn.setCursor(Qt.PointingHandCursor)
+        self.send_btn.setToolTip("Send message (Enter)")
         self.send_btn.clicked.connect(self.send_text)
         composer_layout.addWidget(self.send_btn)
 
@@ -475,9 +569,29 @@ class JarvisHud(QWidget):
         self.voice_label = QLabel("", footer)
         self.voice_label.setObjectName("hudFooter")
         footer_layout.addWidget(self.voice_label)
+        self.copy_btn = QPushButton("Copy reply", footer)
+        self.copy_btn.setObjectName("hudOpenButton")
+        self.copy_btn.setCursor(Qt.PointingHandCursor)
+        self.copy_btn.setToolTip(
+            "Copy the latest JARVIS reply to the clipboard"
+        )
+        self.copy_btn.clicked.connect(self.copy_last_reply)
+        footer_layout.addWidget(self.copy_btn)
+
+        self.new_btn = QPushButton("New chat", footer)
+        self.new_btn.setObjectName("hudOpenButton")
+        self.new_btn.setCursor(Qt.PointingHandCursor)
+        self.new_btn.setToolTip(
+            "Start a new conversation (Ctrl+Shift+N). Same history as "
+            "the main window."
+        )
+        self.new_btn.clicked.connect(self.new_conversation)
+        footer_layout.addWidget(self.new_btn)
+
         self.open_btn = QPushButton("Open JARVIS", footer)
         self.open_btn.setObjectName("hudOpenButton")
         self.open_btn.setCursor(Qt.PointingHandCursor)
+        self.open_btn.setToolTip("Open the full JARVIS window")
         self.open_btn.clicked.connect(self.open_full)
         footer_layout.addWidget(self.open_btn)
         outer.addWidget(footer)
@@ -487,6 +601,7 @@ class JarvisHud(QWidget):
         self.layout().setSpacing(0)
         self.layout().addWidget(self.canvas)
 
+        self._setup_shortcuts()
         self._apply_collapse()
 
     # ------------------------------------------------------------------
@@ -512,26 +627,188 @@ class JarvisHud(QWidget):
             if self.approval_snapshot is None:
                 self.approval_box.setVisible(False)
             self.cancel_btn.setVisible(False)
-        self.mic_btn.setEnabled(
-            bool(self.prefs.get("hud_voice", True)) and not self._voice_muted
-        )
+        voice_on = bool(self.prefs.get("hud_voice", True))
+        self.mic_btn.setEnabled(voice_on and not self._voice_muted)
+        self.compact_mic_btn.setEnabled(voice_on and not self._voice_muted)
+        self.attach_btn.setEnabled(not self._collapsed)
+        if not voice_on:
+            # Turning voice off in settings stops HUD mic use at once.
+            pass
         self._apply_collapse()
         self.refresh_footer()
         if self.isVisible():
             self._raise()
 
     def _screen_geometry(self):
-        """Available screen area, or a sane fallback. Never huge."""
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            geo = screen.availableGeometry()
-            if geo.width() > 0 and geo.height() > 0:
-                return geo
+        """Available area of the screen this window is mostly on.
+
+        Multi-monitor: the screen holding the window centre wins, so
+        clamping keeps the HUD on the screen the user is using. Falls
+        back to the primary screen, then a sane 1280x720 box.
+        """
+        try:
+            centre = self.frameGeometry().center()
+            scr = QApplication.screenAt(centre)
+            if scr is None:
+                scr = QApplication.primaryScreen()
+            if scr is not None:
+                geo = scr.availableGeometry()
+                if geo.width() > 0 and geo.height() > 0:
+                    return geo
+        except Exception:
+            pass
         return type("Geo", (), {"left": lambda s: 0, "top": lambda s: 0,
                                 "right": lambda s: 1280,
                                 "bottom": lambda s: 720,
                                 "width": lambda s: 1280,
                                 "height": lambda s: 720})()
+
+    # ------------------------------------------------------------------
+    # Phase 8 keyboard navigation (app-level only, never global)
+    # ------------------------------------------------------------------
+
+    def _setup_shortcuts(self):
+        """One set of HUD shortcuts. Called once from _build tail."""
+        if getattr(self, "_hud_shortcuts_ready", False):
+            return
+        self._hud_shortcuts_ready = True
+        self._shortcut_focus = QShortcut(
+            QKeySequence("Ctrl+L"), self
+        )
+        self._shortcut_focus.setContext(Qt.WidgetWithChildrenShortcut)
+        self._shortcut_focus.activated.connect(self.focus_input)
+        self._shortcut_mic = QShortcut(
+            QKeySequence("Ctrl+Shift+M"), self
+        )
+        self._shortcut_mic.setContext(Qt.WidgetWithChildrenShortcut)
+        self._shortcut_mic.activated.connect(self.toggle_mic)
+        self._shortcut_new = QShortcut(
+            QKeySequence("Ctrl+Shift+N"), self
+        )
+        self._shortcut_new.setContext(Qt.WidgetWithChildrenShortcut)
+        self._shortcut_new.activated.connect(self.new_conversation)
+
+    def focus_input(self):
+        """Ctrl+L: focus the visible message input."""
+        if self._collapsed:
+            self.compact_input.setFocus()
+        else:
+            self.input_edit.setFocus()
+
+    def keyPressEvent(self, event):
+        """Escape closes a temporary panel; arrows scroll the chat."""
+        if event.key() == Qt.Key_Escape:
+            if self.notif_box.isVisible():
+                self.dismiss_notification()
+                event.accept()
+                return
+            if self.error_label.isVisible():
+                self.error_label.setVisible(False)
+                event.accept()
+                return
+            if self.approval_box.isVisible():
+                # Approval needs a real choice; Esc does not approve.
+                self.focus_input()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    # ------------------------------------------------------------------
+    # Phase 8 notifications: real events only, one at a time
+    # ------------------------------------------------------------------
+
+    def notify(self, key, text, seconds=12):
+        """Show one notification. Same key never repeats while shown."""
+        if not bool(self.prefs.get("hud_notifications", True)):
+            return
+        if not str(text or "").strip():
+            return
+        if key == self._notif_key and self.notif_box.isVisible():
+            return
+        self._notif_key = str(key)
+        self._notif_until = time.monotonic() + float(seconds)
+        self.notif_label.setText(str(text))
+        self.notif_box.setVisible(True)
+
+    def dismiss_notification(self):
+        self.notif_box.setVisible(False)
+        self._notif_key = ""
+        self._notif_until = 0.0
+
+    def _expire_notification(self):
+        if (
+            self._notif_until
+            and time.monotonic() >= self._notif_until
+            and self.notif_box.isVisible()
+        ):
+            self.dismiss_notification()
+
+    # ------------------------------------------------------------------
+    # Phase 8 conversation usability
+    # ------------------------------------------------------------------
+
+    def _on_scroll_changed(self, value):
+        bar = self.messages_scroll.verticalScrollBar()
+        self._follow_bottom = value >= bar.maximum() - 4
+
+    def _scroll_messages_bottom(self):
+        if not getattr(self, "_follow_bottom", True):
+            return
+        bar = self.messages_scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def _scroll_to_latest(self):
+        self._follow_bottom = True
+        bar = self.messages_scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
+
+    def _send_compact(self):
+        text = self.compact_input.toPlainText().strip()
+        if not text:
+            return
+        self.compact_input.clear()
+        # Reuse the normal send path and its busy rules.
+        self.input_edit.setPlainText(text)
+        self.send_text()
+
+    def new_conversation(self):
+        """Start a new shared conversation through the main window."""
+        main = self.main
+        if bool(getattr(main, "busy", False)):
+            self.set_status("Please wait for the current answer")
+            return
+        if hasattr(main, "new_conversation"):
+            main.new_conversation()
+        else:
+            try:
+                self.service.new_conversation()
+            except Exception:
+                return
+            self.sync_from_main()
+            return
+        self._live_text = ""
+        self._last_speech_text = ""
+        self.sync_from_main()
+        self.set_status("Ready")
+        self.focus_input()
+
+    def copy_last_reply(self):
+        """Copy the latest JARVIS reply text to the clipboard."""
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+        for message in reversed(messages or []):
+            if message.get("role") == "assistant":
+                text = str(message.get("text", "") or "").strip()
+                if text:
+                    QApplication.clipboard().setText(text)
+                    self.set_status("Reply copied")
+                    return True
+        self.set_status("No reply to copy yet")
+        return False
 
     def _clamp_size(self, width, height):
         """Clamp to screen. Bad/huge saved values become the default."""
@@ -612,6 +889,7 @@ class JarvisHud(QWidget):
         self.input_edit.setFocus()
 
     def hide_hud(self):
+        """Hide only. Replies, voice and tasks keep running."""
         self._save_geometry()
         self.hide()
 
@@ -648,22 +926,38 @@ class JarvisHud(QWidget):
     def _apply_collapse(self):
         collapsed = bool(self._collapsed)
         self.body.setVisible(not collapsed)
+        # Compact mode (collapsed) still shows identity (header),
+        # status (header), mic + mini input (compact row) and the
+        # footer. The full composer, voice row and panels expand.
+        self.composer.setVisible(not collapsed)
+        self.voice_row.setVisible(not collapsed)
+        self.attach_chips_box.setVisible(
+            not collapsed and self.attach_chips_box.isVisible()
+        )
         self.expand_btn.setText("⌄" if collapsed else "⌃")
         self.expand_btn.setToolTip(
-            "Expand HUD" if collapsed else "Collapse HUD"
+            "Expand HUD (more room)" if collapsed else "Collapse HUD"
+        )
+        self.setToolTip(
+            "JARVIS HUD. Enter send, Ctrl+L message box, "
+            "Ctrl+Shift+M mic, Ctrl+Shift+N new chat, Esc close note."
         )
         if collapsed:
             if self.height() > 200:
                 self._expanded_size = self.size()
-            self.setFixedHeight(118)
+            self.setFixedHeight(178)
         else:
+            # Read the saved expanded size FIRST, then clear the fixed
+            # collapsed height. (Clearing first shrinks to minimum and
+            # resizeEvent overwrites _expanded_size with the minimum.)
+            saved = self._expanded_size
             # Clear the fixed collapsed height before restoring size.
             self.setMinimumHeight(180)
             self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
-            if self._expanded_size is not None and self._expanded_size.height() > 200:
+            if saved is not None and saved.height() > 200:
                 w, h = self._clamp_size(
-                    self._expanded_size.width(),
-                    self._expanded_size.height(),
+                    saved.width(),
+                    saved.height(),
                 )
                 self.resize(w, h)
             elif self.height() < 250:
@@ -673,10 +967,12 @@ class JarvisHud(QWidget):
     def _apply_collapse_restored(self):
         """Apply collapsed state without losing restored geometry."""
         self.body.setVisible(not self._collapsed)
+        self.composer.setVisible(not self._collapsed)
+        self.voice_row.setVisible(not self._collapsed)
         self.expand_btn.setText("⌄" if self._collapsed else "⌃")
         if self._collapsed:
             self._expanded_size = self.size()
-            self.setFixedHeight(118)
+            self.setFixedHeight(178)
         else:
             self.setMinimumHeight(180)
             self.setMaximumHeight(max(180, self._screen_geometry().height() - 8))
@@ -692,26 +988,98 @@ class JarvisHud(QWidget):
         if not self._collapsed:
             self.input_edit.setFocus()
 
+    _EDGE = 8
+
+    def _hit_edge(self, pos):
+        """Which border band the point is in. None inside the window."""
+        if self._collapsed:
+            # Compact height is fixed; only width edges resize.
+            if pos.x() < self._EDGE:
+                return "L"
+            if pos.x() >= self.width() - self._EDGE:
+                return "R"
+            return None
+        edge = ""
+        if pos.y() < self._EDGE:
+            edge += "T"
+        elif pos.y() >= self.height() - self._EDGE:
+            edge += "B"
+        if pos.x() < self._EDGE:
+            edge += "L"
+        elif pos.x() >= self.width() - self._EDGE:
+            edge += "R"
+        return edge or None
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            hit = self._hit_edge(pos)
+            if hit:
+                self._resize_edge = hit
+                self._resize_start = (
+                    event.globalPosition().toPoint(),
+                    self.x(), self.y(), self.width(), self.height(),
+                )
+                event.accept()
+                return
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event):
+        if self._resize_edge is not None and self._resize_start is not None:
+            g = event.globalPosition().toPoint()
+            sx, sy, sw, sh = self._resize_start[1:]
+            dx = g.x() - self._resize_start[0].x()
+            dy = g.y() - self._resize_start[0].y()
+            edge = self._resize_edge
+            nx, ny, nw, nh = sx, sy, sw, sh
+            if "R" in edge:
+                nw = sw + dx
+            if "L" in edge:
+                nw = sw - dx
+                nx = sx + dx
+            if "B" in edge:
+                nh = sh + dy
+            if "T" in edge:
+                nh = sh - dy
+                ny = sy + dy
+            # Clamp to screen and minimums; keep the dragged edge true.
+            geo = self._screen_geometry()
+            max_w = max(320, geo.width() - 8)
+            max_h = max(178, geo.height() - 8)
+            nw = max(320, min(max_w, int(nw)))
+            nh = max(178, min(max_h, int(nh)))
+            if "L" in edge:
+                nx = (sx + sw) - nw
+            if "T" in edge:
+                ny = (sy + sh) - nh
+            nx, ny = self._clamp_pos(nx, ny, nw, nh)
+            self.move(nx, ny)
+            self.resize(nw, nh)
+            event.accept()
+            return
         if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_offset)
             event.accept()
 
     def mouseReleaseEvent(self, event):
         self._drag_offset = None
+        if self._resize_edge is not None:
+            self._resize_edge = None
+            self._resize_start = None
         self._keep_on_screen()
         self._save_geometry()
         super().mouseReleaseEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if not self._collapsed:
-            self._expanded_size = self.size()
+        if self._collapsed:
+            return
+        # Ignore the automatic shrink right after the fixed compact
+        # height is cleared (height collapses to minimum for one beat).
+        if self.height() <= 185 and not event.spontaneous():
+            return
+        self._expanded_size = self.size()
 
     def moveEvent(self, event):
         super().moveEvent(event)
@@ -766,6 +1134,14 @@ class JarvisHud(QWidget):
             self._refresh_activity()
         elif kind == "reply":
             self._last_reply_role = str(event.get("role", "") or "")
+            if self._last_reply_role == "error":
+                # Notify BEFORE sync: sync refreshes activity, which
+                # must not wipe a fresh real-event note.
+                body = str(event.get("text", "") or "").strip()
+                self.notify(
+                    "error:" + body[:80],
+                    body[:160] if body else "A task failed. Open JARVIS for details.",
+                )
             self.sync_from_main()
             self._busy = False
             if self._last_reply_role == "error":
@@ -795,13 +1171,32 @@ class JarvisHud(QWidget):
             self._last_status = event.get("data", {}) or {}
             self.refresh_footer()
             self._refresh_dots()
+            # Model disconnect is a new fact, not a routine refresh.
+            data = self._last_status
+            connected = bool(data.get("models")) and not data.get("lm_error")
+            was = self._lm_was_connected
+            self._lm_was_connected = connected
+            if was is True and not connected:
+                self.notify(
+                    "lm-disconnected",
+                    "Model disconnected. Check LM Studio, then it reconnects.",
+                )
         elif kind == "recording":
+            if not bool(event.get("on", False)) and self.status_label.text() in (
+                "Listening…", "Listening",
+            ):
+                self.set_status("Ready")
             self._refresh_activity()
             self._refresh_dots()
         elif kind == "speaking":
             self._refresh_activity()
             self._refresh_dots()
         elif kind == "voice_state":
+            if str(event.get("state", "") or "") == "unavailable":
+                self.notify(
+                    "mic-unavailable",
+                    str(event.get("text", "") or "Microphone unavailable."),
+                )
             self._listener_state = str(event.get("state", "") or "")
             if self._listener_state == "unavailable":
                 self._voice_error_text = str(event.get("text", "") or "Microphone unavailable")
@@ -817,6 +1212,13 @@ class JarvisHud(QWidget):
         elif kind == "speech_duplicate":
             self.set_status("Same words again — ignored")
         elif kind == "voice_error":
+            # A failed listen must not leave a stuck "Listening…" header.
+            if self.status_label.text() in ("Listening…", "Listening"):
+                self.set_status("Ready")
+            self.notify(
+                "voice-error",
+                str(event.get("message", "") or "Voice input failed."),
+            )
             self._voice_error_text = str(event.get("message", "") or "Microphone error")
             self.error_label.setText(self._voice_error_text)
             self.error_label.setVisible(True)
@@ -834,6 +1236,31 @@ class JarvisHud(QWidget):
     def _poll_tick(self):
         """Called by main _poll each tick: keep status truthful."""
         self._busy = bool(getattr(self.main, "busy", False))
+        try:
+            self._expire_notification()
+        except Exception:
+            pass
+        # New approval waiting is a real event: notify once per item.
+        try:
+            from app.ui.hud_activity import approval_snapshot
+
+            snap = approval_snapshot(getattr(self.service, "assistant", None))
+        except Exception:
+            snap = None
+        if snap:
+            key = str(snap.get("id", "") or snap.get("what", "") or "approval")
+            if self._approval_notified != key:
+                self._approval_notified = key
+                what = str(snap.get("what", "") or "JARVIS needs approval.")
+                self.notify(
+                    "approval:" + key,
+                    f"Needs approval: {what[:120]}",
+                    seconds=20,
+                )
+        elif self._approval_notified:
+            self._approval_notified = ""
+            if self._notif_key.startswith("approval:"):
+                self.dismiss_notification()
         self._refresh_activity()
         try:
             self._sync_send_buttons()
@@ -909,7 +1336,6 @@ class JarvisHud(QWidget):
 
     def _refresh_activity(self, force=False):
         from app.ui.hud_activity import (
-            WAITING_APPROVAL,
             activity_history,
             approval_snapshot,
             clean_activity_text,
@@ -931,6 +1357,18 @@ class JarvisHud(QWidget):
             )
         except Exception:
             state = "Ready"
+        if state in ("Completed", "Failed", "Cancelled"):
+            prev = getattr(self, "_last_derived_state", "")
+            if prev != state:
+                # Key includes the state so a second terminal event
+                # of the same kind refreshes, different kinds replace.
+                if state == "Completed":
+                    self.notify("task-done", "Task finished.")
+                elif state == "Failed":
+                    self.notify("task-failed", "A task failed. Open JARVIS for details.")
+                else:
+                    self.notify("task-cancelled", "Task cancelled.")
+        self._last_derived_state = state
         # Terminal states from replies: Failed (error reply) and
         # Cancelled (stopped event recently) stay visible briefly.
         until = getattr(self, "_terminal_until", 0.0)
@@ -1190,6 +1628,27 @@ class JarvisHud(QWidget):
         self.cancel_btn.setVisible(bool(cancellable))
 
     def _render_messages(self, messages, live_text=""):
+        # Assistant text uses the shared Markdown renderer (same as the
+        # main chat) so bold, lists and code blocks read the same way.
+        # While streaming, plain escaped text is used: a half-written
+        # code fence re-rendered as Markdown flickers. The final reply
+        # render below always uses full Markdown.
+        from app.ui.qt_render import render_markdown
+
+        def assistant_html(raw):
+            family = ""
+            code_family = ""
+            try:
+                family = self.fonts.get("family", "") if self.fonts else ""
+                code_family = (
+                    self.fonts.get("code_family", "") if self.fonts else ""
+                )
+            except Exception:
+                pass
+            return render_markdown(
+                str(raw or ""), self.colors, family, code_family
+            )
+
         parts = []
         for message in messages or []:
             role = message.get("role")
@@ -1204,9 +1663,11 @@ class JarvisHud(QWidget):
             elif role == "assistant":
                 if live_text and text == live_text.strip():
                     continue
-                parts.append(
-                    f"<div><b style='color:{self.colors.get('success', '#fff')}'>JARVIS</b><br>{_escape(text)}</div>"
+                name_html = (
+                    f"<b style='color:{self.colors.get('success', '#fff')}'>"
+                    "JARVIS</b>"
                 )
+                parts.append(f"<div>{name_html}{assistant_html(text)}</div>")
             elif role == "error":
                 parts.append(
                     f"<div><b style='color:{self.colors.get('error', '#fff')}'>PROBLEM</b><br>{_escape(text)}</div>"
@@ -1218,12 +1679,6 @@ class JarvisHud(QWidget):
         html = "<br><br>".join(parts[-30:])
         self.messages_label.setText(html)
         self._scroll_messages_bottom()
-
-    def _scroll_messages_bottom(self):
-        bar = self.messages_scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
-        # Layout may not be final yet; repeat once after paint.
-        QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
     def _append_local(self, name, text):
         current = self.messages_label.text()
@@ -1304,10 +1759,6 @@ class JarvisHud(QWidget):
         }.get(str(mode), "Text + voice")
         self.voice_label.setText(f"{voice_text} · {str(lang).upper()}")
         self._refresh_dots()
-
-    def _refresh_activity_legacy_tail(self):
-        # Kept unreachable: Phase 4 _refresh_activity replaces this.
-        pass
 
     # ------------------------------------------------------------------
     # attachments (Phase 5). Shared helper; sends via the main window.

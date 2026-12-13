@@ -640,6 +640,27 @@ QPushButton#hudAttachButton:hover {
 QPushButton#hudAttachButton:disabled {
     color: $muted;
 }
+QWidget#hudNotif {
+    background: $card;
+    border: 1px solid $border;
+    border-radius: 8px;
+}
+QLabel#hudNotifText {
+    color: $text;
+    font-size: 11px;
+    background: transparent;
+}
+QWidget#hudCompactRow {
+    background: transparent;
+}
+QPushButton:focus {
+    outline: 2px solid $accent;
+    outline-offset: 1px;
+}
+QPlainTextEdit:focus {
+    outline: 2px solid $accent;
+    outline-offset: 1px;
+}
 QLabel#hudChip {
     color: $muted;
     background: transparent;

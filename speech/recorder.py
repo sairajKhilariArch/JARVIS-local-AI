@@ -136,6 +136,10 @@ class VoiceRecorder:
                         "The microphone returned empty audio."
                     )
 
+                if stop_event is not None and stop_event.is_set():
+                    return False if not frames else True
+                if finish_event is not None and finish_event.is_set():
+                    return bool(frames)
                 continue
 
             audio = np.squeeze(audio)

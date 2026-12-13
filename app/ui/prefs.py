@@ -48,6 +48,7 @@ DEFAULTS = {
     "hud_size": None,
     "hud_transparency": 95,
     "hud_show_activity": True,
+    "hud_notifications": True,
     "hud_voice": True,
     "hud_screen_permission": False,
     "hud_collapsed": False,
@@ -94,7 +95,7 @@ class Preferences:
 
         for key in ("animations", "sidebar", "right_panel", "wake_word",
                     "hud_enabled", "hud_always_on_top", "hud_launch_on_start",
-                    "hud_show_activity", "hud_voice",
+                    "hud_show_activity", "hud_notifications", "hud_voice",
                     "hud_screen_permission", "hud_collapsed"):
             if not isinstance(self.values.get(key), bool):
                 self.values[key] = DEFAULTS[key]
@@ -124,6 +125,10 @@ class Preferences:
                     and all(isinstance(v, int) and not isinstance(v, bool)
                             for v in value)
                 )
+                if ok and key == "hud_size":
+                    # Impossible sizes are corrupt; use default size.
+                    if value[0] < 320 or value[1] < 178:
+                        ok = False
                 if not ok:
                     self.values[key] = None
 

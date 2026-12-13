@@ -197,10 +197,25 @@ def parse_modification_command(text):
     return None
 
 
+# Code Studio Ask JARVIS sends its questions with this marker. They are
+# questions about the open file, never edit commands, so file content
+# words must not trigger the external-editor flow.
+CODE_STUDIO_MARKER = "[Code Studio]"
+
+
+def is_code_studio_question(text):
+    """True for an Ask JARVIS question from inside Code Studio."""
+
+    return str(text or "").lstrip().startswith(CODE_STUDIO_MARKER)
+
+
 def looks_like_active_file_edit(text):
     """True for 'write a Snake game in the file open in VS Code'."""
 
     message = str(text or "").strip()
+
+    if is_code_studio_question(message):
+        return False
 
     return bool(ACTIVE_EDIT_ACTION.search(message)) and bool(
         ACTIVE_FILE_TARGET.search(message)
@@ -230,6 +245,11 @@ class ModificationController:
     # ------------------------------------------------------------------
 
     def handle(self, text):
+        # A Code Studio Ask JARVIS question goes to the model. It is not
+        # a file-edit command, whatever words the file content holds.
+        if is_code_studio_question(text):
+            return None
+
         # A request to create a new file in a named folder belongs to the
         # file tools, not to the code modifier (which edits existing files).
         from computer_control.control_commands import _looks_like_file_write

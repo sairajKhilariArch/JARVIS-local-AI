@@ -17,6 +17,7 @@ from piper import PiperVoice
 from config.settings import Settings
 from language.detector import detect_language
 from speech.languages import language_name
+from voice.speech_text import clean_speech_text
 from voice.voices import VoiceRegistry, VoiceSelectionError
 
 
@@ -80,7 +81,9 @@ class Speaker:
         the language is read from the text.
         """
 
-        if not text or not str(text).strip():
+        text = clean_speech_text(text)
+
+        if not text:
             return False
 
         if language is None:
@@ -177,6 +180,9 @@ class Speaker:
             "mr": "नमस्कार! मी जार्विस आहे. हा माझा आवाज आहे.",
         }.get(code_language, "Hello! I am JARVIS. This is my voice.")
 
+        sample = clean_speech_text(sample)
+        if not sample:
+            return False
         try:
             voice = self._voice(code_language, Path(path))
             self._synthesise(voice, sample)

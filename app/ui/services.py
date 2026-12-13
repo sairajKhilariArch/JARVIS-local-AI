@@ -267,12 +267,26 @@ class DesktopService:
             self._cancel = False
 
         self.activity = "Thinking"
-        self.store.append(self.current_id, "user", message, source=source)
+        # A Code Studio Ask JARVIS turn carries the open file as context.
+        # Keep only the question in history, so a later chat turn does
+        # not replay the file text or the context markers.
+        stored_message = message
+        if message.startswith("[Code Studio]"):
+            question = message.rsplit("Question:", 1)[-1].strip()
+            if question:
+                stored_message = question
+        self.store.append(
+            self.current_id, "user", stored_message, source=source
+        )
 
         # A write with explicit content is queued to the background agent so
         # the chat does not wait for the disk. The worker posts the result.
         job = None
-        if self.background is not None and self.files is not None:
+        if (
+            self.background is not None
+            and self.files is not None
+            and not message.startswith("[Code Studio]")
+        ):
             try:
                 job = self.background.make_job(message)
             except Exception:
@@ -434,6 +448,10 @@ class DesktopService:
     def close(self):
         if self.background is not None:
             self.background.stop()
+        try:
+            self.agent.unload()
+        except Exception:
+            pass
         self.store.save()
 
 
@@ -449,6 +467,7 @@ class VoiceService:
         recorder_factory=None,
         recognizer_factory=None,
         speaker_factory=None,
+        agent=None,
         recording_path=None,
     ):
 
@@ -457,6 +476,16 @@ class VoiceService:
         self._recorder = recorder
         self._recognizer = recognizer
         self._speaker = speaker
+        # Speech Agent: all spoken output goes through this one agent.
+        # An injected speaker (tests) is wrapped by the agent, so there
+        # is still exactly one speech path and one Piper instance.
+        self.agent = agent
+        if self.agent is None:
+            from voice.speech_agent import SpeechAgent
+
+            self.agent = SpeechAgent(
+                speaker=speaker, speaker_factory=speaker_factory
+            )
 
         self._recorder_factory = recorder_factory
         self._recognizer_factory = recognizer_factory
@@ -513,16 +542,28 @@ class VoiceService:
 
         return self._recognizer
 
+    @property
+    def speaker(self):
+        """The wrapped speaker, kept for existing callers and tests."""
+
+        engine = getattr(self.agent, "engine", None)
+        return getattr(engine, "speaker", None) if engine else None
+
+    def speech_agent(self):
+        """The one shared Speech Agent for chat and HUD."""
+
+        return self.agent
+
     def _get_speaker(self):
-        if self._speaker is None:
-            if self._speaker_factory is not None:
-                self._speaker = self._speaker_factory()
-            else:
-                from voice.speaker import Speaker
-
-                self._speaker = Speaker()
-
-        return self._speaker
+        # Kept for compatibility. Real speech now goes through the
+        # agent; this only hands back the speaker the agent holds.
+        engine = self.agent.engine
+        speaker = getattr(engine, "speaker", None)
+        if speaker is None:
+            engine.load()
+            speaker = getattr(engine, "speaker", None)
+        self._speaker = speaker
+        return speaker
 
     # ------------------------------------------------------------------
 
@@ -617,6 +658,8 @@ class VoiceService:
             return
 
         if not saved:
+            # No speech (or Send pressed before any word). Always end
+            # the recording state so no interface stays stuck listening.
             self._finish_recording()
             self.events.put({
                 "type": "voice_error",
@@ -693,26 +736,11 @@ class VoiceService:
     def set_voice(self, language, voice_id):
         """Switch the voice for one language. True when the switch is real."""
 
-        speaker = self._speaker
-
-        if speaker is None or not hasattr(speaker, "set_voice"):
-            return False
-
-        try:
-            return bool(speaker.set_voice(language, voice_id))
-        except Exception:
-            return False
+        # The agent loads its engine lazily inside set_voice.
+        return bool(self.agent.set_voice(language, voice_id))
 
     def preview_voice(self, language, voice_id):
         """Play one sample with a voice. The saved choice is not changed."""
-
-        speaker = self._speaker
-
-        if speaker is None or not hasattr(speaker, "preview_voice"):
-            speaker = self._get_speaker()
-
-        if speaker is None or not hasattr(speaker, "preview_voice"):
-            return False
 
         done = threading.Event()
         result = {"ok": False}
@@ -720,7 +748,7 @@ class VoiceService:
         def work():
             try:
                 result["ok"] = bool(
-                    speaker.preview_voice(language, voice_id)
+                    self.agent.preview_voice(language, voice_id)
                 )
             except Exception:
                 result["ok"] = False
@@ -760,8 +788,7 @@ class VoiceService:
         self.events.put({"type": "speaking", "on": True})
 
         try:
-            speaker = self._get_speaker()
-            speaker.speak(message, language=language)
+            self.agent.speak(message, language=language)
         except Exception as error:
             self.events.put({
                 "type": "voice_error",
@@ -774,16 +801,14 @@ class VoiceService:
             self.events.put({"type": "speaking", "on": False})
 
     def stop_speaking(self):
-        speaker = self._speaker
-
-        if speaker is not None and hasattr(speaker, "stop"):
-            try:
-                speaker.stop()
-            except Exception:
-                pass
+        was_speaking = bool(self._speaking or self.agent.speaking)
+        try:
+            self.agent.stop()
+        except Exception:
+            pass
 
         with self._lock:
-            was_speaking = self._speaking
+            self._speaking = False
 
         if was_speaking:
             self.events.put({"type": "speaking", "on": False})
@@ -823,6 +848,10 @@ class VoiceService:
             "piper_name": piper.name if piper else "no voice file",
             "recording": self._recording,
             "speaking": self._speaking,
+            "speech_engine": self.agent.active_engine_id,
+            "speech_engines": self.agent.available_engines(),
+            "speech_loaded": self.agent.loaded,
+            "speech_error": self.agent.last_error,
         }
 
 

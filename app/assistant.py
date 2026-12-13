@@ -30,7 +30,10 @@ from config.settings import Settings
 from development.code_commands import CodeController
 from development.commands import ProjectController
 from development.history_commands import HistoryController
-from development.modification_commands import ModificationController
+from development.modification_commands import (
+    ModificationController,
+    is_code_studio_question,
+)
 from development.workflow_commands import WorkflowController
 from language.detector import detect_language
 from language.prompts import (
@@ -552,8 +555,12 @@ class JARVIS:
 
         # A request that creates or writes a file must use the file tools
         # before the code modifier, which only edits existing files.
+        # A Code Studio Ask JARVIS question is not a file request: file
+        # words inside the shown file must not open the tool chooser, so
+        # the question goes to the model in one call.
         if (
             getattr(self, "tool_system", None) is not None
+            and not is_code_studio_question(message)
             and looks_like_file_request(message)
         ):
             file_tools_reply = self.tool_system.handle(
@@ -622,7 +629,9 @@ class JARVIS:
                 return web_reply
 
         # Folder-location requests always ask for permission first.
-        if self.locations is not None:
+        # A Code Studio Ask JARVIS question names the project path in its
+        # context header; that path is context, not a folder request.
+        if self.locations is not None and not is_code_studio_question(message):
             location_reply = self.locations.handle(message)
 
             if location_reply is not None:
@@ -653,7 +662,9 @@ class JARVIS:
         # The unified tool path runs after the local commands, so an action
         # already known by a controller keeps its exact reply. The model may
         # only ask for a registered tool; the executor checks and runs it.
-        if getattr(self, "tool_system", None) is not None:
+        # A Code Studio Ask JARVIS question already carries its file
+        # context; it must not pay for a second tool-choice model call.
+        if getattr(self, "tool_system", None) is not None and not is_code_studio_question(message):
             tools_reply = self.tool_system.handle(
                 message, history=self.conversation[1:]
             )

@@ -2199,9 +2199,12 @@ class QtJarvisWindow(QMainWindow):
         self._refresh_attachment_chips()
         self._start_message(outgoing, "text")
 
-    def _start_message(self, text, source):
+    def _start_message(self, text, source, display_text=None):
         self._mark_onboarding("message")
-        self._show_user(text, source)
+        self._show_user(
+            str(display_text) if display_text is not None else str(text),
+            source,
+        )
         self._begin_busy("Thinking")
         self.tool_mark = self.service.audit_mark()
 
@@ -5116,7 +5119,10 @@ class QtJarvisWindow(QMainWindow):
             prompt += f"\n--- open file ---\n{context}\n--- end ---\n"
         prompt += f"\nQuestion: {question}"
         self.code_ai_input.clear()
-        self._start_message(prompt, "text")
+        self._start_message(
+            prompt, "text",
+            display_text=f"Code Studio: {question}",
+        )
         self._set_activity("Asking JARVIS about code…")
 
     def _code_ai_apply(self):

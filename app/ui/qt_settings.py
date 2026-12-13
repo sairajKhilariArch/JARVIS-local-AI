@@ -1183,27 +1183,32 @@ class QtSettingsDialog(QDialog):
         self.hud_enabled_var = Switch("Enable HUD")
         self.hud_enabled_var.setChecked(bool(prefs.get("hud_enabled", True)))
         self.hud_enabled_var.toggled.connect(self._hud_changed)
-        self._check(page, "Enable HUD", "Show the floating window.", self.hud_enabled_var)
+        self._check(page, "Enable HUD", "Show the floating window. Turn off to remove it. JARVIS keeps running.", self.hud_enabled_var)
 
         self.hud_top_var = Switch("Always on top")
         self.hud_top_var.setChecked(bool(prefs.get("hud_always_on_top", True)))
         self.hud_top_var.toggled.connect(self._hud_changed)
-        self._check(page, "Always on top", "Stay above other windows.", self.hud_top_var)
+        self._check(page, "Always on top", "Stay above other windows. Off means other windows can cover the HUD.", self.hud_top_var)
 
         self.hud_launch_var = Switch("Open HUD on start")
         self.hud_launch_var.setChecked(bool(prefs.get("hud_launch_on_start", False)))
         self.hud_launch_var.toggled.connect(self._hud_changed)
-        self._check(page, "Open HUD on start", "Show it when JARVIS starts.", self.hud_launch_var)
+        self._check(page, "Open HUD on start", "Show the HUD as soon as JARVIS starts.", self.hud_launch_var)
 
         self.hud_voice_var = Switch("Voice in HUD")
         self.hud_voice_var.setChecked(bool(prefs.get("hud_voice", True)))
         self.hud_voice_var.toggled.connect(self._hud_changed)
-        self._check(page, "Voice in HUD", "Use the microphone button in the HUD.", self.hud_voice_var)
+        self._check(page, "Voice in HUD", "Use the microphone buttons in the HUD (small and full size).", self.hud_voice_var)
 
         self.hud_activity_var = Switch("Show activity")
         self.hud_activity_var.setChecked(bool(prefs.get("hud_show_activity", True)))
         self.hud_activity_var.toggled.connect(self._hud_changed)
-        self._check(page, "Show activity", "Show thinking and tool lines.", self.hud_activity_var)
+        self._check(page, "Show activity", "Show status, steps and recent activity in the HUD. Approval prompts always show.", self.hud_activity_var)
+
+        self.hud_notifications_var = Switch("HUD notifications")
+        self.hud_notifications_var.setChecked(bool(prefs.get("hud_notifications", True)))
+        self.hud_notifications_var.toggled.connect(self._hud_changed)
+        self._check(page, "HUD notifications", "Small notes for finished tasks, approval waits, failures and disconnects. Dismiss with the X or Esc.", self.hud_notifications_var)
 
         self.hud_screen_var = Switch("Allow screen reading in HUD")
         self.hud_screen_var.setChecked(bool(prefs.get("hud_screen_permission", False)))
@@ -1266,12 +1271,22 @@ class QtSettingsDialog(QDialog):
             )
         )
 
+        page.addWidget(
+            QLabel(
+                "Keys in the HUD: Enter sends. Shift+Enter new line. "
+                "Ctrl+L focuses the message box. Ctrl+Shift+M mic on/off. "
+                "Ctrl+Shift+N new chat. Esc closes a note or panel. "
+                "The show/hide shortcut above works in every app."
+            )
+        )
+
     def _hud_push(self):
         self.app.prefs.set("hud_enabled", bool(self.hud_enabled_var.isChecked()), save=False)
         self.app.prefs.set("hud_always_on_top", bool(self.hud_top_var.isChecked()), save=False)
         self.app.prefs.set("hud_launch_on_start", bool(self.hud_launch_var.isChecked()), save=False)
         self.app.prefs.set("hud_voice", bool(self.hud_voice_var.isChecked()), save=False)
         self.app.prefs.set("hud_show_activity", bool(self.hud_activity_var.isChecked()), save=False)
+        self.app.prefs.set("hud_notifications", bool(self.hud_notifications_var.isChecked()), save=False)
         self.app.prefs.set("hud_screen_permission", bool(self.hud_screen_var.isChecked()), save=False)
         self.app.prefs.save()
         if hasattr(self.app, "_refresh_hud_after_settings"):
@@ -1553,6 +1568,7 @@ class QtSettingsDialog(QDialog):
             self._set_checked(getattr(self, "hud_launch_var", None), prefs.get("hud_launch_on_start", False))
             self._set_checked(getattr(self, "hud_voice_var", None), prefs.get("hud_voice", True))
             self._set_checked(getattr(self, "hud_activity_var", None), prefs.get("hud_show_activity", True))
+            self._set_checked(getattr(self, "hud_notifications_var", None), prefs.get("hud_notifications", True))
             self._set_checked(getattr(self, "hud_screen_var", None), prefs.get("hud_screen_permission", False))
             edit = getattr(self, "hud_shortcut_edit", None)
             if edit is not None:
