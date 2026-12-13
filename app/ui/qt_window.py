@@ -2467,7 +2467,7 @@ class QtJarvisWindow(QMainWindow):
 
         snap = getattr(self, "approval_snapshot_main", None) or {}
         try:
-            if snap.get("kind") == "workflow" and snap.get("critical"):
+            if snap.get("kind") in ("workflow", "modification") and snap.get("critical"):
                 ok, msg = approve_critical(self.service)
             else:
                 ok, msg = approve(self.service)
@@ -2514,6 +2514,19 @@ class QtJarvisWindow(QMainWindow):
         if snap.get("impact"):
             lines.append(f"Impact: {snap['impact']}")
         self.approval_main_text.setText("\n".join(lines))
+        # Critical and stale proposals need honest button words.
+        try:
+            if snap.get("stale"):
+                self.approve_main_btn.setText("Stale")
+                self.approve_main_btn.setEnabled(False)
+            elif snap.get("critical"):
+                self.approve_main_btn.setText("Approve (confirm)")
+                self.approve_main_btn.setEnabled(True)
+            else:
+                self.approve_main_btn.setText("Approve")
+                self.approve_main_btn.setEnabled(True)
+        except Exception:
+            pass
         card.setVisible(True)
         # NOW line mirrors the waiting truth while pending.
         try:

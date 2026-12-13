@@ -276,11 +276,97 @@ def pending_tool_snapshot(assistant):
     }
 
 
+def pending_modification_snapshot(assistant):
+    """Pending code-change proposal facts, or None.
+
+    Reads ModificationController.pending only (the one proposal the
+    assistant holds). Nothing is created here; the card shows the
+    real proposal file and request. Stale is checked honestly
+    against the file on disk: a stale proposal still shows, marked
+    stale, and Apply still goes through the modifier, which refuses
+    it. The card never writes anything itself.
+    """
+    controller = _get(assistant, "modifications", None)
+    proposal = _get(controller, "pending", None) if controller else None
+    if proposal is None:
+        return None
+    relative = str(getattr(proposal, "relative_path", "") or "")
+    project = str(getattr(proposal, "project", "") or "")
+    instruction = clean_activity_text(
+        getattr(proposal, "instruction", ""), 220
+    )
+    explanation = clean_activity_text(
+        getattr(proposal, "explanation", "")
+        or getattr(proposal, "reason", ""), 220,
+    )
+    impact = clean_activity_text(getattr(proposal, "impact", ""), 220)
+    critical = bool(getattr(proposal, "critical", False))
+    stale = False
+    try:
+        # Read with the app's own reader, exactly as apply does, so
+        # line endings (CRLF vs LF) match the proposal fingerprint.
+        from development.file_edit import read_text_file as _read_file
+
+        target = proposal.absolute_path  # type: ignore[attr-defined]
+        current = _read_file(target)
+        stale = bool(proposal.stale(current))  # type: ignore[attr-defined]
+    except Exception:
+        stale = False
+    added = removed = None
+    try:
+        added, removed = proposal.change_counts()  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    size_line = ""
+    if added is not None and removed is not None:
+        size_line = f"{added} lines added, {removed} lines removed. "
+    what = f"Apply code change to {relative}" if relative else "Apply code change"
+    if instruction:
+        what = f"{what}: {instruction}"
+    why_bits = []
+    if explanation:
+        why_bits.append(explanation)
+    elif instruction:
+        why_bits.append("You asked for this change.")
+    if size_line:
+        why_bits.append(size_line.strip() + ".")
+    target_line = relative
+    if project and relative:
+        target_line = f"{project}/{relative}"
+    impact_bits = []
+    if impact:
+        impact_bits.append(impact)
+    else:
+        impact_bits.append("Writes the approved change to disk (with a backup).")
+    if critical:
+        impact_bits.append(
+            "This is a critical file; approval needs confirm."
+        )
+    if stale:
+        impact_bits.append(
+            "The file changed since this proposal, so it is stale "
+            "and cannot be applied."
+        )
+    return {
+        "kind": "modification",
+        "id": str(getattr(proposal, "id", "") or ""),
+        "what": clean_activity_text(what, 260),
+        "why": clean_activity_text(" ".join(why_bits), 300),
+        "target": clean_activity_text(target_line, 200),
+        "impact": clean_activity_text(" ".join(impact_bits), 300),
+        "critical": critical,
+        "stale": stale,
+        "state": WAITING_APPROVAL,
+    }
+
+
 def approval_snapshot(assistant):
     """
     The one pending approval, if any. Workflow wins over tool pending
-    because a workflow approval is the larger, explicit gate. Returns
-    a dict or None. Never invents an approval.
+    because a workflow approval is the larger, explicit gate. A
+    pending code modification proposal is included next, before a
+    tool pending, when no workflow needs approval. Returns a dict
+    or None. Never invents an approval.
     """
     snap = workflow_snapshot(assistant)
     if snap and (snap["needs_approval"] or snap["needs_test_approval"]):
@@ -318,6 +404,9 @@ def approval_snapshot(assistant):
             "critical": False,
             "state": WAITING_APPROVAL,
         }
+    modification = pending_modification_snapshot(assistant)
+    if modification:
+        return modification
     tool = pending_tool_snapshot(assistant)
     if tool:
         return {
@@ -513,6 +602,15 @@ def approve(service):
     snap = approval_snapshot(assistant)
     if snap is None:
         return False, "Nothing is waiting for approval right now."
+    if snap["kind"] == "modification":
+        if snap.get("stale"):
+            return False, (
+                "That proposal is stale: the file changed after it "
+                "was made. Ask for the change again."
+            )
+        if snap.get("critical"):
+            return _send(service, "confirm apply")
+        return _send(service, "apply")
     if snap["kind"] == "workflow":
         return _workflow_command(assistant, "approve the workflow")
     if snap["kind"] == "workflow_tests":
@@ -521,10 +619,25 @@ def approve(service):
 
 
 def approve_critical(service):
-    """Approve a critical-file workflow proposal (explicit confirm)."""
+    """Approve a critical-file proposal (explicit confirm).
+
+    Handles both a critical workflow proposal and a critical code
+    modification proposal, each through its own existing path.
+    """
     assistant = getattr(service, "assistant", None)
     snap = approval_snapshot(assistant)
-    if snap is None or snap["kind"] != "workflow":
+    if snap is None:
+        return False, "Nothing is waiting for approval right now."
+    if snap["kind"] == "modification":
+        if not snap.get("critical"):
+            return approve(service)
+        if snap.get("stale"):
+            return False, (
+                "That proposal is stale: the file changed after it "
+                "was made. Ask for the change again."
+            )
+        return _send(service, "confirm apply")
+    if snap["kind"] != "workflow":
         return False, "No workflow approval is waiting."
     if not snap.get("critical"):
         return approve(service)
@@ -537,6 +650,8 @@ def reject(service):
     snap = approval_snapshot(assistant)
     if snap is None:
         return False, "Nothing is waiting for approval right now."
+    if snap["kind"] == "modification":
+        return _send(service, "discard the change")
     if snap["kind"] == "workflow":
         return _workflow_command(assistant, "reject the workflow")
     if snap["kind"] == "workflow_tests":

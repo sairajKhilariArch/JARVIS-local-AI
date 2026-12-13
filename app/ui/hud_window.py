@@ -1337,6 +1337,20 @@ class JarvisHud(QWidget):
     # Phase 4: live activity, steps, approval, history
     # ------------------------------------------------------------------
 
+    def _sync_approve_button(self, approval):
+        btn = getattr(self, "approve_btn", None)
+        if btn is None:
+            return
+        if approval.get("stale"):
+            btn.setText("Stale")
+            btn.setEnabled(False)
+        elif approval.get("critical"):
+            btn.setText("Approve (confirm)")
+            btn.setEnabled(True)
+        else:
+            btn.setText("Approve")
+            btn.setEnabled(True)
+
     def _on_approve(self):
         from app.ui.hud_activity import approve, approve_critical
 
@@ -1510,7 +1524,13 @@ class JarvisHud(QWidget):
                 lines.append(f"Impact: {approval['impact']}")
             if approval.get("critical"):
                 lines.append("Critical file: approve sends confirm.")
+            if approval.get("stale"):
+                lines.append("Stale: the file changed. It cannot be applied.")
             self.approval_text.setText("\n".join(lines))
+            try:
+                self._sync_approve_button(approval)
+            except Exception:
+                pass
         elif not approval:
             self._approval_key = ""
 
@@ -1665,6 +1685,11 @@ class JarvisHud(QWidget):
 
         # Approval box: visible whenever waiting, even if activity off.
         self.approval_box.setVisible(approval is not None)
+        if approval is not None:
+            try:
+                self._sync_approve_button(approval)
+            except Exception:
+                pass
         if approval is None:
             self._approval_key = ""
 
