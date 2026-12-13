@@ -6669,9 +6669,24 @@ class QtJarvisWindow(QMainWindow):
         self._hud_hotkey_error = ""
 
     def _setup_hud(self):
-        """Create the one HUD instance and its global shortcut."""
+        """Create the one HUD instance and its global shortcut.
+
+        ``hud_launch_on_start`` opens the HUD only once per setup
+        call chain. ``show_hud`` below calls ``_setup_hud`` again, so
+        without a guard those two methods call each other forever
+        (RecursionError) whenever the preference is on.
+        """
         if getattr(self, "_closed", False):
             return
+        if getattr(self, "_hud_setting_up", False):
+            return
+        self._hud_setting_up = True
+        try:
+            self._setup_hud_inner()
+        finally:
+            self._hud_setting_up = False
+
+    def _setup_hud_inner(self):
 
         if not self.prefs.get("hud_enabled", True):
             if getattr(self, "hud", None) is not None:
@@ -6694,7 +6709,9 @@ class QtJarvisWindow(QMainWindow):
         self._register_hud_hotkey(sequence)
 
         if self.prefs.get("hud_launch_on_start", False):
-            self.show_hud()
+            # Call the HUD directly. show_hud() would call _setup_hud()
+            # again and loop.
+            self.hud.show_hud()
 
     def nativeEvent(self, event_type, message):
         """Receive WM_HOTKEY from Windows and toggle the HUD."""
