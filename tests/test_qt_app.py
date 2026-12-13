@@ -1012,6 +1012,30 @@ class QtWindowTests(unittest.TestCase):
         for name in ("main.py", "app.ts", "data.json", "README.md", "x.unknown"):
             self.assertFalse(file_icon(name, self.window.colors).isNull(), name)
 
+    def test_conversation_spine_is_beside_the_sidebar_and_has_real_colors(self):
+        w = self.window
+        self.assertTrue(w.center.isAncestorOf(w.conversation_spine))
+        self.assertEqual(w.conversation_spine.width(), 22)
+
+        w._render_current()
+        self.assertEqual(w.conversation_spine.messages(), list(w.service.messages()))
+
+        w.conversation_spine.set_messages([
+            {"role": "user", "text": "check the screen"},
+            {"role": "assistant", "text": "I will look."},
+            {"role": "tool", "text": '{"tool": "screen", "status": "ok", "message": "read"}'},
+            {"role": "error", "text": "The screen is off."},
+            {"role": "tool", "text": '{"tool": "write_file", "status": "error", "message": "denied"}'},
+        ])
+        self.assertEqual(w.conversation_spine.message_count(), 5)
+        colors = w.conversation_spine.dot_colors()
+        self.assertEqual(len(colors), 5)
+        self.assertGreaterEqual(len(set(colors)), 3)
+
+        w.conversation_spine.set_messages([])
+        self.assertEqual(w.conversation_spine.message_count(), 0)
+        w._render_current()
+
     def test_studio_metrics_label_updates_from_real_data(self):
         self.window._update_metrics_label({"cpu": 12.0, "ram": 40.0})
         self.assertIn("CPU 12%", self.window.status_metrics.text())

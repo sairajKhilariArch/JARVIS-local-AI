@@ -67,6 +67,7 @@ from app.ui.design_system import (
     icon as ds_icon, refresh_switches,
 )
 from app.ui.code_tools import CodeSettingsDialog, QuickPickDialog
+from app.ui.conversation_spine import ConversationSpine
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
     DesktopService,
@@ -1443,7 +1444,16 @@ class QtJarvisWindow(QMainWindow):
         colors = self.colors
         fonts = self.fonts
         center = self.center
-        layout = QVBoxLayout(center)
+        # A thin conversation map sits right beside the left bar.
+        row = QHBoxLayout(center)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        self.conversation_spine = ConversationSpine(colors, center)
+        row.addWidget(self.conversation_spine)
+        content = QWidget()
+        content.setObjectName("centerContent")
+        row.addWidget(content, 1)
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
@@ -1586,7 +1596,7 @@ class QtJarvisWindow(QMainWindow):
         chat_layout.setSpacing(0)
         self._chat_layout = chat_layout
 
-        self.chat_view = ChatView(self.center, colors, fonts)
+        self.chat_view = ChatView(content, colors, fonts)
         chat_layout.addWidget(self.chat_view, 1)
 
         self.welcome = QFrame()
@@ -2204,6 +2214,7 @@ class QtJarvisWindow(QMainWindow):
         self._sync_empty_state()
         self._refresh_details()
         self._refresh_run_log()
+        self._sync_conversation_spine()
         # Open each conversation at its last message, not the first.
         self.chat_view.scroll_to_bottom()
 
@@ -2242,6 +2253,8 @@ class QtJarvisWindow(QMainWindow):
         self._sync_empty_state()
         self.chat_view.add_user(text, source)
         self.chat_view.scroll_to_bottom()
+        # The worker stores the message just after this call.
+        QTimer.singleShot(200, self._sync_conversation_spine)
 
     def _show_assistant(self, text):
         self._sync_empty_state()
@@ -2251,14 +2264,29 @@ class QtJarvisWindow(QMainWindow):
         if not shown:
             self.chat_view.add_assistant(text)
         self.chat_view.scroll_to_bottom()
+        self._sync_conversation_spine()
 
     def _show_error(self, text):
         self._sync_empty_state()
         self.chat_view.add_error(text)
         self.chat_view.scroll_to_bottom()
+        self._sync_conversation_spine()
 
     def _show_tool_line(self, tool, status, message):
         self.chat_view.add_tool(tool, status, message)
+        QTimer.singleShot(0, self._sync_conversation_spine)
+
+    def _sync_conversation_spine(self):
+        """Show the real messages of the current conversation."""
+        spine = getattr(self, "conversation_spine", None)
+        if spine is None:
+            return
+        spine.set_colors(self.colors)
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+        spine.set_messages(messages)
 
     def _sync_empty_state(self):
         try:
