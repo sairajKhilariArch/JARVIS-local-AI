@@ -703,6 +703,13 @@ class JARVIS:
             if document_reply is not None:
                 return document_reply
 
+        # Repository research (clone a public GitHub repo, answer questions).
+        if getattr(self, "librarian", None) is not None:
+            librarian_reply = self.librarian.handle(message)
+
+            if librarian_reply is not None:
+                return librarian_reply
+
         # Natural-language tasks are understood by the local model, then run
         # through a fixed allowlist of existing actions.
         if self.tasks is not None:

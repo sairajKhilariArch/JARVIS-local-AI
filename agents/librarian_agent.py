@@ -77,7 +77,10 @@ def _collect_files(root):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in sorted(files):
             path = Path(current) / name
-            if path.suffix.lower() not in TEXT_EXTENSIONS:
+            if path.suffix.lower() not in TEXT_EXTENSIONS and path.name.lower() not in {
+                "readme", "license", "contributing", "changelog", "makefile",
+                "dockerfile", "procfile", "authors", "copying",
+            }:
                 continue
             try:
                 size = path.stat().st_size
