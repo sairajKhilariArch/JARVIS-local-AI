@@ -22,6 +22,13 @@ from config.settings import Settings
 
 DEFAULT_PATH = Path(getattr(Settings, "PROJECT_ROOT", Path("."))) / "memory" / "scheduled_jobs.json"
 
+_UNITS = sorted(
+    ["seconds", "second", "minutes", "minute", "hours", "hour",
+     "mins", "min", "hrs", "hr", "secs", "sec"],
+    key=len, reverse=True,
+)
+UNITS_PATTERN = "|".join(_UNITS)
+
 
 def _now():
     return time.time()
@@ -239,16 +246,14 @@ class SchedulerAgent(Agent):
         # Parse simple forms.
         job_text = self._extract_text(message)
         # every X
-        m = re.search(r"every\s+(\d+)\s*(second|seconds|minute|minutes|hour|hours|min|mins|hr|hrs|sec|secs)",
-                      lowered)
+        m = re.search(r"every\s+(\d+)\s*(" + UNITS_PATTERN + r")", lowered)
         if m:
             n = int(m.group(1))
             unit = m.group(2)
             seconds = self._to_seconds(n, unit)
             return self.schedule(job_text, every_seconds=seconds)
         # in X
-        m = re.search(r"in\s+(\d+)\s*(second|seconds|minute|minutes|hour|hours|min|mins|hr|hrs|sec|secs)",
-                      lowered)
+        m = re.search(r"in\s+(\d+)\s*(" + UNITS_PATTERN + r")", lowered)
         if m:
             n = int(m.group(1))
             unit = m.group(2)
@@ -271,8 +276,7 @@ class SchedulerAgent(Agent):
                      "reminder", "every", "in", "at", "run"):
             text = re.sub(r"\b" + re.escape(word) + r"\b", " ", text, flags=re.I)
         # Remove time phrases.
-        text = re.sub(r"\d+\s*(second|seconds|minute|minutes|hour|hours|min|mins|hr|hrs|sec|secs)",
-                      " ", text, flags=re.I)
+        text = re.sub(r"\d+\s*(" + UNITS_PATTERN + r")", " ", text, flags=re.I)
         text = re.sub(r"\d{1,2}:\d{2}", " ", text)
         text = " ".join(text.split()).strip(" .!?")
         return text if text else message

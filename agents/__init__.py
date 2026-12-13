@@ -7,6 +7,12 @@ from agents.code_reviewer_agent import (
     ReviewAgent,
     ReviewerAgent,
 )
+from agents.delegation_agent import (
+    DelegationAgent,
+    ParallelAgent,
+    SubagentAgent,
+    TaskDelegationAgent,
+)
 from agents.code_runner_agent import (
     CodeExecutionAgent,
     CodeRunnerAgent,
@@ -70,6 +76,10 @@ __all__ = [
     "CodeExecutionAgent",
     "CodeReviewAgent",
     "CodeReviewerAgent",
+    "DelegationAgent",
+    "ParallelAgent",
+    "SubagentAgent",
+    "TaskDelegationAgent",
     "CodeRunnerAgent",
     "ExecuteCodeAgent",
     "PythonRunnerAgent",

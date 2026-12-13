@@ -12,6 +12,7 @@ from agents.code_reviewer_agent import CodeReviewerAgent
 from agents.librarian_agent import LibrarianAgent
 from agents.memory_agent import MemoryAgent
 from agents.code_runner_agent import CodeRunnerAgent
+from agents.delegation_agent import DelegationAgent
 from agents.scheduler_agent import SchedulerAgent
 from agents.session_search_agent import SessionSearchAgent
 from agents.tts_text_agent import TtsTextAgent
@@ -305,6 +306,7 @@ class JARVIS:
         session_search=None,
         code_runner=None,
         scheduler=None,
+        delegation=None,
         code=None,
 
         modifications=None,
@@ -540,6 +542,30 @@ class JARVIS:
                 pass
         else:
             self.scheduler = None
+
+        if delegation is not None:
+            self.delegation = delegation
+        elif getattr(Settings, "DELEGATION_ENABLED", False):
+            dispatch = {}
+            if getattr(self, "documents", None) is not None:
+                dispatch["documents"] = self.documents
+            if getattr(self, "librarian", None) is not None:
+                dispatch["librarian"] = self.librarian
+            if getattr(self, "reviewer", None) is not None:
+                dispatch["reviewer"] = self.reviewer
+            if getattr(self, "memory", None) is not None:
+                dispatch["memory"] = self.memory
+            if getattr(self, "session_search", None) is not None:
+                dispatch["session_search"] = self.session_search
+            if getattr(self, "code_runner", None) is not None:
+                dispatch["code_runner"] = self.code_runner
+            if getattr(self, "tts_text", None) is not None:
+                dispatch["tts_text"] = self.tts_text
+            if getattr(self, "scheduler", None) is not None:
+                dispatch["scheduler"] = self.scheduler
+            self.delegation = DelegationAgent(llm=self.llm, agents=dispatch)
+        else:
+            self.delegation = None
 
 
 
@@ -1506,6 +1532,20 @@ class JARVIS:
 
             if runner_reply is not None:
                 return runner_reply
+
+        # Schedule reminders and recurring tasks.
+        if getattr(self, "scheduler", None) is not None:
+            scheduler_reply = self.scheduler.handle(message)
+
+            if scheduler_reply is not None:
+                return scheduler_reply
+
+        # Delegate complex requests to several agents in parallel.
+        if getattr(self, "delegation", None) is not None:
+            delegation_reply = self.delegation.handle(message)
+
+            if delegation_reply is not None:
+                return delegation_reply
 
 
 

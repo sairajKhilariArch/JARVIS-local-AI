@@ -400,6 +400,9 @@ class Settings:
     # Allow scheduling reminders and recurring tasks.
     SCHEDULER_ENABLED = True
 
+    # Allow splitting a complex request into parallel subtasks.
+    DELEGATION_ENABLED = True
+
     # Projects must live inside one of these folders.
     PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
 

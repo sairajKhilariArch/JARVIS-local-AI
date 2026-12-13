@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JARVIS — Local AI Desktop Assistant</title>
+  <meta name="description" content="JARVIS is a local-first AI desktop assistant. Files, code, voice, memory, and agents on your own machine.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="nav-inner">
+      <a class="logo" href="index.html"><span class="logo-mark"></span>JARVIS</a>
+      <div class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="features.html">Features</a>
+        <a href="agents.html">Agents</a>
+        <a href="voice.html">Voice</a>
+        <a href="get-started.html">Get started</a>
+      </div>
+      <a class="nav-cta" href="get-started.html">Download</a>
+    </div>
+  </nav>
+
+  <section class="hero">
+    <canvas id="three-bg"></canvas>
+    <div class="container hero-content">
+      <div class="eyebrow">Local-first AI assistant</div>
+      <h1 class="hero-title">
+        <span class="word">Your</span> <span class="word">machine.</span>
+        <span class="word">Your</span> <span class="word accent">data.</span>
+        <span class="word">Your</span> <span class="word">assistant.</span>
+      </h1>
+      <p>JARVIS runs on your computer. It reads your files, understands your code, speaks in your language, and remembers what matters. No cloud required.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="get-started.html">Get started</a>
+        <a class="btn btn-ghost" href="agents.html">Explore agents</a>
+      </div>
+    </div>
+  </section>
+
+  <div class="container">
+    <div class="stats" data-reveal>
+      <div class="stat"><div class="num">12+</div><div class="lbl">Specialist agents</div></div>
+      <div class="stat"><div class="num">3</div><div class="lbl">Spoken languages</div></div>
+      <div class="stat"><div class="num">100%</div><div class="lbl">Local processing</div></div>
+      <div class="stat"><div class="num">0</div><div class="lbl">Data sent to cloud</div></div>
+    </div>
+  </div>
+
+  <section>
+    <div class="container">
+      <div class="section-head" data-reveal>
+        <div class="eyebrow">What it does</div>
+        <h2>One assistant. Many specialists.</h2>
+        <p>Each task goes to the agent that knows it best. Files, code, memory, voice, and the web work together in one conversation.</p>
+      </div>
+      <div class="grid" data-reveal>
+        <div class="card"><div class="icon">F</div><h3>File analysis</h3><p>PDF, images, Word, PowerPoint, Excel, archives, audio, and text. Extracts and explains content.</p></div>
+        <div class="card"><div class="icon">G</div><h3>GitHub research</h3><p>Clones a public repo and answers questions about its code and docs.</p></div>
+        <div class="card"><div class="icon">R</div><h3>Code review</h3><p>Reviews files, folders, and git diffs. Reports issues by severity.</p></div>
+        <div class="card"><div class="icon">M</div><h3>Persistent memory</h3><p>Remembers facts about you and your projects across sessions.</p></div>
+        <div class="card"><div class="icon">V</div><h3>Natural voice</h3><p>Speaks in English, Hindi, and Marathi with local Piper voices.</p></div>
+        <div class="card"><div class="icon">S</div><h3>Session search</h3><p>Finds anything you said in past conversations.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-head" data-reveal>
+        <div class="eyebrow">Agents</div>
+        <h2>Built for real work.</h2>
+        <p>Agents run on your machine. They share one conversation and one memory.</p>
+      </div>
+      <div data-reveal>
+        <div class="agent-row"><div class="idx">01</div><div><h3>Document agent</h3><p>Reads and analyses files of many types.</p></div><div class="tag">files</div></div>
+        <div class="agent-row"><div class="idx">02</div><div><h3>Librarian</h3><p>Clones a public GitHub repo and answers questions about it.</p></div><div class="tag">github</div></div>
+        <div class="agent-row"><div class="idx">03</div><div><h3>Code reviewer</h3><p>Reviews code and git diffs by severity.</p></div><div class="tag">review</div></div>
+        <div class="agent-row"><div class="idx">04</div><div><h3>Memory</h3><p>Stores facts in MEMORY.md and USER.md.</p></div><div class="tag">memory</div></div>
+        <div class="agent-row"><div class="idx">05</div><div><h3>Delegation</h3><p>Splits complex requests into parallel subtasks.</p></div><div class="tag">parallel</div></div>
+        <div class="agent-row"><div class="idx">06</div><div><h3>Scheduler</h3><p>Runs reminders and recurring tasks in the background.</p></div><div class="tag">cron</div></div>
+      </div>
+      <div style="margin-top:32px" data-reveal>
+        <a class="btn btn-ghost" href="agents.html">See all agents</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="container">
+      <div class="section-head" data-reveal>
+        <div class="eyebrow">Privacy</div>
+        <h2>Nothing leaves your machine.</h2>
+        <p>JARVIS talks to a local model. Your files stay on your disk. Your voice is processed on your device.</p>
+      </div>
+      <div class="code-block" data-reveal>
+<span class="prompt">$</span> git clone https://github.com/.../JARVIS-local-AI<br>
+<span class="prompt">$</span> .venv/Scripts/python.exe -m app.main<br>
+<span class="prompt">&gt;</span> JARVIS is ready. Listening.
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <a class="logo" href="index.html"><span class="logo-mark"></span>JARVIS</a>
+          <p style="margin-top:14px;max-width:320px">A local-first AI desktop assistant. Built for people who want control over their data.</p>
+        </div>
+        <div>
+          <h4>Product</h4>
+          <a href="features.html">Features</a>
+          <a href="agents.html">Agents</a>
+          <a href="voice.html">Voice</a>
+          <a href="get-started.html">Get started</a>
+        </div>
+        <div>
+          <h4>Resources</h4>
+          <a href="#">Documentation</a>
+          <a href="#">Changelog</a>
+          <a href="#">GitHub</a>
+        </div>
+        <div>
+          <h4>Community</h4>
+          <a href="#">Discord</a>
+          <a href="#">Issues</a>
+          <a href="#">Contributing</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 JARVIS. Local-first.</span>
+        <span>Built with Python, PySide6, Piper.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
+  <script src="assets/js/three-bg.js"></script>
+  <script src="assets/js/main.js"></script>
+</body>
+</html>
