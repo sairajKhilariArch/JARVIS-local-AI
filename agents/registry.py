@@ -1,12 +1,29 @@
 """Registry of the agents JARVIS can run."""
 
+from agents.document_agent import DocumentAgent
 from agents.file_agent import FileAgent
+from agents.librarian_agent import LibrarianAgent
 from agents.location_agent import LocationAgent
 
 
 AGENT_CLASSES = {
     "file": FileAgent,
     "location": LocationAgent,
+    "document": DocumentAgent,
+    "documents": DocumentAgent,
+    "document_analyzer": DocumentAgent,
+    "document_reader": DocumentAgent,
+    "file_analysis": DocumentAgent,
+    "file_analyzer": DocumentAgent,
+    "file_reader": DocumentAgent,
+    "analyzer": DocumentAgent,
+    "analysis": DocumentAgent,
+    "reader": DocumentAgent,
+    "pdf": DocumentAgent,
+    "librarian": LibrarianAgent,
+    "repo": LibrarianAgent,
+    "github": LibrarianAgent,
+    "repository": LibrarianAgent,
 }
 
 

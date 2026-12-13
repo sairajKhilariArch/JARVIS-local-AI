@@ -597,6 +597,15 @@ class ChatView(QScrollArea):
         self._run_title = None
         self._live_label = None
         self._live_row = None
+        self._on_scroll_callback = None
+        self.verticalScrollBar().valueChanged.connect(self._on_scroll_value)
+
+    def _on_scroll_value(self, _value):
+        if self._on_scroll_callback is not None:
+            self._on_scroll_callback()
+
+    def set_on_scroll(self, callback):
+        self._on_scroll_callback = callback
 
     # ------------------------------------------------------------------
     # Phase 6 live streaming bubble (one bubble, updated in place)
@@ -1685,6 +1694,7 @@ class QtJarvisWindow(QMainWindow):
         self._chat_layout = chat_layout
 
         self.chat_view = ChatView(content, colors, fonts)
+        self.chat_view.set_on_scroll(self._sync_spine_active)
         chat_layout.addWidget(self.chat_view, 1)
 
         self.welcome = QFrame()
@@ -2370,8 +2380,15 @@ class QtJarvisWindow(QMainWindow):
             index = int(index)
         except Exception:
             return False
+        spine = getattr(self, "conversation_spine", None)
+        if spine is not None:
+            spine.set_active(index)
         self.chat_view.setVisible(True)
-        return self.chat_view.scroll_to_message(index)
+        ok = self.chat_view.scroll_to_message(index)
+        if ok:
+            # Scroll settles in steps; keep the ring on this block.
+            QTimer.singleShot(120, lambda: spine.set_active(index) if spine else None)
+        return ok
 
     def _sync_conversation_spine(self):
         """Show the real messages of the current conversation."""
@@ -2384,6 +2401,25 @@ class QtJarvisWindow(QMainWindow):
         except Exception:
             messages = []
         spine.set_messages(messages)
+        # Active block follows the message at the top of the chat.
+        # A new reply puts the last block in the ring.
+        self._sync_spine_active()
+
+    def _sync_spine_active(self):
+        spine = getattr(self, "conversation_spine", None)
+        if spine is None:
+            return
+        try:
+            count = spine.message_count()
+            active = count - 1 if count else -1
+            if count:
+                bar = self.chat_view.verticalScrollBar()
+                if bar.maximum() > 0:
+                    ratio = bar.value() / float(bar.maximum())
+                    active = int(round(ratio * (count - 1)))
+            spine.set_active(active)
+        except Exception:
+            pass
 
     def _sync_empty_state(self):
         try:

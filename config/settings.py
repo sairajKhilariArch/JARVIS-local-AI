@@ -374,6 +374,14 @@ class Settings:
     # Analysis only reads files; it never changes or runs anything.
     PROJECT_ANALYSIS_ENABLED = True
 
+    # Allow reading and analysing files of many types (PDF, images,
+    # Word, PowerPoint, Excel, archives, audio, text).
+    DOCUMENT_ANALYSIS_ENABLED = True
+
+    # Allow cloning a public GitHub repository and answering questions
+    # about its code and documentation.
+    REPO_RESEARCH_ENABLED = True
+
     # Projects must live inside one of these folders.
     PROJECT_ALLOWED_DIRECTORIES = FILE_ALLOWED_DIRECTORIES
 

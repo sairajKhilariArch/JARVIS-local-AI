@@ -2,6 +2,8 @@ import re
 from pathlib import Path
 
 from app.llm_client import LLMClient, StreamStopped
+from agents.document_agent import DocumentAgent
+from agents.librarian_agent import LibrarianAgent
 from agents.location_agent import LocationAgent
 from computer_control.clipboard_commands import ClipboardController
 from computer_control.control_commands import (
@@ -142,6 +144,8 @@ class JARVIS:
         tasks=None,
         launch=None,
         projects=None,
+        documents=None,
+        librarian=None,
         code=None,
         modifications=None,
         workflows=None,
@@ -226,6 +230,20 @@ class JARVIS:
             self.projects = ProjectController(llm=self.llm)
         else:
             self.projects = None
+
+        if documents is not None:
+            self.documents = documents
+        elif getattr(Settings, "DOCUMENT_ANALYSIS_ENABLED", False):
+            self.documents = DocumentAgent()
+        else:
+            self.documents = None
+
+        if librarian is not None:
+            self.librarian = librarian
+        elif getattr(Settings, "REPO_RESEARCH_ENABLED", False):
+            self.librarian = LibrarianAgent(llm=self.llm)
+        else:
+            self.librarian = None
 
         if code is not None:
             self.code = code
@@ -677,6 +695,13 @@ class JARVIS:
 
             if file_reply is not None:
                 return file_reply
+
+        # File analysis (PDF, images, Office, archives, audio, text).
+        if getattr(self, "documents", None) is not None:
+            document_reply = self.documents.handle(message)
+
+            if document_reply is not None:
+                return document_reply
 
         # Natural-language tasks are understood by the local model, then run
         # through a fixed allowlist of existing actions.

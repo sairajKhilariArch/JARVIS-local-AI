@@ -1088,7 +1088,7 @@ class QtWindowTests(unittest.TestCase):
         from PySide6.QtTest import QTest
 
         y = int(points[1][2])
-        QTest.mouseClick(spine, Qt.LeftButton, Qt.NoModifier, QPoint(11, y))
+        QTest.mouseClick(spine, Qt.LeftButton, Qt.NoModifier, QPoint(13, y))
         QApplication.processEvents()
         self.assertEqual(called, [1])
 
@@ -1109,7 +1109,7 @@ class QtWindowTests(unittest.TestCase):
     def test_conversation_spine_is_beside_the_sidebar_and_has_real_colors(self):
         w = self.window
         self.assertTrue(w.center.isAncestorOf(w.conversation_spine))
-        self.assertEqual(w.conversation_spine.width(), 22)
+        self.assertEqual(w.conversation_spine.width(), 26)
 
         w._render_current()
         self.assertEqual(w.conversation_spine.messages(), list(w.service.messages()))
@@ -1150,7 +1150,7 @@ class QtWindowTests(unittest.TestCase):
         QApplication.processEvents()
         self.assertFalse(w._sidebar_collapsed)
         self.assertIs(spine.parentWidget(), w.center)
-        self.assertEqual(spine.width(), 22)
+        self.assertEqual(spine.width(), 26)
         self.assertEqual(w._center_row.count(), 2)
 
     def test_code_tools_bar_holds_outline_and_problems(self):

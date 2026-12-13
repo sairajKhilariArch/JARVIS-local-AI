@@ -4,14 +4,15 @@ A vertical dotted line beside the left bar.
 One small colored block is one real message in the open conversation.
 A dotted colored link joins each block to the next block, top to
 bottom, with a small arm that points to the chat. The colors follow
-the role: you, JARVIS, a tool, or an error. Hover a block to read the
-message. Click a block to jump the chat to that place. The strip
+the role: you, JARVIS, a tool, or an error. Lots of color is used on
+purpose, like the map markers in other AI apps. Hover a block to read
+the message. Click a block to jump the chat to that place. The strip
 does not make up activity: an empty conversation has no blocks.
 """
 
 import json
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtGui import QPen
 from PySide6.QtWidgets import QWidget
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QWidget
 class ConversationSpine(QWidget):
     """Vertical dotted line joining one block per message."""
 
-    WIDTH = 22
+    WIDTH = 26
     BASE_TIP = (
         "Conversation line. One colored block per message, joined "
         "top to bottom. Hover to read. Click to jump to that message."
@@ -33,6 +34,7 @@ class ConversationSpine(QWidget):
         self._hits = []
         self._hover = -1
         self._on_point_clicked = None
+        self._active = -1
         self.setObjectName("conversationSpine")
         self.setFixedWidth(self.WIDTH)
         self.setMinimumHeight(80)
@@ -44,6 +46,19 @@ class ConversationSpine(QWidget):
     def set_on_point_clicked(self, callback):
         """Set the action for a click on a block (message index)."""
         self._on_point_clicked = callback
+
+    def set_active(self, index):
+        """Mark the block for the message now at the top of the chat."""
+        try:
+            index = int(index)
+        except Exception:
+            index = -1
+        if index != self._active:
+            self._active = index
+            self.update()
+
+    def active_index(self):
+        return self._active
 
     # ------------------------------------------------------------------
 
@@ -216,24 +231,27 @@ class ConversationSpine(QWidget):
         painter.setPen(Qt.NoPen)
         for index in range(count - 1):
             link = self._blend(colors[index], colors[index + 1])
-            link.setAlpha(235)
+            link.setAlpha(245)
             painter.setBrush(link)
             start = centers[index]
             end = centers[index + 1]
-            y = start + 5.0
-            while y < end - 4.0:
-                size = 2.2
+            # Clear dots, with a gap between them. These dots are the
+            # "......" line the user asked for.
+            y = start + 6.0
+            while y < end - 5.0:
+                dot = 2.6
                 painter.drawRoundedRect(
-                    QRectF(middle - size / 2, y, size, size + 1.6), 1.1, 1.1
+                    QRectF(middle - dot / 2, y, dot, dot + 2.0), 1.3, 1.3
                 )
-                y += 5.6
+                y += 6.4
 
         if count == 1:
             step = 0.0
         else:
             step = centers[1] - centers[0]
-        size = 7.0 if count == 1 else max(3.0, min(7.0, step * 0.72))
-        size = min(size, width - 6.0)
+        # Blocks stay easy to see, even in a long conversation.
+        size = 9.0 if count == 1 else max(4.0, min(9.0, step * 0.62))
+        size = min(size, width - 8.0)
 
         for index, message in enumerate(self._messages):
             center_y = centers[index]
@@ -241,15 +259,25 @@ class ConversationSpine(QWidget):
             row = QRectF(middle - half, center_y - half, size, size)
             color = colors[index]
 
-            # Small arm that points from the block to the chat.
+            # Small arm that points from the block to the chat. This
+            # arm is the "..>>>>>>" link to the message itself.
             arm = QColor(color)
-            arm.setAlpha(170 if index == self._hover else 110)
+            arm.setAlpha(200 if index in (self._hover, self._active) else 130)
             painter.setBrush(arm)
             painter.setPen(Qt.NoPen)
             painter.drawRoundedRect(
-                QRectF(middle + half - 1.0, center_y - 0.9, right - middle - half + 1.0, 1.8),
-                0.9,
-                0.9,
+                QRectF(middle + half - 1.0, center_y - 1.1, right - middle - half + 1.0, 2.2),
+                1.1,
+                1.1,
+            )
+            # Arrow head at the chat side, so the link reads as >>>>.
+            painter.setBrush(arm)
+            painter.drawPolygon(
+                [
+                    QPointF(right - 4.0, center_y - 2.6),
+                    QPointF(right, center_y),
+                    QPointF(right - 4.0, center_y + 2.6),
+                ]
             )
 
             if index == self._hover:
@@ -260,9 +288,17 @@ class ConversationSpine(QWidget):
                 painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
                 painter.setPen(Qt.NoPen)
 
-            if size >= 3.0:
+            if index == self._active:
+                # White ring: the message now shown at the top of the chat.
+                ring = QColor(self.colors.get("text", "#F8FAFC"))
+                ring.setAlpha(255)
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(ring, 1.8))
+                painter.drawRoundedRect(row.adjusted(-3.5, -3.5, 3.5, 3.5), 4, 4)
+                painter.setPen(Qt.NoPen)
+            if size >= 4.0:
                 halo = QColor(color)
-                halo.setAlpha(70)
+                halo.setAlpha(85)
                 painter.setBrush(halo)
                 painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
 
