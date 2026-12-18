@@ -2087,8 +2087,9 @@ replies have Regenerate, Like, Dislike and Delete. Edit opens the text, then
 sends the changed message again from that point. Regenerate removes the reply
 and later turns, then asks the same question again. Delete removes the message
 and reloads the assistant history from the saved messages. Like and Dislike
-save feedback on the reply and toggle off on a second click. The HUD message
-view also shows the time stamp.
+save feedback on the reply and toggle off on a second click; they update only
+the button state and keep the scroll position. The HUD message view also shows
+the time stamp.
 
 Known missing backend features (marked missing, not faked): image/document
 understanding beyond text attachment, queue drag reorder, full git history/

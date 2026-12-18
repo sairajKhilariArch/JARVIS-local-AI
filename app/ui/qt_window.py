@@ -633,15 +633,22 @@ class ChatView(QScrollArea):
 
         self._action_handler = handler
 
-    def _fire_action(self, action, index, role, text, source):
+    def _fire_action(self, action, index, role, text, source, value=None):
         if self._action_handler is None:
-            return
+            return False
 
-        self._action_handler(
-            action,
-            index,
-            {"role": role, "text": text, "source": source},
-        )
+        message = {"role": role, "text": text, "source": source}
+        if action.startswith("feedback"):
+            message["value"] = value
+        return bool(self._action_handler(action, index, message))
+
+    def _set_button_active(self, button, active):
+        if active:
+            button.setStyleSheet(
+                f"color:{self.colors.get('accent', '#fff')};"
+            )
+        else:
+            button.setStyleSheet("")
 
     # ------------------------------------------------------------------
     # Phase 6 live streaming bubble (one bubble, updated in place)
@@ -818,13 +825,41 @@ class ChatView(QScrollArea):
                 add_action("Delete", "Remove this message", "delete")
             else:
                 add_action("Regenerate", "Ask JARVIS to answer again", "regenerate")
-                add_action(
-                    "Like", "Mark this reply as helpful", "feedback_up",
-                    active=feedback == "up",
+                state = {
+                    "value": feedback if feedback in ("up", "down") else None
+                }
+                up_button = QPushButton("Like")
+                down_button = QPushButton("Dislike")
+                for button, tooltip in (
+                    (up_button, "Mark this reply as helpful"),
+                    (down_button, "Mark this reply as not helpful"),
+                ):
+                    button.setObjectName("copyButton")
+                    button.setFixedHeight(20)
+                    button.setToolTip(tooltip)
+                    header_layout.addWidget(button)
+                self._set_button_active(up_button, state["value"] == "up")
+                self._set_button_active(down_button, state["value"] == "down")
+
+                def set_feedback_state(value):
+                    state["value"] = value
+                    self._set_button_active(up_button, value == "up")
+                    self._set_button_active(down_button, value == "down")
+
+                def on_feedback(value):
+                    new_value = None if state["value"] == value else value
+                    ok = self._fire_action(
+                        "feedback_up" if value == "up" else "feedback_down",
+                        index, role, str(raw_text or ""), source, new_value,
+                    )
+                    if ok:
+                        set_feedback_state(new_value)
+
+                up_button.clicked.connect(
+                    lambda _checked=False: on_feedback("up")
                 )
-                add_action(
-                    "Dislike", "Mark this reply as not helpful", "feedback_down",
-                    active=feedback == "down",
+                down_button.clicked.connect(
+                    lambda _checked=False: on_feedback("down")
                 )
                 add_action("Delete", "Remove this reply", "delete")
 
@@ -2517,10 +2552,10 @@ class QtJarvisWindow(QMainWindow):
             self._regenerate_message(index)
         elif action == "delete":
             self._delete_message(index)
-        elif action == "feedback_up":
-            self._message_feedback(index, "up")
-        elif action == "feedback_down":
-            self._message_feedback(index, "down")
+        elif action in ("feedback_up", "feedback_down"):
+            return self._message_feedback(index, message.get("value"))
+
+        return False
 
     def _edit_message(self, index):
         messages = self.service.messages()
@@ -2602,13 +2637,15 @@ class QtJarvisWindow(QMainWindow):
         messages = self.service.messages()
 
         if not (0 <= index < len(messages)):
-            return
+            return False
 
-        current = messages[index].get("feedback")
-        self.service.set_feedback(
-            index, None if current == value else value
-        )
-        self._render_current()
+        if value not in ("up", "down"):
+            value = None
+
+        if messages[index].get("feedback") == value:
+            return False
+
+        return self.service.set_feedback(index, value)
 
     def _show_tool_line(self, tool, status, message):
         self.chat_view.add_tool(tool, status, message)
