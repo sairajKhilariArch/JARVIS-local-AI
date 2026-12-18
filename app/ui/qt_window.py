@@ -1373,7 +1373,7 @@ class QtJarvisWindow(QMainWindow):
         header_layout.setSpacing(6)
 
         logo = QFrame()
-        logo.setFixedSize(28, 28)
+        logo.setFixedSize(32, 32)
         logo.setObjectName("logo")
         logo_layout = QVBoxLayout(logo)
         logo_layout.setContentsMargins(0, 0, 0, 0)
@@ -1388,7 +1388,7 @@ class QtJarvisWindow(QMainWindow):
         self.sidebar_logo = logo
 
         title = QLabel("JARVIS")
-        title.setFont(fonts["bold"])
+        title.setFont(fonts["heading"])
         header_layout.addWidget(title, 1)
         self._sidebar_names = title
 

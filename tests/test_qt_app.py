@@ -358,7 +358,7 @@ class QtWindowTests(unittest.TestCase):
         self.assertIn("/4", self.window.onboarding_count.text())
 
     def test_studio_dark_is_the_default_theme(self):
-        self.assertEqual(self.window.colors["name"], "Dark · Gold Navy")
+        self.assertEqual(self.window.colors["name"], "OpenCode")
         self.assertEqual(self.window.colors["background"], "#111827")
         self.assertEqual(self.window.colors["accent"], "#F5C842")
         self.assertFalse(hasattr(self.window, "_project_buttons"))
@@ -377,7 +377,7 @@ class QtWindowTests(unittest.TestCase):
     def test_theme_and_panel_toggles(self):
         self.window.set_theme("blue")
         QApplication.processEvents()
-        self.assertEqual(self.window.colors["name"], "Dark · Electric Blue")
+        self.assertEqual(self.window.colors["name"], "VS Code")
 
         self.window.toggle_sidebar()
         self.assertTrue(self.window.sidebar.isVisible())

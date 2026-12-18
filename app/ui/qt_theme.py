@@ -49,7 +49,7 @@ def _mk(name, bg, sidebar, panel, panel_alt, card, card_hover, elevated,
 
 # --------------------------------------------------------------- DARK (6)
 _DARK_GOLD = _mk(
-    "Dark · Gold Navy", "#111827", "#182235", "#202E45", "#293B55",
+    "OpenCode", "#111827", "#182235", "#202E45", "#293B55",
     "#202E45", "#293B55", "#293B55", "#42536C", "#33445E",
     "#F1F5F9", "#A8B5C7", "#7E90A8",
     "#F5C842", "#B78A12", "#3D3212", "#8A6D1F",
@@ -60,7 +60,7 @@ _DARK_GOLD = _mk(
     "#7EE787", "#F5C842", "#FF9F68", "#8AA0B8", "#38BDF8",
 )
 _DARK_TEAL = _mk(
-    "Dark · Teal Night", "#071417", "#0C2226", "#102E33", "#163C42",
+    "Tokyonight", "#071417", "#0C2226", "#102E33", "#163C42",
     "#102E33", "#163C42", "#163C42", "#23525A", "#1B424A",
     "#E6FFF9", "#9FD4CB", "#6FA8A0",
     "#2DD4BF", "#0F766E", "#0B2E2A", "#115E59",
@@ -71,7 +71,7 @@ _DARK_TEAL = _mk(
     "#7EE787", "#FDE68A", "#FCA5A5", "#7FA8A0", "#22D3EE",
 )
 _DARK_VIOLET = _mk(
-    "Dark · Violet Storm", "#17102B", "#211840", "#2A2050", "#372B63",
+    "Dracula", "#17102B", "#211840", "#2A2050", "#372B63",
     "#2A2050", "#372B63", "#372B63", "#4C3F85", "#3A3170",
     "#F3EFFF", "#C4B5FD", "#9A8AC7",
     "#A78BFA", "#7C3AED", "#2E1E5C", "#4C1D95",
@@ -82,7 +82,7 @@ _DARK_VIOLET = _mk(
     "#86EFAC", "#FDE68A", "#FCA5A5", "#9A8AC7", "#60A5FA",
 )
 _DARK_ROSE = _mk(
-    "Dark · Rose Ember", "#1C0F14", "#2A1620", "#371D2A", "#4A2638",
+    "Rose Pine", "#1C0F14", "#2A1620", "#371D2A", "#4A2638",
     "#371D2A", "#4A2638", "#4A2638", "#6B354E", "#552A40",
     "#FFF1F2", "#F3B8C6", "#C48AA0",
     "#FB7185", "#BE123C", "#4A0E1E", "#881337",
@@ -93,7 +93,7 @@ _DARK_ROSE = _mk(
     "#7EE787", "#FDE68A", "#FF9F68", "#C48AA0", "#38BDF8",
 )
 _DARK_BLUE = _mk(
-    "Dark · Electric Blue", "#0D1526", "#141F38", "#1B2947", "#24365C",
+    "VS Code", "#0D1526", "#141F38", "#1B2947", "#24365C",
     "#1B2947", "#24365C", "#24365C", "#35507C", "#2A4066",
     "#EFF6FF", "#BFDBFE", "#93A8CC",
     "#60A5FA", "#2563EB", "#1E2A4A", "#1D4ED8",
@@ -104,7 +104,7 @@ _DARK_BLUE = _mk(
     "#9EE7A8", "#F4BC55", "#FFB86B", "#7F92B8", "#22D3EE",
 )
 _DARK_GREEN = _mk(
-    "Dark · Forest Mint", "#0B1710", "#12241A", "#183322", "#21452E",
+    "Everforest", "#0B1710", "#12241A", "#183322", "#21452E",
     "#183322", "#21452E", "#21452E", "#2F5C40", "#274C36",
     "#ECFDF5", "#A7D7B8", "#7FA98F",
     "#4ADE80", "#16A34A", "#0C2B1B", "#166534",
@@ -117,7 +117,7 @@ _DARK_GREEN = _mk(
 
 # -------------------------------------------------------------- LIGHT (6)
 _LT_GOLD = _mk(
-    "Light · Gold Paper", "#F7F3EA", "#EFE7D3", "#FFFFFF", "#F3EDDD",
+    "Alabaster", "#F7F3EA", "#EFE7D3", "#FFFFFF", "#F3EDDD",
     "#FFFFFF", "#F3EDDD", "#FFFFFF", "#D8C9A3", "#EADFC6",
     "#241B08", "#6B5B33", "#8A7A52",
     "#B78A12", "#8A6D1F", "#FEF3C7", "#F5C842",
@@ -128,7 +128,7 @@ _LT_GOLD = _mk(
     "#15803D", "#B45309", "#C2410C", "#8A7A52", "#0284C7",
 )
 _LT_TEAL = _mk(
-    "Light · Teal Mist", "#EFFAF8", "#DDF3EE", "#FFFFFF", "#E2F5F0",
+    "GitHub", "#EFFAF8", "#DDF3EE", "#FFFFFF", "#E2F5F0",
     "#FFFFFF", "#E2F5F0", "#FFFFFF", "#9FD4CB", "#C4EAE2",
     "#06302B", "#2F6B62", "#5C8A82",
     "#0F766E", "#115E59", "#CCFBF1", "#2DD4BF",
@@ -139,7 +139,7 @@ _LT_TEAL = _mk(
     "#15803D", "#B45309", "#C2410C", "#5C8A82", "#0284C7",
 )
 _LT_VIOLET = _mk(
-    "Light · Violet Cloud", "#F5F0FF", "#EADFFC", "#FFFFFF", "#F0E8FE",
+    "Catppuccin", "#F5F0FF", "#EADFFC", "#FFFFFF", "#F0E8FE",
     "#FFFFFF", "#F0E8FE", "#FFFFFF", "#C4B5FD", "#DDD0FA",
     "#2A1245", "#6D28D9", "#8B7BC7",
     "#7C3AED", "#5B21B6", "#EDE9FE", "#A78BFA",
@@ -150,7 +150,7 @@ _LT_VIOLET = _mk(
     "#15803D", "#B45309", "#C2410C", "#8B7BC7", "#7C3AED",
 )
 _LT_ROSE = _mk(
-    "Light · Rose Blush", "#FFF5F7", "#FFE3E9", "#FFFFFF", "#FFEDF1",
+    "Sakura", "#FFF5F7", "#FFE3E9", "#FFFFFF", "#FFEDF1",
     "#FFFFFF", "#FFEDF1", "#FFFFFF", "#F3B8C6", "#FBD3DC",
     "#4A0E24", "#9D2449", "#B87A8F",
     "#E11D48", "#9F1239", "#FFE4E6", "#FB7185",
@@ -161,7 +161,7 @@ _LT_ROSE = _mk(
     "#15803D", "#B45309", "#C2410C", "#B87A8F", "#E11D48",
 )
 _LT_BLUE = _mk(
-    "Light · Sky Day", "#EFF6FF", "#DBEAFE", "#FFFFFF", "#EAF3FF",
+    "Vercel", "#EFF6FF", "#DBEAFE", "#FFFFFF", "#EAF3FF",
     "#FFFFFF", "#EAF3FF", "#FFFFFF", "#93C5FD", "#BFDBFE",
     "#172554", "#1D4ED8", "#64748B",
     "#2563EB", "#1D4ED8", "#DBEAFE", "#60A5FA",
@@ -172,7 +172,7 @@ _LT_BLUE = _mk(
     "#15803D", "#B45309", "#C2410C", "#64748B", "#2563EB",
 )
 _LT_GREEN = _mk(
-    "Light · Mint Meadow", "#F0FDF4", "#DCFCE7", "#FFFFFF", "#E9FBEF",
+    "Flexoki", "#F0FDF4", "#DCFCE7", "#FFFFFF", "#E9FBEF",
     "#FFFFFF", "#E9FBEF", "#FFFFFF", "#86EFAC", "#BBF7D0",
     "#052E16", "#166534", "#5F8F6E",
     "#15803D", "#14532D", "#DCFCE7", "#4ADE80",

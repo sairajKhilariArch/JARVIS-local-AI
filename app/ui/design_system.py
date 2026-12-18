@@ -201,18 +201,18 @@ _FOCUS = "#38BDF8"
 # Registered track colours for every palette name. Light theme keeps a
 # visible grey track on white panels.
 _TRACKS = {
-    "Dark · Gold Navy": ("#3A465E", "#42536C", "#F5C842", "#FFFFFF", "#E6EDF5", "#38BDF8"),
-    "Dark · Teal Night": ("#1B424A", "#23525A", "#2DD4BF", "#FFFFFF", "#E6FFF9", "#22D3EE"),
-    "Dark · Violet Storm": ("#3A3170", "#4C3F85", "#A78BFA", "#FFFFFF", "#F3EFFF", "#60A5FA"),
-    "Dark · Rose Ember": ("#552A40", "#6B354E", "#FB7185", "#FFFFFF", "#FFF1F2", "#38BDF8"),
-    "Dark · Electric Blue": ("#24365C", "#35507C", "#60A5FA", "#FFFFFF", "#D7E6F5", "#22D3EE"),
-    "Dark · Forest Mint": ("#274C36", "#2F5C40", "#4ADE80", "#052E16", "#ECFDF5", "#2DD4BF"),
-    "Light · Gold Paper": ("#EADFC6", "#D8C9A3", "#B78A12", "#FFFFFF", "#FFFFFF", "#0284C7"),
-    "Light · Teal Mist": ("#C4EAE2", "#9FD4CB", "#0F766E", "#FFFFFF", "#FFFFFF", "#0284C7"),
-    "Light · Violet Cloud": ("#DDD0FA", "#C4B5FD", "#7C3AED", "#FFFFFF", "#FFFFFF", "#7C3AED"),
-    "Light · Rose Blush": ("#FBD3DC", "#F3B8C6", "#E11D48", "#FFFFFF", "#FFFFFF", "#E11D48"),
-    "Light · Sky Day": ("#BFDBFE", "#93C5FD", "#2563EB", "#FFFFFF", "#FFFFFF", "#2563EB"),
-    "Light · Mint Meadow": ("#BBF7D0", "#86EFAC", "#16A34A", "#FFFFFF", "#FFFFFF", "#16A34A"),
+    "OpenCode": ("#3A465E", "#42536C", "#F5C842", "#FFFFFF", "#E6EDF5", "#38BDF8"),
+    "Tokyonight": ("#1B424A", "#23525A", "#2DD4BF", "#FFFFFF", "#E6FFF9", "#22D3EE"),
+    "Dracula": ("#3A3170", "#4C3F85", "#A78BFA", "#FFFFFF", "#F3EFFF", "#60A5FA"),
+    "Rose Pine": ("#552A40", "#6B354E", "#FB7185", "#FFFFFF", "#FFF1F2", "#38BDF8"),
+    "VS Code": ("#24365C", "#35507C", "#60A5FA", "#FFFFFF", "#D7E6F5", "#22D3EE"),
+    "Everforest": ("#274C36", "#2F5C40", "#4ADE80", "#052E16", "#ECFDF5", "#2DD4BF"),
+    "Alabaster": ("#EADFC6", "#D8C9A3", "#B78A12", "#FFFFFF", "#FFFFFF", "#0284C7"),
+    "GitHub": ("#C4EAE2", "#9FD4CB", "#0F766E", "#FFFFFF", "#FFFFFF", "#0284C7"),
+    "Catppuccin": ("#DDD0FA", "#C4B5FD", "#7C3AED", "#FFFFFF", "#FFFFFF", "#7C3AED"),
+    "Sakura": ("#FBD3DC", "#F3B8C6", "#E11D48", "#FFFFFF", "#FFFFFF", "#E11D48"),
+    "Vercel": ("#BFDBFE", "#93C5FD", "#2563EB", "#FFFFFF", "#FFFFFF", "#2563EB"),
+    "Flexoki": ("#BBF7D0", "#86EFAC", "#16A34A", "#FFFFFF", "#FFFFFF", "#16A34A"),
 }
 
 
