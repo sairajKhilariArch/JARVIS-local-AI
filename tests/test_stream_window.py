@@ -3,6 +3,7 @@
 import os
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -68,10 +69,17 @@ class WindowStreamVoice:
 class StreamWindowTests(unittest.TestCase):
 
     def make_window(self, voice):
+        import tempfile
+
         from PySide6.QtWidgets import QApplication
+        from app.ui.prefs import Preferences
 
         app = QApplication.instance() or QApplication([])
-        window = QtJarvisWindow(voice=voice)
+        # A temp prefs file keeps the local user's saved language and
+        # settings from leaking into global Settings for later tests.
+        tmp = Path(tempfile.mkdtemp())
+        prefs = Preferences(path=tmp / "p.json")
+        window = QtJarvisWindow(voice=voice, prefs=prefs)
         window.hide()
         return app, window
 

@@ -320,7 +320,9 @@ class UiStreamTests(unittest.TestCase):
         app.processEvents()
         hud = win.hud
         # Send through the real worker path.
-        win._start_message("Show me streaming please", "text")
+        # No leading command verb ("show") so the request goes to the
+        # model streaming path, not the task controller.
+        win._start_message("Stream a progressive reply please", "text")
         seen_main = []
         seen_hud = []
         start = time.time()

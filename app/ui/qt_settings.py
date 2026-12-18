@@ -1999,7 +1999,11 @@ class QtSettingsDialog(QDialog):
         def worker():
             models, error = probe_lmstudio()
             if not self._closed:
-                self.models_ready.emit(models, error)
+                try:
+                    self.models_ready.emit(models, error)
+                except RuntimeError:
+                    # The dialog was deleted while the probe was running.
+                    pass
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -2043,7 +2047,13 @@ class QtSettingsDialog(QDialog):
             except Exception as problem:
                 error = str(problem)
 
-            self.mics_ready.emit(rows, error)
+            if self._closed:
+                return
+            try:
+                self.mics_ready.emit(rows, error)
+            except RuntimeError:
+                # The dialog was deleted while the query was running.
+                pass
 
         threading.Thread(target=worker, daemon=True).start()
 

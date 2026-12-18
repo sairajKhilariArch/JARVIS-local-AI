@@ -962,6 +962,9 @@ class QtJarvisWindow(QMainWindow):
         voice_listener=None,
     ):
         super().__init__()
+        # Release the C++ window (and its child widgets) on close so a
+        # closed window does not stay alive in the process.
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
 
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
@@ -1514,7 +1517,7 @@ class QtJarvisWindow(QMainWindow):
         header_layout.setContentsMargins(18, 12, 18, 12)
         header_layout.setSpacing(8)
 
-        menu = QPushButton()
+        menu = QPushButton(self)
         menu.setObjectName("iconButton")
         menu.setFixedSize(34, 34)
         menu.setToolTip("Expand or collapse sidebar")
@@ -1554,7 +1557,7 @@ class QtJarvisWindow(QMainWindow):
         # (tabs, LIVE DATA facts, RUN LOG) as a centre page.
         self.details_workspace_btn = Button(
             "Details", kind="tertiary", icon_name="activity",
-            colors=self.colors,
+            colors=self.colors, parent=self,
         )
         self.details_workspace_btn.setObjectName("workspaceButton")
         self.details_workspace_btn.setIconSize(QSize(16, 16))
@@ -1596,7 +1599,7 @@ class QtJarvisWindow(QMainWindow):
         header_layout.addWidget(self.status_pill)
 
         # The word "Activity" is the button. No separate switch.
-        self.activity_toggle = QPushButton("Activity")
+        self.activity_toggle = QPushButton("Activity", self)
         self.activity_toggle.setObjectName("activityButton")
         self.activity_toggle.setCheckable(True)
         self.activity_toggle.setFixedSize(76, 28)
@@ -1612,7 +1615,7 @@ class QtJarvisWindow(QMainWindow):
         # Moved into the View menu at the top right.
         self.activity_toggle.setVisible(False)
 
-        self.hud_button = QPushButton("HUD")
+        self.hud_button = QPushButton("HUD", self)
         self.hud_button.setObjectName("activityButton")
         self.hud_button.setFixedSize(54, 28)
         self.hud_button.setCursor(Qt.PointingHandCursor)
@@ -1623,7 +1626,7 @@ class QtJarvisWindow(QMainWindow):
         # Moved into the View menu at the top right.
         self.hud_button.setVisible(False)
 
-        settings_button = QPushButton()
+        settings_button = QPushButton(self)
         settings_button.setObjectName("iconButton")
         settings_button.setFixedSize(34, 34)
         settings_button.setIcon(ds_icon("settings", self.colors, 19))
@@ -2387,7 +2390,14 @@ class QtJarvisWindow(QMainWindow):
         ok = self.chat_view.scroll_to_message(index)
         if ok:
             # Scroll settles in steps; keep the ring on this block.
-            QTimer.singleShot(120, lambda: spine.set_active(index) if spine else None)
+            # The spine check makes the delayed call safe after close.
+            def mark_active():
+                try:
+                    if spine is not None:
+                        spine.set_active(index)
+                except RuntimeError:
+                    pass
+            QTimer.singleShot(120, mark_active)
         return ok
 
     def _sync_conversation_spine(self):
@@ -6727,6 +6737,7 @@ class QtJarvisWindow(QMainWindow):
         if not self.prefs.get("hud_enabled", True):
             if getattr(self, "hud", None) is not None:
                 self.hud.shutdown()
+                self.hud.deleteLater()
                 self.hud = None
             self._unregister_hud_hotkey()
             return
@@ -6805,6 +6816,7 @@ class QtJarvisWindow(QMainWindow):
         if not self.prefs.get("hud_enabled", True):
             if getattr(self, "hud", None) is not None:
                 self.hud.shutdown()
+                self.hud.deleteLater()
                 self.hud = None
             self._unregister_hud_hotkey()
             return
@@ -6870,6 +6882,7 @@ class QtJarvisWindow(QMainWindow):
         if getattr(self, "hud", None) is not None:
             try:
                 self.hud.shutdown()
+                self.hud.deleteLater()
             except Exception:
                 pass
 
