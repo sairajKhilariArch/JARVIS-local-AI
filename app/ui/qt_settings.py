@@ -530,9 +530,9 @@ class QtSettingsDialog(QDialog):
 
         # Two colour lists: dark colours and light colours. 6 in each.
         # Old saved keys (dark, cyan, blue, light) still work.
-        current = self.app.prefs.get("theme", "studio")
+        current = self.app.prefs.get("theme", "OpenCode")
         if current not in qt_theme.PALETTES:
-            current = "studio"
+            current = "OpenCode"
 
         self._dark_theme_keys = list(qt_theme.DARK_THEMES)
         self._light_theme_keys = list(qt_theme.LIGHT_THEMES)
@@ -1701,9 +1701,9 @@ class QtSettingsDialog(QDialog):
         prefs = self.app.prefs
 
         if key == "general":
-            current = prefs.get("theme", "studio")
+            current = prefs.get("theme", "OpenCode")
             if current not in qt_theme.PALETTES:
-                current = "studio"
+                current = "OpenCode"
             if hasattr(self, "_dark_theme_keys") and hasattr(self, "theme_dark_box"):
                 if current in self._dark_theme_keys:
                     self._set_box_index(

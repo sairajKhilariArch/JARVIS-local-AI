@@ -184,6 +184,7 @@ _LT_GREEN = _mk(
 )
 
 PALETTES = {
+    "OpenCode": _DARK_GOLD,
     "studio": _DARK_GOLD,
     "dark": _DARK_GOLD,
     "dark_teal": _DARK_TEAL,

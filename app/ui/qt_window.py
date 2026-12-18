@@ -1098,9 +1098,9 @@ class QtJarvisWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
 
-        _theme = self.prefs.get("theme", "studio")
+        _theme = self.prefs.get("theme", "OpenCode")
         if _theme not in qt_theme.PALETTES:
-            _theme = "studio"
+            _theme = "OpenCode"
             self.prefs.set("theme", _theme, save=False)
         self.colors = qt_theme.palette(_theme)
         self.fonts = qt_theme.fonts()

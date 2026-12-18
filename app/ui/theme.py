@@ -10,7 +10,7 @@ from tkinter import font as tkfont
 
 
 PALETTES = {
-    "studio": {
+    "OpenCode": {
         "name": "Studio dark",
         "background": "#24232b",
         "sidebar": "#302e38",
