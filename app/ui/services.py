@@ -189,6 +189,64 @@ class DesktopService:
         return self.clear(self.current_id)
 
     # ------------------------------------------------------------------
+    # message editing
+    # ------------------------------------------------------------------
+
+    def _rebuild_history(self):
+        """Reset the assistant and replay the stored messages again."""
+
+        row = self.store.get(self.current_id)
+        messages = row["messages"] if row else []
+
+        with self._lock:
+            self.assistant.reset()
+
+            history = [
+                message for message in messages
+                if message.get("role") in ("user", "assistant")
+            ][-HISTORY_LIMIT:]
+
+            for message in history:
+                self.assistant.conversation.append({
+                    "role": message["role"],
+                    "content": str(message.get("text", "")),
+                })
+
+    def delete_message(self, index):
+        """Delete one message from the open conversation."""
+
+        if self._busy or self.current_id is None:
+            return False
+
+        removed = self.store.delete_message(self.current_id, index)
+
+        if removed:
+            self._rebuild_history()
+
+        return removed
+
+    def truncate_messages(self, index):
+        """Remove a message and every later message from the conversation."""
+
+        if self._busy or self.current_id is None:
+            return False
+
+        removed = self.store.truncate_messages(self.current_id, index)
+
+        if removed:
+            self._rebuild_history()
+
+        return removed
+
+    def set_feedback(self, index, value):
+        """Save thumbs up/down feedback on an assistant reply."""
+
+        if self.current_id is None:
+            return False
+
+        return self.store.set_feedback(self.current_id, index, value)
+
+    # ------------------------------------------------------------------
     # messages
     # ------------------------------------------------------------------
 

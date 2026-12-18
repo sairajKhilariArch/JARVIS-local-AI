@@ -280,3 +280,105 @@ class ConversationStore:
                     return True
 
         return False
+
+    def delete_message(self, conversation_id, index):
+        """Remove one stored message by its position."""
+
+        with self._lock:
+            row = self.get(conversation_id)
+
+            if row is None:
+                return False
+
+            messages = row["messages"]
+
+            if not isinstance(index, int) or not (0 <= index < len(messages)):
+                return False
+
+            del messages[index]
+            row["updated"] = _now()
+            self.save()
+
+        return True
+
+    def truncate_messages(self, conversation_id, index):
+        """Keep messages before index; remove index and all later ones."""
+
+        with self._lock:
+            row = self.get(conversation_id)
+
+            if row is None:
+                return False
+
+            messages = row["messages"]
+
+            if not isinstance(index, int) or not (0 <= index < len(messages)):
+                return False
+
+            del messages[index:]
+            row["updated"] = _now()
+            self.save()
+
+        return True
+
+    def edit_message(self, conversation_id, index, text):
+        """Change the text of one user message."""
+
+        cleaned = " ".join(str(text or "").split())
+
+        if not cleaned:
+            return False
+
+        with self._lock:
+            row = self.get(conversation_id)
+
+            if row is None:
+                return False
+
+            messages = row["messages"]
+
+            if not isinstance(index, int) or not (0 <= index < len(messages)):
+                return False
+
+            message = messages[index]
+
+            if message.get("role") != "user":
+                return False
+
+            message["text"] = cleaned
+            message["edited"] = True
+            row["updated"] = _now()
+            self.save()
+
+        return True
+
+    def set_feedback(self, conversation_id, index, value):
+        """Store 'up', 'down' or None as feedback on an assistant reply."""
+
+        if value not in ("up", "down", None):
+            return False
+
+        with self._lock:
+            row = self.get(conversation_id)
+
+            if row is None:
+                return False
+
+            messages = row["messages"]
+
+            if not isinstance(index, int) or not (0 <= index < len(messages)):
+                return False
+
+            message = messages[index]
+
+            if message.get("role") != "assistant":
+                return False
+
+            if value is None:
+                message.pop("feedback", None)
+            else:
+                message["feedback"] = value
+
+            self.save()
+
+        return True
