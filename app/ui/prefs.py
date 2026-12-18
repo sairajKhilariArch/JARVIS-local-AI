@@ -27,6 +27,7 @@ DEFAULTS = {
     "workspace_mode": "Chat",
     "nav_section": "chat",
     "context_tab": "task",
+    "code_root": None,
     "prompt_mode": "Build",
     "workspace_page": "Chat",
     "onboard_message": False,

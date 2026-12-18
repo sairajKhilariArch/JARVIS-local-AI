@@ -1065,6 +1065,72 @@ def _escape(text):
     return escape(str(text), quote=True)
 
 
+class _ContextBarWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.segments = []
+        self.total = 1
+        self.setMinimumHeight(18)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_segments(self, segments, total):
+        self.segments = segments or []
+        self.total = max(1, total or 1)
+        self.update()
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QPainter, QColor
+        painter = QPainter(self)
+        rect = self.rect().adjusted(0, 2, 0, -2)
+        if rect.height() <= 0:
+            painter.end()
+            return
+        if not self.segments:
+            painter.fillRect(rect, QColor("#2a2a2a"))
+            painter.end()
+            return
+        x = rect.left()
+        w = rect.width()
+        for _label, value, color in self.segments:
+            seg_w = int(w * (value / self.total))
+            if seg_w < 1 and value > 0:
+                seg_w = 1
+            painter.fillRect(x, rect.top(), seg_w, rect.height(), color)
+            x += seg_w
+        if x < rect.right():
+            painter.fillRect(x, rect.top(), rect.right() - x, rect.height(), QColor("#2a2a2a"))
+        painter.end()
+
+
+class _ContextGrowthWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.values = []
+        self.setMinimumHeight(60)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_values(self, values):
+        self.values = values or []
+        self.update()
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QPainter, QColor
+        painter = QPainter(self)
+        rect = self.rect().adjusted(4, 4, -4, -4)
+        if rect.height() <= 0 or not self.values:
+            painter.end()
+            return
+        maxv = max(self.values) if self.values else 1
+        maxv = max(1, maxv)
+        n = len(self.values)
+        bar_w = max(2, rect.width() // max(1, n))
+        for i, v in enumerate(self.values):
+            h = int(rect.height() * (v / maxv))
+            x = rect.left() + i * bar_w
+            painter.fillRect(x, rect.bottom() - h, max(1, bar_w - 1), h, QColor("#5b8def"))
+        painter.end()
+
+
 class QtJarvisWindow(QMainWindow):
     """The main PySide6 window."""
 
@@ -1097,6 +1163,15 @@ class QtJarvisWindow(QMainWindow):
 
         self.prefs = prefs if prefs is not None else Preferences()
         self._apply_startup_settings()
+
+        saved_root = self.prefs.get("code_root")
+        if isinstance(saved_root, str) and saved_root.strip():
+            try:
+                self._code_root = Path(saved_root)
+            except Exception:
+                self._code_root = PROJECT_ROOT
+        else:
+            self._code_root = PROJECT_ROOT
 
         _theme = self.prefs.get("theme", "OpenCode")
         if _theme not in qt_theme.PALETTES:
@@ -1502,13 +1577,14 @@ class QtJarvisWindow(QMainWindow):
         new_folder_btn.setFixedSize(30, 30)
         new_folder_btn.clicked.connect(self._code_new_folder)
         actions.addWidget(new_folder_btn)
-        refresh_btn = Button("", kind="tertiary", icon_name="refresh", colors=self.colors, tool_tip="Refresh files")
-        refresh_btn.setObjectName("iconButton")
-        refresh_btn.setFixedSize(30, 30)
-        refresh_btn.clicked.connect(self._refresh_file_tree)
-        actions.addWidget(refresh_btn)
+        change_folder_btn = Button("", kind="tertiary", icon_name="search", colors=self.colors, tool_tip="Change folder to work on")
+        change_folder_btn.setObjectName("iconButton")
+        change_folder_btn.setFixedSize(30, 30)
+        change_folder_btn.clicked.connect(self._change_code_root)
+        actions.addWidget(change_folder_btn)
+        self.sidebar_change_folder_btn = change_folder_btn
         actions.addStretch(1)
-        self.sidebar_code_actions = (new_file_btn, new_folder_btn, refresh_btn)
+        self.sidebar_code_actions = (new_file_btn, new_folder_btn, change_folder_btn)
         code_layout.addLayout(actions)
 
         # File tree lives inside Code Studio now (VS Code style).
@@ -5233,6 +5309,10 @@ class QtJarvisWindow(QMainWindow):
         self.code_refresh_btn.setVisible(False)
         self.code_refresh_btn.clicked.connect(self._refresh_file_tree)
         head_layout.addWidget(self.code_refresh_btn)
+
+        self.code_change_folder_btn = Button("Change folder", icon_name="folder", colors=self.colors)
+        self.code_change_folder_btn.setVisible(False)
+        head_layout.addWidget(self.code_change_folder_btn)
         head_layout.addStretch(1)
         root.addWidget(head)
 
@@ -5576,6 +5656,9 @@ class QtJarvisWindow(QMainWindow):
     # ---------- file tree ----------
 
     def _project_root(self):
+        root = getattr(self, "_code_root", None)
+        if isinstance(root, Path) and str(root).strip():
+            return root
         return PROJECT_ROOT
 
     SKIP_TREE_DIRS = {
@@ -5583,6 +5666,30 @@ class QtJarvisWindow(QMainWindow):
         ".jarvis_backups", ".cloud-attachments", ".freebuff",
         "voice_notes", ".pytest_cache", ".mypy_cache", "dist", "build",
     }
+
+    def _change_code_root(self):
+        from PySide6.QtWidgets import QFileDialog
+        start = str(self._project_root())
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Choose folder to work on", start
+        )
+        if not chosen:
+            return
+        path = Path(chosen)
+        if not path.is_dir():
+            return
+        self._code_root = path
+        try:
+            self.prefs.set("code_root", str(path))
+        except Exception:
+            pass
+        if hasattr(self, "code_project_label"):
+            self.code_project_label.setText(f"Project: {path.name or path}")
+            self.code_project_label.setVisible(True)
+        if hasattr(self, "sidebar_project_label"):
+            self.sidebar_project_label.setText(path.name or str(path))
+            self.sidebar_project_label.setToolTip(str(path))
+        self._refresh_file_tree()
 
     def _refresh_file_tree(self):
         if not hasattr(self, "file_tree"):
@@ -6698,6 +6805,9 @@ class QtJarvisWindow(QMainWindow):
             body_label.setWordWrap(True)
             body_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
             page_layout.addWidget(body_label)
+            if key == "context":
+                # Rich OpenCode-style context panel.
+                self._build_context_rich_panel(page_layout)
             page_layout.addStretch(1)
             tabs.addTab(page_widget, label)
             self._context_tabs[key] = page_widget
@@ -6714,6 +6824,58 @@ class QtJarvisWindow(QMainWindow):
         if saved in self._context_tabs:
             tabs.setCurrentWidget(self._context_tabs[saved])
         self._context_tab_key = saved if saved in self._context_tabs else "task"
+
+    def _build_context_rich_panel(self, page_layout):
+        """OpenCode-style context panel: map bar, growth chart, ledger, raw list."""
+        from PySide6.QtWidgets import QScrollArea
+
+        self.context_map = _ContextBarWidget(self)
+        page_layout.addWidget(self.context_map)
+
+        self.context_map_legend = QLabel("")
+        self.context_map_legend.setFont(self.fonts["small"])
+        self.context_map_legend.setWordWrap(True)
+        page_layout.addWidget(self.context_map_legend)
+
+        growth_label = QLabel("Growth (estimated tokens per message)")
+        growth_label.setFont(self.fonts["small"])
+        page_layout.addWidget(growth_label)
+        self.context_growth = _ContextGrowthWidget(self)
+        page_layout.addWidget(self.context_growth)
+
+        self.context_ledger = QLabel("")
+        self.context_ledger.setFont(self.fonts["small"])
+        self.context_ledger.setWordWrap(True)
+        self.context_ledger.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        page_layout.addWidget(self.context_ledger)
+
+        raw_label = QLabel("Raw messages")
+        raw_label.setFont(self.fonts["small"])
+        page_layout.addWidget(raw_label)
+        self.context_raw = QTextEdit()
+        self.context_raw.setReadOnly(True)
+        self.context_raw.setFont(self.fonts["small"])
+        self.context_raw.setMinimumHeight(120)
+        page_layout.addWidget(self.context_raw)
+
+        self.context_export_btn = QPushButton("Export context JSON")
+        self.context_export_btn.clicked.connect(self._export_context_json)
+        page_layout.addWidget(self.context_export_btn)
+
+    def _export_context_json(self):
+        try:
+            import json as _json
+            from PySide6.QtWidgets import QFileDialog
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Export context", "context.json", "JSON (*.json)"
+            )
+            if not path:
+                return
+            data = getattr(self, "_context_data", {}) or {}
+            with open(path, "w", encoding="utf-8") as f:
+                _json.dump(data, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
 
     def _context_tab_selected(self, index):
         widget = self.context_tabs_widget.widget(index)
@@ -6807,18 +6969,95 @@ class QtJarvisWindow(QMainWindow):
     def _refresh_context_tab(self):
         row = self.service.current() if hasattr(self, "service") else None
         title = str(row.get("title", "New conversation")) if row else "—"
-        count = len(row.get("messages", [])) if row else 0
+        messages = row.get("messages", []) if row else []
+        count = len(messages)
         code_files = ", ".join(
             Path(p).name for p in (self._code_open[-3:] if hasattr(self, "_code_open") else [])
         ) or "none open"
+
+        # Estimate tokens per category (1 token ~ 4 chars).
+        def est(text):
+            return max(1, len(str(text or "")) // 4)
+
+        try:
+            from language.prompts import system_prompt
+            sys_prompt = system_prompt(getattr(self, "_reply_language", "en") or "en")
+        except Exception:
+            sys_prompt = ""
+        sys_tokens = est(sys_prompt)
+
+        user_tokens = 0
+        assistant_tokens = 0
+        tool_tokens = 0
+        growth = []
+        raw_lines = []
+        cumulative = sys_tokens
+        for m in messages:
+            role = str(m.get("role", ""))
+            text = str(m.get("text", ""))
+            t = est(text)
+            if role == "user":
+                user_tokens += t
+            elif role == "assistant":
+                assistant_tokens += t
+            elif role == "tool":
+                tool_tokens += t
+            cumulative += t
+            growth.append(cumulative)
+            raw_lines.append(f"[{role}] {text[:200]}")
+
+        total = sys_tokens + user_tokens + assistant_tokens + tool_tokens
+        limit = int(getattr(Settings, "LLM_MAX_TOKENS", 0) or 0)
+        if limit <= 0:
+            limit = 8192
+        usage_pct = min(100, int(100 * total / max(1, limit)))
+
+        categories = [
+            ("System prompt", sys_tokens, QColor("#F5C842")),
+            ("User messages", user_tokens, QColor("#5b8def")),
+            ("Assistant replies", assistant_tokens, QColor("#7ec699")),
+            ("Tool results", tool_tokens, QColor("#c586c0")),
+        ]
+        # filter zeros
+        categories = [c for c in categories if c[1] > 0]
+
+        self._context_data = {
+            "title": title,
+            "messages": count,
+            "project": self._project_root(),
+            "open_code_files": code_files,
+            "limit": limit,
+            "total_estimated_tokens": total,
+            "usage_percent": usage_pct,
+            "categories": [(c[0], c[1]) for c in categories],
+            "growth": growth,
+        }
+
         text = (
             f"Conversation: {title}\n"
             f"Messages stored: {count}\n"
             f"Project: {self._project_root()}\n"
             f"Open code files: {code_files}\n\n"
+            f"Estimated context: {total} / {limit} tokens ({usage_pct}%).\n"
             "Files attached as context appear in the next message text."
         )
         self.context_context_detail.setText(text)
+
+        # Update rich widgets if present.
+        try:
+            self.context_map.set_segments(categories, total if total > 0 else 1)
+            legend_parts = [f"{name}: ~{tok}" for name, tok, _ in categories]
+            self.context_map_legend.setText("  ".join(legend_parts))
+            self.context_growth.set_values(growth[-40:] if growth else [])
+            ledger_lines = ["Ledger (estimated tokens):"]
+            for name, tok, _ in categories:
+                bar = "#" * max(1, min(40, tok // max(1, total // 40)))
+                ledger_lines.append(f"{name:22s} {tok:6d}  {bar}")
+            ledger_lines.append(f"{'Total':22s} {total:6d}")
+            self.context_ledger.setText("\n".join(ledger_lines))
+            self.context_raw.setPlainText("\n".join(raw_lines))
+        except Exception:
+            pass
 
     def _refresh_changes_tab(self):
         code, output = self._git_run(["status", "--short"])
