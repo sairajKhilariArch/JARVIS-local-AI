@@ -18,6 +18,26 @@ import threading
 import time
 from pathlib import Path
 
+
+def format_message_time(value):
+    """Local HH:MM for a message time stamp, or empty when not valid."""
+
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        return ""
+
+    if stamp <= 0:
+        return ""
+
+    from datetime import datetime
+
+    try:
+        return datetime.fromtimestamp(stamp).strftime("%H:%M")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
@@ -598,6 +618,7 @@ class ChatView(QScrollArea):
         self._live_label = None
         self._live_row = None
         self._on_scroll_callback = None
+        self._action_handler = None
         self.verticalScrollBar().valueChanged.connect(self._on_scroll_value)
 
     def _on_scroll_value(self, _value):
@@ -606,6 +627,21 @@ class ChatView(QScrollArea):
 
     def set_on_scroll(self, callback):
         self._on_scroll_callback = callback
+
+    def set_action_handler(self, handler):
+        """The window handles Edit, Delete, Regenerate and feedback."""
+
+        self._action_handler = handler
+
+    def _fire_action(self, action, index, role, text, source):
+        if self._action_handler is None:
+            return
+
+        self._action_handler(
+            action,
+            index,
+            {"role": role, "text": text, "source": source},
+        )
 
     # ------------------------------------------------------------------
     # Phase 6 live streaming bubble (one bubble, updated in place)
@@ -669,7 +705,9 @@ class ChatView(QScrollArea):
             widget.setParent(None)
             widget.deleteLater()
         if final_text is not None and str(final_text).strip():
-            self.add_assistant(str(final_text))
+            self.add_assistant(
+                str(final_text), stamp=format_message_time(time.time())
+            )
             return True
         return False
 
@@ -705,6 +743,11 @@ class ChatView(QScrollArea):
         align_right=False,
         raw_text=None,
         copyable=False,
+        stamp=None,
+        index=None,
+        role=None,
+        source="text",
+        feedback=None,
     ):
         row = QWidget()
         row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
@@ -733,6 +776,14 @@ class ChatView(QScrollArea):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(6)
         header_layout.addWidget(name_label)
+
+        if stamp:
+            time_label = QLabel(str(stamp))
+            time_label.setObjectName("messageTime")
+            time_label.setFont(self.fonts["tiny"])
+            time_label.setStyleSheet(f"color:{self.colors['subtle']};")
+            header_layout.addWidget(time_label)
+
         header_layout.addStretch(1)
 
         if copyable:
@@ -744,6 +795,38 @@ class ChatView(QScrollArea):
                 lambda: QApplication.clipboard().setText(str(raw_text or ""))
             )
             header_layout.addWidget(copy_button)
+
+        if self._action_handler is not None and role in ("user", "assistant"):
+            def add_action(label, tooltip, action, active=False):
+                button = QPushButton(label)
+                button.setObjectName("copyButton")
+                button.setFixedHeight(20)
+                button.setToolTip(tooltip)
+                if active:
+                    button.setStyleSheet(
+                        f"color:{self.colors.get('accent', '#fff')};"
+                    )
+                button.clicked.connect(
+                    lambda _checked=False, a=action: self._fire_action(
+                        a, index, role, str(raw_text or ""), source
+                    )
+                )
+                header_layout.addWidget(button)
+
+            if role == "user":
+                add_action("Edit", "Change this message and send it again", "edit")
+                add_action("Delete", "Remove this message", "delete")
+            else:
+                add_action("Regenerate", "Ask JARVIS to answer again", "regenerate")
+                add_action(
+                    "Like", "Mark this reply as helpful", "feedback_up",
+                    active=feedback == "up",
+                )
+                add_action(
+                    "Dislike", "Mark this reply as not helpful", "feedback_down",
+                    active=feedback == "down",
+                )
+                add_action("Delete", "Remove this reply", "delete")
 
         text_label = QLabel(html_text)
         text_label.setTextFormat(Qt.RichText)
@@ -764,7 +847,7 @@ class ChatView(QScrollArea):
         self._message_widgets.append(row)
         return row
 
-    def add_user(self, text, source="text"):
+    def add_user(self, text, source="text", stamp=None, index=None):
         self._end_run()
         name = "YOU  ·  VOICE" if source == "voice" else "YOU"
         return self._bubble(
@@ -773,9 +856,15 @@ class ChatView(QScrollArea):
             text,
             "bubbleUser",
             align_right=True,
+            raw_text=text,
+            copyable=True,
+            stamp=stamp,
+            index=index,
+            role="user",
+            source=source,
         )
 
-    def add_assistant(self, text):
+    def add_assistant(self, text, stamp=None, index=None, feedback=None):
         self._end_run()
         html_text = qt_render.render_markdown(
             text,
@@ -791,9 +880,13 @@ class ChatView(QScrollArea):
             align_right=False,
             raw_text=text,
             copyable=True,
+            stamp=stamp,
+            index=index,
+            role="assistant",
+            feedback=feedback,
         )
 
-    def add_error(self, text):
+    def add_error(self, text, stamp=None):
         self._end_run()
         return self._bubble(
             "JARVIS  ·  PROBLEM",
@@ -801,6 +894,7 @@ class ChatView(QScrollArea):
             str(text).strip(),
             "bubbleError",
             align_right=False,
+            stamp=stamp,
         )
 
     def add_tool(self, tool, status, message):
@@ -1697,6 +1791,7 @@ class QtJarvisWindow(QMainWindow):
         self._chat_layout = chat_layout
 
         self.chat_view = ChatView(content, colors, fonts)
+        self.chat_view.set_action_handler(self._message_action)
         self.chat_view.set_on_scroll(self._sync_spine_active)
         chat_layout.addWidget(self.chat_view, 1)
 
@@ -2309,8 +2404,8 @@ class QtJarvisWindow(QMainWindow):
 
         if row is not None:
             self.title_var.setText(str(row.get("title", "New conversation")))
-            for message in row.get("messages", []):
-                self._render_stored(message)
+            for index, message in enumerate(row.get("messages", [])):
+                self._render_stored(message, index)
 
         self._sync_empty_state()
         self._refresh_details()
@@ -2319,17 +2414,21 @@ class QtJarvisWindow(QMainWindow):
         # Open each conversation at its last message, not the first.
         self.chat_view.scroll_to_bottom()
 
-    def _render_stored(self, message):
+    def _render_stored(self, message, index=None):
         role = message.get("role")
         text = str(message.get("text", ""))
         source = message.get("source", "text")
+        stamp = format_message_time(message.get("time"))
 
         if role == "user":
-            self.chat_view.add_user(text, source)
+            self.chat_view.add_user(text, source, stamp=stamp, index=index)
         elif role == "assistant":
-            self.chat_view.add_assistant(text)
+            self.chat_view.add_assistant(
+                text, stamp=stamp, index=index,
+                feedback=message.get("feedback"),
+            )
         elif role == "error":
-            self.chat_view.add_error(text)
+            self.chat_view.add_error(text, stamp=stamp)
         elif role == "tool":
             self._render_tool_json(text)
         elif text.strip():
@@ -2352,7 +2451,9 @@ class QtJarvisWindow(QMainWindow):
 
     def _show_user(self, text, source="text"):
         self._sync_empty_state()
-        self.chat_view.add_user(text, source)
+        self.chat_view.add_user(
+            text, source, stamp=format_message_time(time.time())
+        )
         self.chat_view.scroll_to_bottom()
         # The worker stores the message just after this call.
         QTimer.singleShot(200, self._sync_conversation_spine)
@@ -2363,15 +2464,151 @@ class QtJarvisWindow(QMainWindow):
         if getattr(self.chat_view, "_live_label", None) is not None:
             shown = self.chat_view.finish_live(text)
         if not shown:
-            self.chat_view.add_assistant(text)
+            self.chat_view.add_assistant(
+                text, stamp=format_message_time(time.time())
+            )
         self.chat_view.scroll_to_bottom()
         self._sync_conversation_spine()
 
     def _show_error(self, text):
         self._sync_empty_state()
-        self.chat_view.add_error(text)
+        self.chat_view.add_error(
+            text, stamp=format_message_time(time.time())
+        )
         self.chat_view.scroll_to_bottom()
         self._sync_conversation_spine()
+
+    # ------------------------------------------------------------------
+    # message actions
+    # ------------------------------------------------------------------
+
+    def _find_message_index(self, role, text):
+        """Find a stored message for a live bubble (no index yet)."""
+
+        messages = self.service.messages()
+        wanted = str(text if text is not None else "")
+
+        for index in range(len(messages) - 1, -1, -1):
+            message = messages[index]
+            if (
+                message.get("role") == role
+                and str(message.get("text", "")) == wanted
+            ):
+                return index
+
+        return None
+
+    def _message_action(self, action, index, message):
+        if getattr(self, "busy", False):
+            self._set_activity("Please wait for the current answer")
+            return
+
+        if index is None:
+            index = self._find_message_index(
+                message.get("role"), message.get("text")
+            )
+
+        if index is None:
+            return
+
+        if action == "edit":
+            self._edit_message(index)
+        elif action == "regenerate":
+            self._regenerate_message(index)
+        elif action == "delete":
+            self._delete_message(index)
+        elif action == "feedback_up":
+            self._message_feedback(index, "up")
+        elif action == "feedback_down":
+            self._message_feedback(index, "down")
+
+    def _edit_message(self, index):
+        messages = self.service.messages()
+
+        if not (0 <= index < len(messages)):
+            return
+
+        message = messages[index]
+
+        if message.get("role") != "user":
+            return
+
+        text, accepted = QInputDialog.getText(
+            self,
+            "Edit message",
+            "Change your message, then send it again:",
+            text=str(message.get("text", "")),
+        )
+
+        if not accepted:
+            return
+
+        cleaned = " ".join(str(text or "").split())
+
+        if not cleaned:
+            return
+
+        source = str(message.get("source") or "text")
+
+        if source not in ("text", "voice"):
+            source = "text"
+
+        if not self.service.truncate_messages(index):
+            return
+
+        self._render_current()
+        self._start_message(cleaned, source)
+
+    def _regenerate_message(self, index):
+        messages = self.service.messages()
+
+        if not (0 <= index < len(messages)):
+            return
+
+        if messages[index].get("role") != "assistant":
+            return
+
+        user_index = None
+
+        for position in range(index - 1, -1, -1):
+            if messages[position].get("role") == "user":
+                user_index = position
+                break
+
+        if user_index is None:
+            return
+
+        text = str(messages[user_index].get("text", ""))
+
+        if not text.strip():
+            return
+
+        source = str(messages[user_index].get("source") or "text")
+
+        if source not in ("text", "voice"):
+            source = "text"
+
+        if not self.service.truncate_messages(user_index):
+            return
+
+        self._render_current()
+        self._start_message(text, source)
+
+    def _delete_message(self, index):
+        if self.service.delete_message(index):
+            self._render_current()
+
+    def _message_feedback(self, index, value):
+        messages = self.service.messages()
+
+        if not (0 <= index < len(messages)):
+            return
+
+        current = messages[index].get("feedback")
+        self.service.set_feedback(
+            index, None if current == value else value
+        )
+        self._render_current()
 
     def _show_tool_line(self, tool, status, message):
         self.chat_view.add_tool(tool, status, message)

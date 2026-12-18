@@ -2081,8 +2081,16 @@ Reused, not replaced: `DesktopService`, `ConversationStore`, LM Studio probe
 (`probe_lmstudio`), Whisper/Piper voice services, tool audit records, and the
 existing Settings dialog pages.
 
-Known missing backend features (marked missing, not faked): token streaming,
-message edit/delete/regenerate/feedback controls in chat bubbles, per-message
-timestamps in the UI, image/document understanding beyond text attachment,
-queue drag reorder, full git history/branch UI, and multi-agent execution.
+**Chat bubbles** show a local time stamp (`HH:MM`) and have real message
+actions. Every bubble has Copy. Your messages have Edit and Delete. JARVIS
+replies have Regenerate, Like, Dislike and Delete. Edit opens the text, then
+sends the changed message again from that point. Regenerate removes the reply
+and later turns, then asks the same question again. Delete removes the message
+and reloads the assistant history from the saved messages. Like and Dislike
+save feedback on the reply and toggle off on a second click. The HUD message
+view also shows the time stamp.
+
+Known missing backend features (marked missing, not faked): image/document
+understanding beyond text attachment, queue drag reorder, full git history/
+branch UI, and multi-agent execution.
 

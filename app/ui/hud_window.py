@@ -1824,28 +1824,46 @@ class JarvisHud(QWidget):
                 str(raw or ""), self.colors, family, code_family
             )
 
+        def time_text(value):
+            try:
+                stamp = float(value)
+            except (TypeError, ValueError):
+                return ""
+            if stamp <= 0:
+                return ""
+            from datetime import datetime
+            try:
+                return datetime.fromtimestamp(stamp).strftime("%H:%M")
+            except (OverflowError, OSError, ValueError):
+                return ""
+
         parts = []
         for message in messages or []:
             role = message.get("role")
             text = str(message.get("text", "")).strip()
             if not text:
                 continue
+            stamp = time_text(message.get("time"))
             if role == "user":
                 name = "YOU · VOICE" if message.get("source") == "voice" else "YOU"
+                if stamp:
+                    name = f"{name} · {stamp}"
                 parts.append(
                     f"<div><b style='color:{self.colors.get('accent', '#fff')}'>{_escape(name)}</b><br>{_escape(text)}</div>"
                 )
             elif role == "assistant":
                 if live_text and text == live_text.strip():
                     continue
+                name = f"JARVIS · {stamp}" if stamp else "JARVIS"
                 name_html = (
                     f"<b style='color:{self.colors.get('success', '#fff')}'>"
-                    "JARVIS</b>"
+                    f"{_escape(name)}</b>"
                 )
                 parts.append(f"<div>{name_html}{assistant_html(text)}</div>")
             elif role == "error":
+                name = f"PROBLEM · {stamp}" if stamp else "PROBLEM"
                 parts.append(
-                    f"<div><b style='color:{self.colors.get('error', '#fff')}'>PROBLEM</b><br>{_escape(text)}</div>"
+                    f"<div><b style='color:{self.colors.get('error', '#fff')}'>{_escape(name)}</b><br>{_escape(text)}</div>"
                 )
         if live_text and str(live_text).strip():
             parts.append(
