@@ -653,6 +653,28 @@ class Settings:
 
 
     # ==========================================
+    # SAARTHI STUDIO CONNECTION (Phase 3.1)
+    # ==========================================
+
+    # Off by default. See app/saarthi/config.py for strict validation.
+    SAARTHI_ENABLED = False
+    SAARTHI_HOST_API_URL = "https://127.0.0.1:8766"
+    # TLS verification cannot be disabled. True is the only accepted value.
+    SAARTHI_VERIFY_TLS = True
+    # Optional path to a CA certificate bundle. Empty means system trust.
+    SAARTHI_CA_CERT_PATH = ""
+    SAARTHI_CONNECT_TIMEOUT = 2.0
+    SAARTHI_READ_TIMEOUT = 10.0
+    # Clamped to 1..10 seconds by the Saarthi configuration loader.
+    SAARTHI_POLL_INTERVAL = 2.0
+    SAARTHI_POLL_INTERVAL_MIN = 1.0
+    SAARTHI_POLL_INTERVAL_MAX = 10.0
+    # The bearer token is read only from the SAARTHI_HOST_TOKEN environment
+    # variable by app.saarthi.config. It is never stored in this file or in
+    # UI preferences.
+
+
+    # ==========================================
     # WEB SEARCH
     # ==========================================
 

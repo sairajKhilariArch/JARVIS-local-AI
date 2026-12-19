@@ -13,6 +13,12 @@ from pathlib import Path
 
 from agents import FileAgent
 from app.assistant import JARVIS
+from app.saarthi import (
+    ConnectionStatus,
+    SaarthiConfig,
+    SaarthiConfigError,
+    SaarthiConnectionWorker,
+)
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
 from computer_control.folder_access import FolderAccessStore
@@ -60,7 +66,12 @@ class DesktopService:
     """One assistant, one store, one conversation at a time."""
 
     def __init__(
-        self, assistant=None, store=None, events=None, folder_access=None
+        self,
+        assistant=None,
+        store=None,
+        events=None,
+        folder_access=None,
+        saarthi=None,
     ):
 
         if folder_access is None and assistant is not None:
@@ -98,12 +109,15 @@ class DesktopService:
 
         self.files = getattr(self.assistant, "files", None)
         self.background = None
+        self.saarthi = None
 
         if Settings.BACKGROUND_AGENT_ENABLED and self.files is not None:
             self.background = FileAgent(
                 manager=getattr(self.files, "files", None),
                 on_complete=self._on_background_complete,
             )
+
+        self._start_saarthi(saarthi)
 
         rows = self.store.all()
         conversation = rows[0] if rows else self.store.new()
@@ -515,10 +529,48 @@ class DesktopService:
 
         return reply
 
+    def _start_saarthi(self, saarthi=None):
+        """Start the opt-in Saarthi worker without blocking JARVIS startup."""
+
+        if saarthi is not None:
+            self.saarthi = saarthi
+            try:
+                self.saarthi.start()
+            except Exception:
+                self.saarthi = None
+            return
+
+        try:
+            config = SaarthiConfig.from_env()
+        except SaarthiConfigError as error:
+            # Bad optional integration settings must not stop JARVIS itself.
+            self.events.put({
+                "type": "saarthi_status",
+                "status": ConnectionStatus(
+                    error_category="configuration",
+                    error_message=str(error),
+                ).to_dict(),
+            })
+            return
+
+        if not config.enabled:
+            return
+
+        self.saarthi = SaarthiConnectionWorker(config, events=self.events)
+        try:
+            self.saarthi.start()
+        except Exception:
+            self.saarthi = None
+
     def language(self):
         return getattr(self.assistant, "language", "en")
 
     def close(self):
+        if self.saarthi is not None:
+            try:
+                self.saarthi.stop()
+            except Exception:
+                pass
         if self.background is not None:
             self.background.stop()
         try:

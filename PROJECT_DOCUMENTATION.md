@@ -292,6 +292,23 @@ A `memory/` directory exists in the repository. However, the previous Python imp
 
 For that reason, persistent conversational memory is **not marked as complete** in this document. It should be treated as an area requiring implementation inspection and end-to-end verification.
 
+### 7.8 Saarthi Studio connection foundation — `app/saarthi/`
+
+Phase 3.1 adds an opt-in connection foundation for the separate Saarthi Studio
+repository. JARVIS remains a separate application and repository; it talks to
+Saarthi Studio only through Saarthi's authenticated HTTPS Host API.
+
+| File | Responsibility |
+| --- | --- |
+| `app/saarthi/config.py` | Strict `SaarthiConfig`, environment loading, HTTPS/loopback validation, token validation, optional CA path, timeout and poll-interval clamping |
+| `app/saarthi/client.py` | `SaarthiClient` limited to `GET /api/host/v1/health` and `GET /api/host/v1/capabilities`, TLS verification, bearer auth, error parsing, sanitized exceptions and `ConnectionStatus` |
+| `app/saarthi/worker.py` | `SaarthiConnectionWorker`: daemon-thread + `queue.Queue` polling, duplicate-check prevention, safe shutdown, token-redacted `saarthi_status` events |
+| `app/saarthi/__init__.py` | Public exports |
+
+The integration is disabled by default and adds no new UI controls or voice
+commands. See [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for
+configuration, security behavior, and tests.
+
 ## 8. Technology stack
 
 | Technology / package       | Purpose                                |
@@ -488,6 +505,39 @@ Before starting JARVIS:
 4. Confirm the server address and model identifier match `config/settings.py`.
 
 Do not put private API keys, passwords, or other secrets into documentation or commit them to source control.
+
+### 12.1 Saarthi Studio connection (Phase 3.1)
+
+Saarthi Studio connection settings are strict and opt-in. The defaults in
+`config/settings.py` are:
+
+| Environment variable | Default | Rule |
+| --- | --- | --- |
+| `SAARTHI_ENABLED` | `false` | Disabled means no network call or worker start |
+| `SAARTHI_HOST_API_URL` | `https://127.0.0.1:8766` | HTTPS origin only; loopback (`127.0.0.0/8`, `::1`) or `localhost` only; no path/query/fragment/userinfo |
+| `SAARTHI_HOST_TOKEN` | unset | Read only from the environment; required when enabled; never stored in config, prefs, logs, or errors |
+| `SAARTHI_VERIFY_TLS` | `true` | Only `true` is accepted; certificate verification cannot be disabled |
+| `SAARTHI_CA_CERT_PATH` | unset | Optional existing CA certificate file; system trust when unset |
+| `SAARTHI_CONNECT_TIMEOUT` | `2` | Positive finite seconds |
+| `SAARTHI_READ_TIMEOUT` | `10` | Positive finite seconds |
+| `SAARTHI_POLL_INTERVAL` | `2` | Finite seconds, clamped to `1`–`10` |
+
+Set the token in a session environment variable or secret manager, never in a
+file or command history. PowerShell example:
+
+```powershell
+$env:SAARTHI_ENABLED = "true"
+$env:SAARTHI_HOST_API_URL = "https://127.0.0.1:8766"
+$env:SAARTHI_VERIFY_TLS = "true"
+$env:SAARTHI_HOST_TOKEN = Read-Host "Saarthi Host API token"
+# Optional: $env:SAARTHI_CA_CERT_PATH = "C:\path\to\ca.pem"
+```
+
+Do not echo the token after setting it. Malformed configuration is rejected and
+JARVIS continues to run. Phase 3.1 only checks health and capabilities; it does
+not implement project management, development task submission, approval,
+writes, commands, MCP, Saarthi UI, or voice commands. Full details are in
+[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 ## 13. Running JARVIS
 
@@ -712,6 +762,13 @@ python -m pip check
 python -m unittest discover -s tests -v
 ```
 
+Phase 3.1 Saarthi connection tests (mocked HTTP plus one real local loopback
+HTTPS test; skipped only if `openssl` is unavailable):
+
+```powershell
+python -m unittest tests.test_saarthi -v
+```
+
 ### Test individual speech/voice scripts
 
 The repository also contains root-level scripts:
@@ -761,6 +818,7 @@ This table reflects the project information and source inspection available when
 | Web search service                 | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`             |
 | Persistent assistant memory        | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
 | Multi-step task planning           | Implemented (bounded)                             | `tasks/planner.py`, `tests/test_task_planner.py`. 2-6 registered tool calls, fixed plan, stops on failure |
+| Saarthi Studio connection foundation (Phase 3.1) | Implemented; mocked and local HTTPS tests | `app/saarthi/`, `tests/test_saarthi.py`. Health/capabilities check only; no project or task integration, UI, or voice commands yet |
 | Cross-platform support             | Not established                                   | Current documentation focuses on Windows                                 |
 
 **Status meanings**

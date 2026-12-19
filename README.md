@@ -125,6 +125,9 @@ JARVIS aims to become a useful programming companion.
   keys and shortcuts, and read the text on the screen with OCR.
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
+- Check an optional connection to Saarthi Studio over its authenticated HTTPS
+  Host API (Phase 3.1 connection foundation only: health and capabilities; see
+  [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
 
@@ -201,6 +204,29 @@ The old single-mode windows are still available for diagnosis:
 python -m app.text_ui
 python -m app.voice_assistant
 ```
+
+# 🔗 Saarthi Studio Connection Foundation (Phase 3.1)
+
+JARVIS has an opt-in connection foundation for the Saarthi Studio authenticated
+HTTPS Host API. It is **disabled by default** and currently only checks
+`GET /api/host/v1/health` and `GET /api/host/v1/capabilities`. It does not create
+projects, submit development tasks, approve actions, enable writes/commands/MCP,
+or add Saarthi UI or voice commands yet. Full setup, security behavior, and
+limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+
+Set configuration through environment variables. Keep the bearer token out of
+configuration files, logs, screenshots, and source control:
+
+```powershell
+$env:SAARTHI_ENABLED = "true"
+$env:SAARTHI_HOST_API_URL = "https://127.0.0.1:8766"
+$env:SAARTHI_VERIFY_TLS = "true"
+$env:SAARTHI_HOST_TOKEN = Read-Host "Saarthi Host API token"
+# Optional: $env:SAARTHI_CA_CERT_PATH = "C:\path\to\ca.pem"
+```
+
+HTTPS and loopback-only are enforced. Certificate verification cannot be
+disabled. Do not print the token after setting it.
 
 # ⚙️ How JARVIS Works
 
@@ -315,7 +341,10 @@ pip install -r requirements.txt
 
 Configure the required AI model, audio components, and environment variables according to the project configuration.
 
-Do not commit API keys or other secrets to GitHub.
+Do not commit API keys or other secrets to GitHub. The optional Saarthi Studio
+connection is configured only through environment variables; see
+[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) and never place the
+bearer token in a configuration file.
 
 ## Step 5: Run JARVIS
 
