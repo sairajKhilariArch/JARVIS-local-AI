@@ -537,7 +537,7 @@ Before starting JARVIS:
 
 Do not put private API keys, passwords, or other secrets into documentation or commit them to source control.
 
-### 12.1 Saarthi Studio integration (Phase 3.1 through Phase 3.7)
+### 12.1 Saarthi Studio integration (Phase 3.1 through Phase 3.7 remediation)
 
 Saarthi Studio connection settings are strict and opt-in. Phase 3.5 keeps the
 same configuration and security rules. The defaults in `config/settings.py` are:

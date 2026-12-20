@@ -3732,6 +3732,14 @@ class QtJarvisWindow(QMainWindow):
         if self._closed:
             return
 
+        # Drain critical events first (higher priority).
+        if hasattr(self, "critical_events"):
+            while True:
+                try:
+                    event = self.critical_events.get_nowait()
+                except queue.Empty:
+                    break
+                self._handle_event(event)
         while True:
             try:
                 event = self.events.get_nowait()

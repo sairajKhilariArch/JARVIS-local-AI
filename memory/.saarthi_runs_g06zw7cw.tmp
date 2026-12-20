@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "run_id": "075b50b1-08ce-4e62-91b4-b4835b551693",
+      "project": {
+        "id": "ab48aac0-93c2-4fad-b815-9359891ca904",
+        "name": "JARVIS Phase 3.6 Disposable",
+        "folder": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace",
+        "folder_path": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace"
+      },
+      "task_description": "success-e2e: read the disposable input from the JARVIS UI check",
+      "last_status": "succeeded",
+      "last_step_seq": 2,
+      "last_step_action": "done",
+      "monitoring_state": "terminal",
+      "last_update": 1797786734.5020282
+    },
+    {
+      "run_id": "c5f6da4e-e5e2-4b33-8b6b-a48e548e7c67",
+      "project": {
+        "id": "ab48aac0-93c2-4fad-b815-9359891ca904",
+        "name": "JARVIS Phase 3.6 Disposable",
+        "folder": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace",
+        "folder_path": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace"
+      },
+      "task_description": "success-e2e: read the disposable input from the JARVIS UI check",
+      "last_status": "succeeded",
+      "last_step_seq": 2,
+      "last_step_action": "done",
+      "monitoring_state": "terminal",
+      "last_update": 1797786784.2599518
+    },
+    {
+      "run_id": "e2d5522b-8032-455f-a09d-6dbc648f1dcd",
+      "project": {
+        "id": "ab48aac0-93c2-4fad-b815-9359891ca904",
+        "name": "JARVIS Phase 3.6 Disposable",
+        "folder": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace",
+        "folder_path": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace"
+      },
+      "task_description": "success-e2e: read the disposable input from the JARVIS UI check",
+      "last_status": "succeeded",
+      "last_step_seq": 2,
+      "last_step_action": "done",
+      "monitoring_state": "terminal",
+      "last_update": 1797787545.1840823
+    },
+    {
+      "run_id": "bedb308d-6f19-41ef-802d-52ed23993d6d",
+      "project": {
+        "id": "ab48aac0-93c2-4fad-b815-9359891ca904",
+        "name": "",
+        "folder": "",
+        "folder_path": ""
+      },
+      "task_description": "approval-e2e: create the disposable UI approval result file",
+      "last_status": "succeeded",
+      "last_step_seq": 4,
+      "last_step_action": "done",
+      "monitoring_state": "terminal",
+      "last_update": 1797787689.645893
+    },
+    {
+      "run_id": "6c8ae577-9b2c-444d-a57a-52811102cfac",
+      "project": {
+        "id": "ab48aac0-93c2-4fad-b815-9359891ca904",
+        "name": "JARVIS Phase 3.6 Disposable",
+        "folder": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace",
+        "folder_path": "C:\\Users\\SAIRAJ\\AppData\\Local\\Temp\\jarvis-saarthi-e2e\\workspace"
+      },
+      "task_description": "cancel-e2e: UI cancellation run",
+      "last_status": "cancelled",
+      "last_step_seq": 9,
+      "last_step_action": "think",
+      "monitoring_state": "terminal",
+      "last_update": 1797787995.351756
+    },
+    {
+      "run_id": "44444444-4444-4444-8444-444444444444",
+      "project": null,
+      "task_description": "",
+      "last_status": "awaiting_approval",
+      "last_step_seq": 0,
+      "last_step_action": "",
+      "monitoring_state": "watching",
+      "last_update": 1797790678.7921941
+    }
+  ]
+}

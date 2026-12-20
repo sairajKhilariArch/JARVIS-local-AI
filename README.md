@@ -212,7 +212,7 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.7)
+# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.7 remediation)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`

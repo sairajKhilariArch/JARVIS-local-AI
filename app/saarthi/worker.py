@@ -43,6 +43,14 @@ EVENT_ERROR = "saarthi_error"
 EVENT_SUBMISSION_CONFIRMATION = "saarthi_submission_confirmation_required"
 EVENT_SUBMISSION_STARTED = "saarthi_submission_started"
 EVENT_SUBMISSION_SUCCEEDED = "saarthi_submission_succeeded"
+CRITICAL_EVENT_TYPES = frozenset({
+    EVENT_ACTIVATION_CONFIRMATION,
+    EVENT_ACTIVATION_CANCELLED,
+    EVENT_ACTIVATION,
+    EVENT_SUBMISSION_SUCCEEDED,
+    EVENT_SUBMISSION_STARTED,
+    EVENT_ERROR,
+})
 EVENT_SUBMISSION_FAILED = "saarthi_submission_failed"
 EVENT_SUBMISSION_UNKNOWN = "saarthi_submission_outcome_unknown"
 EVENT_SUBMISSION_CANCELLED = "saarthi_submission_cancelled"
@@ -101,6 +109,7 @@ class SaarthiConnectionWorker:
         self,
         config: SaarthiConfig,
         events: Optional[queue.Queue] = None,
+        critical_events: Optional[queue.Queue] = None,
         client: Optional[SaarthiClient] = None,
         event_type: str = EVENT_STATUS,
         run_store=None,
@@ -109,6 +118,11 @@ class SaarthiConnectionWorker:
             raise TypeError("A SaarthiConfig instance is required.")
         self.config = config
         self.events = events if events is not None else queue.Queue(maxsize=256)
+        self.critical_events = (
+            critical_events
+            if critical_events is not None
+            else queue.Queue(maxsize=64)
+        )
         self.event_type = event_type
         self.client = client if client is not None else SaarthiClient(config)
         self.run_store = run_store if run_store is not None else RunMonitorStore()
@@ -129,6 +143,48 @@ class SaarthiConnectionWorker:
         self._pending_submission = None
         self._pending_approvals = {}
         self._pending_cancellations = {}
+        self._diag_log = None
+        self._init_diag_logger()
+
+    def _init_diag_logger(self):
+        try:
+            from config.settings import PROJECT_ROOT
+            log_dir = PROJECT_ROOT / "memory"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "saarthi_diagnostics.log"
+            handler = logging.handlers.RotatingFileHandler(
+                str(log_path),
+                maxBytes=1_048_576,
+                backupCount=3,
+                encoding="utf-8",
+            )
+            handler.setFormatter(
+                logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+            )
+            logger = logging.getLogger("jarvis.saarthi.diag")
+            logger.setLevel(logging.INFO)
+            if not any(
+                isinstance(h, logging.handlers.RotatingFileHandler)
+                and getattr(h, "baseFilename", None) == str(log_path)
+                for h in logger.handlers
+            ):
+                logger.addHandler(handler)
+            else:
+                handler.close()
+            self._diag_log = logger
+        except Exception:
+            self._diag_log = None
+
+    def _log_diagnostic(self, message: str):
+        try:
+            if self._diag_log is not None:
+                # Redact token and sensitive data.
+                redacted = message
+                if self.config.host_token:
+                    redacted = redacted.replace(self.config.host_token, "[REDACTED]")
+                self._diag_log.info(redacted)
+        except Exception:
+            pass
 
     @property
     def running(self) -> bool:
@@ -338,19 +394,29 @@ class SaarthiConnectionWorker:
             self._stop.set()
             self._wake.set()
             thread = self._thread
+        # Close the HTTP client session before joining the thread to
+        # interrupt any in-flight requests.
+        try:
+            self.client.close()
+        except Exception:
+            pass
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = thread is None or not thread.is_alive()
-        if stopped:
-            try:
-                self.client.close()
-            except Exception:
-                pass
         with self._lock:
             if stopped:
                 self._running = False
                 self._checking = False
                 self._thread = None
+        # Clean up diagnostic logger.
+        try:
+            if self._diag_log is not None:
+                for handler in self._diag_log.handlers[:]:
+                    handler.close()
+                    self._diag_log.removeHandler(handler)
+                self._diag_log = None
+        except Exception:
+            pass
         return stopped
 
     def _safe_error_status(self, error) -> ConnectionStatus:
@@ -384,11 +450,42 @@ class SaarthiConnectionWorker:
         return status
 
     def _emit(self, event: dict):
+        # Do not emit after shutdown.
+        if self._stop.is_set():
+            return
         payload = _redact_value(event, self.config.host_token)
+        is_critical = self._is_critical_event(event)
+
+        # Critical events are always stored in the separate critical_events
+        # channel. This channel is bounded but critical events are never
+        # dropped to make room for non-critical events. If this channel is
+        # full, the oldest critical event is dropped (documented limitation).
+        if is_critical:
+            try:
+                self.critical_events.put(payload, block=False)
+            except queue.Full:
+                try:
+                    self.critical_events.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    self.critical_events.put(payload, block=False)
+                except queue.Full:
+                    pass
+
+        # All events go to the main events queue. Non-critical events may be
+        # dropped when the queue is full. Critical events try to make room by
+        # dropping a non-critical event first (using safe queue operations).
         try:
             self.events.put(payload, block=False)
+            return
         except queue.Full:
-            # Drop the oldest non-critical event to make room for this one.
+            pass
+        except Exception:
+            return
+
+        if is_critical:
+            # Critical event: try to drop one non-critical event.
             try:
                 self.events.get_nowait()
             except queue.Empty:
@@ -397,8 +494,22 @@ class SaarthiConnectionWorker:
                 self.events.put(payload, block=False)
             except queue.Full:
                 pass
-        except Exception:
-            pass
+        else:
+            # Non-critical event: drop oldest to make room.
+            try:
+                self.events.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.events.put(payload, block=False)
+            except queue.Full:
+                pass
+
+    def _is_critical_event(self, event) -> bool:
+        return (
+            isinstance(event, dict)
+            and event.get("type") in CRITICAL_EVENT_TYPES
+        )
 
     def _error_payload(self, error):
         if isinstance(error, SaarthiConfigurationError):

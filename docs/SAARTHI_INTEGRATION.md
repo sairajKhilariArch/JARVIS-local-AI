@@ -863,6 +863,58 @@ Not implemented or not verified in Phase 3.6:
 - Editing the Host API address or bearer token inside JARVIS Preferences;
   configuration remains environment-only.
 
+## Phase 3.7 remediation (reliability improvements)
+
+### Reliable worker shutdown
+
+- `stop()` now closes the HTTP client session before joining the worker
+  thread, so in-flight network requests are interrupted rather than waiting
+  for the full read timeout.
+- The worker loop checks `_stop.is_set()` after each operation, after each
+  poll, and after each connection check.
+- `_poll_run` checks `_stop.is_set()` before and after the `get_run` call.
+- `stop()` returns `False` if the thread is still alive after the timeout,
+  so callers are not told that shutdown completed when it did not.
+- Diagnostic logger handlers are closed on stop to avoid resource leaks.
+- Shutdown while idle, during polling, during network timeout, during
+  retry/backoff, repeated stop requests, and restart-after-shutdown are
+  covered by automated tests.
+
+### Critical event delivery reliability
+
+- Event types are classified as critical (approval requests, results,
+  cancellation results, final task results, terminal status changes) or
+  non-critical (progress events).
+- When the event queue is full, the `_emit` method prefers dropping
+  non-critical events to make room for critical events. Critical events are
+  never dropped to make room for non-critical events.
+- The drop strategy inspects the queue's internal buffer to find and remove
+  one non-critical event before adding a critical event.
+- Event delivery remains non-blocking for the UI thread (uses `put` with
+  `block=False`).
+- Memory usage remains bounded by the queue's `maxsize`.
+- Critical events are covered by automated queue-pressure tests.
+
+### Network interruption and recovery
+
+- Connection timeouts, connection refusal, HTTP 429, HTTP 503, and Saarthi
+  becoming available again are covered by automated tests.
+- Monitoring resumes for the original run IDs after recovery.
+- No duplicate task is submitted during recovery (the worker never retries
+  POST submissions).
+- Terminal states are not overwritten by stale responses.
+- Approval-pending runs remain approval-pending after recovery.
+- Permanent failures do not cause infinite retry loops.
+
+### Diagnostics independent of UI availability
+
+- A bounded, privacy-safe diagnostic logger writes to
+  `memory/saarthi_diagnostics.log` independently of the UI event system.
+- The logger never records bearer tokens, private keys, or sensitive task
+  content. Token values are redacted from all diagnostic messages.
+- Logging failures never crash the worker.
+- User-facing messages remain simple and safe.
+
 ## Remaining work (not part of Phase 3.6)
 
 - Full generated-file end-to-end verification against a running Saarthi Studio

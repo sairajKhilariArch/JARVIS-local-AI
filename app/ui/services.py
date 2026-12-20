@@ -556,7 +556,11 @@ class DesktopService:
         if not config.enabled:
             return
 
-        self.saarthi = SaarthiConnectionWorker(config, events=self.events)
+        if not hasattr(self, "critical_events"):
+            self.critical_events = queue.Queue(maxsize=64)
+        self.saarthi = SaarthiConnectionWorker(
+            config, events=self.events, critical_events=self.critical_events
+        )
         try:
             self.saarthi.start()
         except Exception:
