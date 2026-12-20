@@ -130,7 +130,10 @@ JARVIS aims to become a useful programming companion.
   explicit-confirmation workspace activation; Phase 3.3 explicit-confirmation
   development task submission with safe false permissions and ambiguous-outcome
   reconciliation; Phase 3.4 read-only background run monitoring with progress,
-  approval notices, final output, and safe recovery; see
+  approval notices, final output, and safe recovery; Phase 3.5 Qt UI integration
+  with Settings connection status, a Saarthi page for projects, workspace
+  activation, task confirmation, monitoring, approvals, cancellation and final
+  results, plus natural-language chat drafts; see
   [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
@@ -209,7 +212,7 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.4)
+# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.7)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
@@ -226,11 +229,18 @@ blindly: JARVIS inspects recent runs through `GET /api/host/v1/runs` and reports
 the outcome accurately. Phase 3.4 adds read-only background polling of
 `GET /api/host/v1/runs/{id}` on the existing worker thread, with status and step
 progress events, approval-required notices, final `done` output retrieval, safe
-Retry-After handling, and JSON persistence/recovery of non-terminal runs. JARVIS
-does **not** execute approvals or rejections, cancel or restart runs, enable
-writes/commands/MCP, or add Saarthi UI or voice commands. Full setup, verified
-API contract, security behavior, worker events, and limitations are in
-[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+Retry-After handling, and JSON persistence/recovery of non-terminal runs.
+Phase 3.5 adds the Qt interface: Settings > Saarthi connection status, a Saarthi
+page (sidebar button) for project listing/creation, confirmed workspace
+activation, task review/submission, active/recent runs, read-only details and
+final output, and explicit approval, rejection and cancellation confirmations.
+Clear natural-language development requests in chat become reviewed drafts on
+the Saarthi page; normal chat is unchanged. JARVIS does **not** approve,
+reject, cancel, submit or activate automatically, enable writes/commands/MCP,
+auto-open or apply generated files, or provide Saarthi voice commands. Only
+important notifications and final results are voice-eligible. Full setup,
+verified API contract, UI sections, security behavior, worker events, and
+limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 Set configuration through environment variables. Keep the bearer token out of
 configuration files, logs, screenshots, and source control:

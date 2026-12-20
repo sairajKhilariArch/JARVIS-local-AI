@@ -239,6 +239,7 @@ memory/*.db
 memory/*.db-*
 memory/conversations.json
 memory/ui_preferences.json
+memory/saarthi_runs.json
 *.wav
 
 # Maya 2 Native service (separate Python 3.12 env + weights cache)

@@ -18,6 +18,7 @@ from config.settings import PROJECT_ROOT
 
 DEFAULT_PATH = PROJECT_ROOT / "memory" / "saarthi_runs.json"
 MAX_STORED_TASK_CHARS = 5000
+_MAX_STORED_RECORDS = 200
 _MONITORING_STATES = frozenset({"watching", "stopped", "terminal"})
 
 
@@ -145,5 +146,31 @@ class RunMonitorStore:
             return False
         with self._lock:
             self._records[cleaned["run_id"]] = cleaned
+            self._prune_locked()
+            self._save()
+        return True
+
+    def _prune_locked(self):
+        """Remove oldest terminal/stopped records beyond the configured limit.
+
+        Watching records are never removed. Terminal and stopped records are
+        removed oldest-first only when the total exceeds _MAX_STORED_RECORDS.
+        """
+        if len(self._records) <= _MAX_STORED_RECORDS:
+            return
+        terminal_ids = [
+            (record["last_update"], rid)
+            for rid, record in self._records.items()
+            if record.get("monitoring_state") in ("terminal", "stopped")
+        ]
+        terminal_ids.sort()
+        to_remove = len(self._records) - _MAX_STORED_RECORDS
+        for _, rid in terminal_ids[:to_remove]:
+            self._records.pop(rid, None)
+
+    def prune(self):
+        """Public entry point for pruning old records."""
+        with self._lock:
+            self._prune_locked()
             self._save()
         return True

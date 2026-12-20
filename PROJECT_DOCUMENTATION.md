@@ -296,10 +296,11 @@ For that reason, persistent conversational memory is **not marked as complete** 
 
 Phase 3.1 adds an opt-in connection foundation, Phase 3.2 adds project and
 workspace management, Phase 3.3 adds explicit-confirmation development task
-submission, and Phase 3.4 adds read-only background run monitoring for the
-separate Saarthi Studio repository. JARVIS remains a separate application and
-repository; it talks to Saarthi Studio only through Saarthi's authenticated
-HTTPS Host API.
+submission, Phase 3.4 adds background run monitoring, and Phase 3.5 adds the Qt
+user interface for the separate Saarthi Studio repository. JARVIS remains a
+separate application and repository; it talks to Saarthi Studio only through
+Saarthi's authenticated HTTPS Host API. Saarthi projects stay separate from
+JARVIS Code Studio workspaces.
 
 | File | Responsibility |
 | --- | --- |
@@ -307,10 +308,14 @@ HTTPS Host API.
 | `app/saarthi/client.py` | `SaarthiClient` for verified `health`, `capabilities`, project listing, project creation, explicit-confirmation workspace activation, explicit-confirmation development task submission, and read-only run detail retrieval; TLS verification, bearer auth, response validation, run response/recent-run/run-detail validation, error parsing, sanitized exceptions, `ConnectionStatus`, project/activation dataclasses, task/run submission dataclasses, and run step/detail dataclasses |
 | `app/saarthi/worker.py` | `SaarthiConnectionWorker`: daemon-thread + `queue.Queue` connection polling, queued project/task operations, and read-only run monitoring on the same thread; duplicate prevention, safe shutdown, token-redacted status/project/submission/monitoring events, single-use activation/submission confirmation prompts, progress deduplication, approval notices without approval actions, final output extraction, and recovery of watching runs |
 | `app/saarthi/store.py` | Small atomic JSON `RunMonitorStore` for safe monitoring metadata only (run ID, project identity, bounded task text, last status, last processed step, monitoring state, timestamp); never stores bearer tokens or step output |
+| `app/saarthi/ui_model.py` | Pure, Qt-free UI state and chat guidance: connection state mapping, project/run state from background events, all eight status labels/symbols, notification/chat deduplication, approval/cancellation confirmation state, dev-request detection, and draft guidance |
+| `app/ui/saarthi_panel.py` | Reusable Qt `SaarthiPage` and read-only `RunDetailsDialog`: connection summary, projects/workspace activation, task editor with fixed permissions, run cards, confirmation dialogs, approval/reject/cancel actions, exact final output display |
+| `app/ui/qt_settings.py` | New Settings > Saarthi connection page (enabled/disabled, state, Host API address, TLS on, last success, error, background check/reconnect) with no token display/edit/storage |
+| `app/ui/qt_window.py` | Sidebar Saarthi entry, page routing, Saarthi event handling through the existing poll loop, chat draft intercept for clear development requests, HUD notifications and important-only voice eligibility, theme hook |
 | `app/saarthi/__init__.py` | Public exports including event type constants |
 
-The integration is disabled by default and adds no new UI controls or voice
-commands. Project listing and creation use the verified Phase 2 API. Workspace
+The integration is disabled by default and has no Saarthi voice commands.
+Project listing and creation use the verified Phase 2 API. Workspace
 activation requires an explicit confirmation prompt and `workspace.open == true`;
 JARVIS never activates automatically or treats activation as file-write/command
 permission. Task submission uses the verified `POST /api/host/v1/runs` contract
@@ -322,10 +327,18 @@ submission or an unknown outcome. Phase 3.4 polls `GET /api/host/v1/runs/{id}` o
 the existing worker thread with a 1–10 second clamped interval, emits meaningful
 status/step/approval/final-output/error events, extracts final `done` step
 output, and saves safe monitoring state in `memory/saarthi_runs.json` for
-restart recovery. It does not execute approvals or rejections, cancel or restart
-runs, or provide complete UI integration. See
-[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for configuration, the
-verified API contract, security behavior, events, and tests.
+restart recovery. Phase 3.5 adds the Qt interface in `app/ui/saarthi_panel.py`
+and Settings > Saarthi, plus verified single-use approve/reject
+(`POST /api/host/v1/runs/{id}/approve` with `{"approve": bool}`) and cancel
+(`POST /api/host/v1/runs/{id}/cancel`) flows. Explicit confirmations are required
+for activation, submission, approval, rejection and cancellation. Approval is
+never automatic; a cancellation race is reported as not cancelled; terminal
+runs have no Cancel action. Chat drafts never submit automatically and normal
+chat remains on the existing LLM path. JARVIS does not retry, resume, pause,
+auto-open/apply generated files, enable writes/commands/MCP, or change
+permissions. See [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for
+configuration, the verified API contract, UI behavior, security, events, and
+tests.
 
 ## 8. Technology stack
 
@@ -524,9 +537,9 @@ Before starting JARVIS:
 
 Do not put private API keys, passwords, or other secrets into documentation or commit them to source control.
 
-### 12.1 Saarthi Studio integration (Phase 3.1 through Phase 3.4)
+### 12.1 Saarthi Studio integration (Phase 3.1 through Phase 3.7)
 
-Saarthi Studio connection settings are strict and opt-in. Phase 3.4 keeps the
+Saarthi Studio connection settings are strict and opt-in. Phase 3.5 keeps the
 same configuration and security rules. The defaults in `config/settings.py` are:
 
 | Environment variable | Default | Rule |
@@ -555,10 +568,12 @@ Do not echo the token after setting it. Malformed configuration is rejected and
 JARVIS continues to run. JARVIS supports health/capabilities checks, project
 listing, project creation, explicit-confirmation workspace activation,
 explicit-confirmation development task submission, and read-only background
-monitoring with progress, approval notices, final output, and safe recovery. It
-does not implement approval execution/rejection, run cancellation or restart,
-permission management, file writes, commands, MCP, complete UI, or voice
-commands yet.
+monitoring with progress, approval notices, final output, safe recovery, and
+Qt UI integration for Settings connection status, projects/workspace activation,
+task review and confirmation, run monitoring/details, explicit approval or
+rejection, explicit cancellation, final results and chat drafts. It does not
+implement run retry/resume/pause, permission management, file writes, commands,
+MCP, automatic actions, generated-file open/apply, or Saarthi voice commands.
 Activation requires explicit user confirmation and verified
 `workspace.open == true`; it is separate from file-write and command permission.
 Task submission uses only `POST /api/host/v1/runs` with all four permission
@@ -826,6 +841,13 @@ loopback HTTPS polling test; skipped only if `openssl` is unavailable):
 python -m unittest tests.test_saarthi_monitoring -v
 ```
 
+Phase 3.5 Saarthi Qt UI and run-control tests (fake workers and offscreen Qt;
+no live Saarthi Studio instance is contacted):
+
+```powershell
+python -m unittest tests.test_saarthi_ui -v
+```
+
 ### Test individual speech/voice scripts
 
 The repository also contains root-level scripts:
@@ -875,7 +897,7 @@ This table reflects the project information and source inspection available when
 | Web search service                 | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`             |
 | Persistent assistant memory        | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
 | Multi-step task planning           | Implemented (bounded)                             | `tasks/planner.py`, `tests/test_task_planner.py`. 2-6 registered tool calls, fixed plan, stops on failure |
-| Saarthi Studio integration (Phase 3.1–3.4) | Implemented; mocked and local HTTPS tests | `app/saarthi/`, `tests/test_saarthi.py`, `tests/test_saarthi_projects.py`, `tests/test_saarthi_submission.py`, `tests/test_saarthi_monitoring.py`. Health/capabilities checks, project listing, project creation, explicit-confirmation workspace activation, explicit-confirmation development task submission, and read-only background run monitoring with status/progress events, approval notices without approval actions, final `done` output extraction, Retry-After handling, and JSON persistence/recovery; no approval execution/rejection, run cancellation/restart, permission management, file writes, commands, MCP, complete UI, or voice commands yet |
+| Saarthi Studio integration (Phase 3.1–3.5) | Implemented; mocked, local HTTPS and offscreen Qt tests | `app/saarthi/`, `app/ui/saarthi_panel.py`, `tests/test_saarthi.py`, `tests/test_saarthi_projects.py`, `tests/test_saarthi_submission.py`, `tests/test_saarthi_monitoring.py`, `tests/test_saarthi_ui.py`. Health/capabilities checks, project listing/creation, explicit-confirmation workspace activation (`workspace.open == true`), explicit-confirmation task submission with fixed false permissions, background monitoring for all eight statuses, exact final `done` output, Settings and Saarthi Qt pages, explicit approval/rejection and cancellation with race handling, chat drafts, notifications, and offscreen UI tests; no live Saarthi end-to-end run, Saarthi voice commands, run retry/resume/pause, permission management, file writes, commands, MCP, or automatic actions yet |
 | Cross-platform support             | Not established                                   | Current documentation focuses on Windows                                 |
 
 **Status meanings**

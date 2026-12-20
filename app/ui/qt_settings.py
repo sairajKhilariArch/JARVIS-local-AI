@@ -9,6 +9,7 @@ and FolderAccessStore objects used by the main window.
 """
 
 import threading
+import time
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
@@ -63,6 +64,7 @@ PAGES = (
     ("computer", "Computer", "monitor"),
     ("access", "Access", "shield-check"),
     ("hud", "HUD", "eye"),
+    ("saarthi", "Saarthi", "sparkles"),
     ("bars", "Bars", "palette"),
     ("about", "About", "info"),
 )
@@ -173,6 +175,11 @@ class QtSettingsDialog(QDialog):
                 "Bars",
                 "Left, right and bottom bars. Each bar has its own settings.",
                 self._build_bars,
+            ),
+            "saarthi": (
+                "Saarthi Studio",
+                "Connection to the Saarthi Studio development engine.",
+                self._build_saarthi,
             ),
             "about": ("About", "Version, privacy and shortcuts.", self._build_about),
         }
@@ -1585,6 +1592,141 @@ class QtSettingsDialog(QDialog):
         if hasattr(self.app, "show_hud"):
             self.app.show_hud()
 
+    def _build_saarthi(self, layout):
+        colors = self.colors
+        self._saarthi_last_success = None
+        page = self._section(
+            layout,
+            "Saarthi Studio connection",
+            "JARVIS talks to Saarthi Studio only through its local HTTPS Host API. "
+            "The connection is configured in the environment and stays off by default.",
+        )
+        self.saarthi_status_label = QLabel("Checking…")
+        self.saarthi_status_label.setWordWrap(True)
+        self.saarthi_status_label.setFont(self.fonts["bold"])
+        page.addWidget(self.saarthi_status_label)
+
+        self.saarthi_enabled_label = QLabel("")
+        page.addWidget(self.saarthi_enabled_label)
+        self.saarthi_host_label = QLabel("")
+        self.saarthi_host_label.setWordWrap(True)
+        self.saarthi_host_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        page.addWidget(self.saarthi_host_label)
+        self.saarthi_tls_label = QLabel("")
+        self.saarthi_tls_label.setWordWrap(True)
+        page.addWidget(self.saarthi_tls_label)
+        self.saarthi_last_label = QLabel("Last successful connection: Never")
+        page.addWidget(self.saarthi_last_label)
+        self.saarthi_error_label = QLabel("")
+        self.saarthi_error_label.setWordWrap(True)
+        self.saarthi_error_label.setStyleSheet(f"color:{colors['error_text']};")
+        page.addWidget(self.saarthi_error_label)
+
+        self.saarthi_check_button = Button(
+            "Check connection", kind="secondary", icon_name="refresh",
+            colors=colors,
+        )
+        self.saarthi_check_button.clicked.connect(self._saarthi_check_clicked)
+        page.addWidget(self.saarthi_check_button, 0, Qt.AlignLeft)
+
+        note = QLabel(
+            "HTTPS and loopback only. TLS certificate verification is always on "
+            "and cannot be disabled here. The bearer token is read only from "
+            "SAARTHI_HOST_TOKEN, is never displayed, and is never stored in "
+            "JARVIS preferences. Connection checks run in the background."
+        )
+        note.setWordWrap(True)
+        note.setFont(self.fonts["small"])
+        note.setStyleSheet(f"color:{colors['muted']};")
+        page.addWidget(note)
+
+        tip = QLabel(
+            "To change the address or token, set SAARTHI_ENABLED, "
+            "SAARTHI_HOST_API_URL and SAARTHI_HOST_TOKEN in the environment, "
+            "then restart JARVIS. Task submission and run controls are on the "
+            "Saarthi page in the main window."
+        )
+        tip.setWordWrap(True)
+        tip.setFont(self.fonts["small"])
+        tip.setStyleSheet(f"color:{colors['muted']};")
+        page.addWidget(tip)
+
+        self._saarthi_timer = QTimer(self)
+        self._saarthi_timer.setInterval(500)
+        self._saarthi_timer.timeout.connect(self._refresh_saarthi_status)
+        self._saarthi_timer.start()
+        self._refresh_saarthi_status()
+
+    def _saarthi_worker(self):
+        return getattr(getattr(self.app, "service", None), "saarthi", None)
+
+    def _saarthi_check_clicked(self):
+        worker = self._saarthi_worker()
+        if worker is None:
+            self._refresh_saarthi_status()
+            return
+        try:
+            worker.request_check()
+        except Exception:
+            pass
+        self.saarthi_status_label.setText("Connecting…")
+        QTimer.singleShot(150, self._refresh_saarthi_status)
+
+    def _refresh_saarthi_status(self):
+        if not hasattr(self, "saarthi_status_label") or self._closed:
+            return
+        from app.saarthi.ui_model import connection_view
+
+        worker = self._saarthi_worker()
+        config = getattr(worker, "config", None)
+        enabled = bool(config.enabled) if config is not None else False
+        host = str(config.base_url) if config is not None else "Not configured"
+        if worker is None and not enabled:
+            try:
+                from app.saarthi.config import SaarthiConfig
+
+                fallback = SaarthiConfig.from_env()
+                enabled = bool(fallback.enabled)
+                host = str(fallback.base_url)
+            except Exception:
+                pass
+        self.saarthi_enabled_label.setText(
+            "Saarthi integration: Enabled"
+            if enabled else "Saarthi integration: Disabled"
+        )
+        self.saarthi_host_label.setText(f"Host API address: {host}")
+        self.saarthi_tls_label.setText(
+            "TLS verification status: On — certificate verification is required"
+        )
+        status = None
+        checking = False
+        if worker is not None:
+            try:
+                status = worker.last_status()
+            except Exception:
+                status = None
+            try:
+                checking = bool(worker.polling)
+            except Exception:
+                checking = False
+        view = connection_view(enabled, status, checking=checking)
+        self.saarthi_status_label.setText(f"Connection status: {view['label']}")
+        error = ""
+        if isinstance(status, dict):
+            error = str(status.get("error_message") or "") if "error_category" in status else ""
+            if view["key"] == "connected":
+                self._saarthi_last_success = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.saarthi_error_label.setText(error)
+        self.saarthi_error_label.setVisible(bool(error))
+        self.saarthi_last_label.setText(
+            "Last successful connection: "
+            + (self._saarthi_last_success or "Never in this session")
+        )
+        self.saarthi_check_button.setEnabled(worker is not None and enabled)
+        self.saarthi_check_button.setText(
+            "Reconnect" if view["key"] != "connected" else "Check connection"
+        )
+
     def _build_about(self, layout):
         page = self._section(layout, "JARVIS")
         version = QLabel(
@@ -1874,6 +2016,8 @@ class QtSettingsDialog(QDialog):
                 self.load_microphones()
             elif key == "access" and hasattr(self, "_refresh_access"):
                 self._refresh_access()
+            elif key == "saarthi" and hasattr(self, "_refresh_saarthi_status"):
+                self._refresh_saarthi_status()
 
         if isinstance(current, str) and hasattr(self, "nav"):
             for row in range(self.nav.count()):

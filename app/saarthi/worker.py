@@ -20,6 +20,7 @@ from app.saarthi.client import (
     SaarthiConfigurationError,
     SaarthiConfirmationRequiredError,
     SaarthiError,
+    SaarthiHttpError,
     SaarthiInvalidResponseError,
     SaarthiSubmissionOutcomeUnknownError,
     SaarthiTimeoutError,
@@ -56,6 +57,11 @@ EVENT_RUN_INTERRUPTED = "saarthi_run_interrupted"
 EVENT_RUN_FINAL_OUTPUT = "saarthi_run_final_output"
 EVENT_RUN_MONITORING_ERROR = "saarthi_run_monitoring_error"
 EVENT_RUN_MONITORING_STOPPED = "saarthi_run_monitoring_stopped"
+EVENT_APPROVAL_CONFIRMATION = "saarthi_approval_confirmation_required"
+EVENT_APPROVAL_RESULT = "saarthi_approval_result"
+EVENT_CANCELLATION_CONFIRMATION = "saarthi_cancellation_confirmation_required"
+EVENT_CANCELLATION_RESULT = "saarthi_cancellation_result"
+EVENT_CANCELLATION_RACE = "saarthi_cancellation_race"
 
 TERMINAL_RUN_STATUSES = frozenset(
     {"succeeded", "failed", "cancelled", "interrupted"}
@@ -102,7 +108,7 @@ class SaarthiConnectionWorker:
         if not isinstance(config, SaarthiConfig):
             raise TypeError("A SaarthiConfig instance is required.")
         self.config = config
-        self.events = events if events is not None else queue.Queue()
+        self.events = events if events is not None else queue.Queue(maxsize=256)
         self.event_type = event_type
         self.client = client if client is not None else SaarthiClient(config)
         self.run_store = run_store if run_store is not None else RunMonitorStore()
@@ -121,6 +127,8 @@ class SaarthiConnectionWorker:
         self._pending_keys = set()
         self._pending_activation = None
         self._pending_submission = None
+        self._pending_approvals = {}
+        self._pending_cancellations = {}
 
     @property
     def running(self) -> bool:
@@ -231,6 +239,38 @@ class SaarthiConnectionWorker:
             ("confirm_task_submission", confirmation_id, approved),
         )
 
+    def request_run_approval(self, run_id) -> bool:
+        """Queue a read-only check and an approval confirmation prompt."""
+
+        return self._submit(
+            ("prepare_run_approval", repr(run_id)),
+            ("prepare_run_approval", run_id),
+        )
+
+    def confirm_run_approval(self, confirmation_id, approved) -> bool:
+        """Queue the user's explicit approve or reject decision."""
+
+        return self._submit(
+            ("confirm_run_approval", repr(confirmation_id)),
+            ("confirm_run_approval", confirmation_id, approved),
+        )
+
+    def request_run_cancellation(self, run_id) -> bool:
+        """Queue a read-only check and a cancellation confirmation prompt."""
+
+        return self._submit(
+            ("prepare_run_cancellation", repr(run_id)),
+            ("prepare_run_cancellation", run_id),
+        )
+
+    def confirm_run_cancellation(self, confirmation_id) -> bool:
+        """Queue one explicitly confirmed run cancellation."""
+
+        return self._submit(
+            ("confirm_run_cancellation", repr(confirmation_id)),
+            ("confirm_run_cancellation", confirmation_id),
+        )
+
     def start_run_monitoring(
         self,
         run_id,
@@ -293,6 +333,8 @@ class SaarthiConnectionWorker:
             self._closed = True
             self._pending_activation = None
             self._pending_submission = None
+            self._pending_approvals = {}
+            self._pending_cancellations = {}
             self._stop.set()
             self._wake.set()
             thread = self._thread
@@ -342,8 +384,19 @@ class SaarthiConnectionWorker:
         return status
 
     def _emit(self, event: dict):
+        payload = _redact_value(event, self.config.host_token)
         try:
-            self.events.put(_redact_value(event, self.config.host_token))
+            self.events.put(payload, block=False)
+        except queue.Full:
+            # Drop the oldest non-critical event to make room for this one.
+            try:
+                self.events.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.events.put(payload, block=False)
+            except queue.Full:
+                pass
         except Exception:
             pass
 
@@ -1287,6 +1340,224 @@ class SaarthiConnectionWorker:
             f"{detail.status}.",
         )
 
+    def _emit_run_control_error(self, name, operation, error):
+        error_payload = self._error_payload(error)
+        confirmation_id = (
+            operation[1]
+            if isinstance(operation, tuple) and len(operation) > 1
+            else None
+        )
+        if name == "confirm_run_approval":
+            event = {
+                "type": EVENT_APPROVAL_RESULT,
+                "ok": False,
+                "operation": "approve_run",
+                "confirmation_id": confirmation_id,
+                "error": error_payload,
+                "message": error_payload["message"],
+            }
+        elif name == "confirm_run_cancellation":
+            event = {
+                "type": EVENT_CANCELLATION_RESULT,
+                "ok": False,
+                "race": False,
+                "cancelled": False,
+                "operation": "cancel_run",
+                "confirmation_id": confirmation_id,
+                "error": error_payload,
+                "message": error_payload["message"],
+            }
+        else:
+            event = {
+                "type": EVENT_ERROR,
+                "ok": False,
+                "operation": name,
+                "ambiguous": False,
+                "error": error_payload,
+                "message": error_payload["message"],
+            }
+        self._emit(event)
+
+    def _monitor_after_run_control(
+        self, run_id, project_id, goal, status, *, replace=False
+    ):
+        project = None
+        if isinstance(project_id, str) and project_id.strip():
+            project = {
+                "id": project_id,
+                "name": "",
+                "folder": "",
+                "folder_path": "",
+            }
+        clean_status = status if status in RUN_STATUSES else ""
+        if replace:
+            with self._lock:
+                self._monitors.pop(run_id, None)
+        self._add_monitor(
+            run_id,
+            project,
+            redact_long_text(
+                goal if isinstance(goal, str) else "",
+                self.config.host_token,
+                5000,
+            ),
+            clean_status,
+            0,
+            "",
+            auto_started=True,
+        )
+
+    def _handle_confirm_run_approval(self, confirmation_id, approved):
+        if not isinstance(confirmation_id, str) or not confirmation_id.strip():
+            self._emit_run_control_error(
+                "confirm_run_approval",
+                ("confirm_run_approval", confirmation_id, approved),
+                SaarthiValidationError("A confirmation ID is required."),
+            )
+            return
+        if not isinstance(approved, bool):
+            self._emit_run_control_error(
+                "confirm_run_approval",
+                ("confirm_run_approval", confirmation_id, approved),
+                SaarthiValidationError(
+                    "Approval decision must be true or false."
+                ),
+            )
+            return
+        with self._lock:
+            proposal = self._pending_approvals.pop(confirmation_id, None)
+        if proposal is None:
+            self._emit_run_control_error(
+                "confirm_run_approval",
+                ("confirm_run_approval", confirmation_id, approved),
+                SaarthiValidationError(
+                    "No matching Saarthi approval confirmation is pending."
+                ),
+            )
+            return
+        if self._stop.is_set():
+            return
+        confirmation = proposal.confirm(approved)
+        result = self.client.decide_run_approval(
+            proposal.run_id, confirmation=confirmation
+        )
+        if self._stop.is_set():
+            return
+        message = (
+            "Saarthi confirmed that the requested action was approved."
+            if approved
+            else "Saarthi confirmed that the requested action was rejected."
+        )
+        self._emit(
+            {
+                "type": EVENT_APPROVAL_RESULT,
+                "ok": True,
+                "operation": "approve_run",
+                "confirmation_id": confirmation_id,
+                "run_id": proposal.run_id,
+                "project_id": proposal.project_id,
+                "task_description": proposal.goal,
+                "pending_action": proposal.pending_action.to_dict(),
+                "approved": approved,
+                "action": result.action,
+                "status": result.status,
+                "result": result.to_dict(),
+                "message": message,
+            }
+        )
+        self._monitor_after_run_control(
+            proposal.run_id,
+            proposal.project_id,
+            proposal.goal,
+            result.status,
+            replace=True,
+        )
+
+    def _handle_confirm_run_cancellation(self, confirmation_id):
+        if not isinstance(confirmation_id, str) or not confirmation_id.strip():
+            self._emit_run_control_error(
+                "confirm_run_cancellation",
+                ("confirm_run_cancellation", confirmation_id),
+                SaarthiValidationError("A confirmation ID is required."),
+            )
+            return
+        with self._lock:
+            proposal = self._pending_cancellations.pop(confirmation_id, None)
+        if proposal is None:
+            self._emit_run_control_error(
+                "confirm_run_cancellation",
+                ("confirm_run_cancellation", confirmation_id),
+                SaarthiValidationError(
+                    "No matching Saarthi cancellation confirmation is pending."
+                ),
+            )
+            return
+        if self._stop.is_set():
+            return
+        confirmation = proposal.confirm(True)
+        try:
+            result = self.client.cancel_run(
+                proposal.run_id, confirmation=confirmation
+            )
+        except SaarthiHttpError as error:
+            if getattr(error, "status", None) != 400:
+                raise
+            current_status = ""
+            goal = proposal.goal
+            try:
+                detail = self.client.get_run(proposal.run_id)
+            except Exception:
+                detail = None
+            if detail is not None:
+                current_status = detail.status
+                goal = detail.goal
+            if self._stop.is_set():
+                return
+            self._emit(
+                {
+                    "type": EVENT_CANCELLATION_RACE,
+                    "ok": False,
+                    "race": True,
+                    "cancelled": False,
+                    "operation": "cancel_run",
+                    "confirmation_id": confirmation_id,
+                    "run_id": proposal.run_id,
+                    "status": current_status,
+                    "terminal": current_status in TERMINAL_RUN_STATUSES,
+                    "message": (
+                        "The run was no longer active when cancellation "
+                        "arrived. Saarthi did not cancel it. Its current "
+                        "status is being refreshed."
+                    ),
+                }
+            )
+            self._monitor_after_run_control(
+                proposal.run_id,
+                proposal.project_id,
+                goal,
+                current_status,
+                replace=True,
+            )
+            return
+        if self._stop.is_set():
+            return
+        self._emit(
+            {
+                "type": EVENT_CANCELLATION_RESULT,
+                "ok": True,
+                "race": False,
+                "cancelled": True,
+                "operation": "cancel_run",
+                "confirmation_id": confirmation_id,
+                "run_id": proposal.run_id,
+                "project_id": proposal.project_id,
+                "task_description": proposal.goal,
+                "status": result.status,
+                "result": result.to_dict(),
+                "message": "Saarthi confirmed that the run was cancelled.",
+            }
+        )
+
     def _execute_operation(self, key, operation):
         name = operation[0]
         try:
@@ -1441,9 +1712,56 @@ class SaarthiConnectionWorker:
             elif name == "confirm_activation":
                 _, confirmation_id, approved = operation
                 self._handle_confirm_activation(confirmation_id, approved)
+            elif name == "prepare_run_approval":
+                _, run_id = operation
+                proposal = self.client.prepare_run_approval(run_id)
+                if self._stop.is_set():
+                    return
+                with self._lock:
+                    self._pending_approvals[proposal.confirmation_id] = proposal
+                self._emit(
+                    {
+                        "type": EVENT_APPROVAL_CONFIRMATION,
+                        "ok": True,
+                        "confirmation_id": proposal.confirmation_id,
+                        "requires_confirmation": True,
+                        "prompt": proposal.prompt,
+                        **proposal.to_dict(),
+                    }
+                )
+            elif name == "confirm_run_approval":
+                _, confirmation_id, approved = operation
+                self._handle_confirm_run_approval(confirmation_id, approved)
+            elif name == "prepare_run_cancellation":
+                _, run_id = operation
+                proposal = self.client.prepare_run_cancellation(run_id)
+                if self._stop.is_set():
+                    return
+                with self._lock:
+                    self._pending_cancellations[proposal.confirmation_id] = proposal
+                self._emit(
+                    {
+                        "type": EVENT_CANCELLATION_CONFIRMATION,
+                        "ok": True,
+                        "confirmation_id": proposal.confirmation_id,
+                        "requires_confirmation": True,
+                        "prompt": proposal.prompt,
+                        **proposal.to_dict(),
+                    }
+                )
+            elif name == "confirm_run_cancellation":
+                _, confirmation_id = operation
+                self._handle_confirm_run_cancellation(confirmation_id)
         except Exception as error:
             if not self._stop.is_set():
-                if name == "prepare_task_submission":
+                if name in ("prepare_run_approval", "confirm_run_approval"):
+                    self._emit_run_control_error(name, operation, error)
+                elif name in (
+                    "prepare_run_cancellation",
+                    "confirm_run_cancellation",
+                ):
+                    self._emit_run_control_error(name, operation, error)
+                elif name == "prepare_task_submission":
                     self._emit_submission_failure(error, stage="prepare")
                 elif name == "confirm_task_submission":
                     confirmation_id = (
@@ -1529,6 +1847,15 @@ class SaarthiConnectionWorker:
                         self.events.put(
                             {"type": self.event_type, "status": safe_dict}
                         )
+                    except queue.Full:
+                        # Drop oldest event to make room.
+                        try:
+                            self.events.get_nowait()
+                        except queue.Empty:
+                            pass
+                        self.events.put(
+                            {"type": self.event_type, "status": safe_dict}
+                        )
                     except Exception:
                         pass
                     continue
@@ -1542,6 +1869,31 @@ class SaarthiConnectionWorker:
                     )
                 if timeout > 0:
                     self._wake.wait(timeout)
+        except Exception as error:
+            if not self._stop.is_set():
+                try:
+                    self._emit(
+                        {
+                            "type": EVENT_ERROR,
+                            "ok": False,
+                            "operation": "worker",
+                            "ambiguous": False,
+                            "error": {
+                                "category": "invalid_response",
+                                "message": "Saarthi background worker stopped unexpectedly.",
+                                "status_code": None,
+                                "code": None,
+                                "request_id": None,
+                                "retry_after": None,
+                            },
+                            "message": (
+                                "Saarthi background worker stopped unexpectedly. "
+                                "Restart JARVIS if the problem persists."
+                            ),
+                        }
+                    )
+                except Exception:
+                    pass
         finally:
             try:
                 self.client.close()
@@ -1550,6 +1902,8 @@ class SaarthiConnectionWorker:
             with self._lock:
                 self._pending_activation = None
                 self._pending_submission = None
+                self._pending_approvals = {}
+                self._pending_cancellations = {}
                 self._running = False
                 self._checking = False
                 self._thread = None

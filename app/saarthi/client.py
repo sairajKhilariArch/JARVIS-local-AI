@@ -569,6 +569,124 @@ class TaskSubmissionResult:
 
 
 @dataclass(frozen=True)
+class RunApprovalProposal:
+    """Verified details of one awaiting-approval request (Phase 3.5)."""
+
+    confirmation_id: str
+    run_id: str
+    project_id: str
+    goal: str
+    status: str
+    pending_action: PendingAction
+    allow_writes: bool
+    allow_commands: bool
+    auto_approve: bool
+    allow_mcp: bool
+    prompt: str
+
+    def confirm(self, approved):
+        if not isinstance(approved, bool):
+            raise SaarthiValidationError(
+                "Approval decision must be true or false."
+            )
+        return RunControlConfirmation(
+            confirmation_id=self.confirmation_id,
+            run_id=self.run_id,
+            kind="approve",
+            approved=approved,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "project_id": self.project_id,
+            "task_description": self.goal,
+            "status": self.status,
+            "pending_action": self.pending_action.to_dict(),
+            "permissions": {
+                "allowWrites": self.allow_writes,
+                "allowCommands": self.allow_commands,
+                "autoApprove": self.auto_approve,
+                "allowMcp": self.allow_mcp,
+            },
+        }
+
+
+@dataclass(frozen=True)
+class RunCancellationProposal:
+    """Verified details of one cancellable run (Phase 3.5)."""
+
+    confirmation_id: str
+    run_id: str
+    project_id: str
+    goal: str
+    status: str
+    prompt: str
+
+    def confirm(self, approved):
+        if approved is not True:
+            raise SaarthiValidationError(
+                "Cancellation must be explicitly confirmed."
+            )
+        return RunControlConfirmation(
+            confirmation_id=self.confirmation_id,
+            run_id=self.run_id,
+            kind="cancel",
+            approved=True,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "project_id": self.project_id,
+            "task_description": self.goal,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class RunControlConfirmation:
+    """Single-use user confirmation for approve/reject or cancel."""
+
+    confirmation_id: str
+    run_id: str
+    kind: str
+    approved: bool
+
+    def __post_init__(self):
+        if not isinstance(self.confirmation_id, str) or not self.confirmation_id.strip():
+            raise SaarthiValidationError("Run control confirmation is invalid.")
+        if not isinstance(self.run_id, str) or not self.run_id.strip():
+            raise SaarthiValidationError("Run control confirmation is invalid.")
+        if self.kind not in ("approve", "cancel"):
+            raise SaarthiValidationError("Run control confirmation is invalid.")
+        if not isinstance(self.approved, bool):
+            raise SaarthiValidationError("Run control confirmation is invalid.")
+        if self.kind == "cancel" and self.approved is not True:
+            raise SaarthiValidationError(
+                "Cancellation must be explicitly confirmed."
+            )
+
+
+@dataclass(frozen=True)
+class RunControlResult:
+    run_id: str
+    action: str
+    status: str
+    approved: Optional[bool] = None
+
+    def to_dict(self) -> dict:
+        payload = {
+            "run_id": self.run_id,
+            "action": self.action,
+            "status": self.status,
+        }
+        if self.approved is not None:
+            payload["approved"] = self.approved
+        return payload
+
+
+@dataclass(frozen=True)
 class ConnectionStatus:
     reachable: bool = False
     authenticated: bool = False
@@ -2064,6 +2182,170 @@ class SaarthiClient:
                 adopted_existing=False,
                 confirmed_by="post_response",
             )
+
+    def prepare_run_approval(self, run_id) -> RunApprovalProposal:
+        """Read one run and require a real pending approval request.
+
+        Performs only GET. Never approves, rejects, or changes permissions.
+        """
+
+        self._ensure_enabled()
+        clean_id = validate_run_id(run_id)
+        detail = self.get_run(clean_id)
+        if detail.status != "awaiting_approval" or detail.pending_action is None:
+            raise SaarthiValidationError(
+                "This run is not waiting for an approval decision."
+            )
+        action = detail.pending_action
+        permissions = (
+            f"File writes: {'allowed' if detail.allow_writes else 'not allowed'}\n"
+            f"Commands: {'allowed' if detail.allow_commands else 'not allowed'}\n"
+            f"Automatic approval: {'on' if detail.auto_approve else 'off'}\n"
+            f"MCP: {'allowed' if detail.allow_mcp else 'not allowed'}"
+        )
+        prompt = redact_token(
+            "Approve this requested operation in Saarthi Studio?\n\n"
+            f"Run: {clean_id}\n"
+            f"Task: {detail.goal}\n"
+            f"Operation: {action.summary or action.tag}\n"
+            f"Action type: {action.tag}\n"
+            f"{permissions}",
+            self.config.host_token,
+        )
+        return RunApprovalProposal(
+            confirmation_id=secrets.token_urlsafe(24),
+            run_id=clean_id,
+            project_id=detail.project_id,
+            goal=detail.goal,
+            status=detail.status,
+            pending_action=action,
+            allow_writes=detail.allow_writes,
+            allow_commands=detail.allow_commands,
+            auto_approve=detail.auto_approve,
+            allow_mcp=detail.allow_mcp,
+            prompt=prompt,
+        )
+
+    def decide_run_approval(
+        self, run_id, *, confirmation=None
+    ) -> RunControlResult:
+        """Send one confirmed approve/reject POST to Saarthi Studio."""
+
+        self._ensure_enabled()
+        clean_id = validate_run_id(run_id)
+        if not isinstance(confirmation, RunControlConfirmation):
+            raise SaarthiConfirmationRequiredError(
+                "Explicit user confirmation is required before approving or rejecting."
+            )
+        if confirmation.kind != "approve" or confirmation.run_id != clean_id:
+            raise SaarthiConfirmationRequiredError(
+                "The approval confirmation does not match the requested run."
+            )
+        if self._closed:
+            raise SaarthiConfigurationError("Saarthi client is closed.")
+        with self._operation_guard(f"approve:{clean_id}"):
+            with self._operation_lock:
+                if confirmation.confirmation_id in self._used_confirmations:
+                    raise SaarthiConfirmationRequiredError(
+                        "This approval confirmation was already used."
+                    )
+                self._used_confirmations.add(confirmation.confirmation_id)
+            path = f"{RUNS_PATH}/{quote(clean_id, safe='')}/approve"
+            payload = self._request_json(
+                path,
+                method="POST",
+                json_body={"approve": bool(confirmation.approved)},
+            )
+        if payload.get("ok") is not True:
+            raise SaarthiInvalidResponseError(
+                "Saarthi host did not confirm the approval decision."
+            )
+        status = _validate_run_status(payload.get("status"))
+        if confirmation.approved is False and status != "failed":
+            raise SaarthiInvalidResponseError(
+                "Saarthi host returned an unexpected status for a rejected action."
+            )
+        return RunControlResult(
+            run_id=clean_id,
+            action="approve" if confirmation.approved else "reject",
+            status=status,
+            approved=confirmation.approved,
+        )
+
+    def prepare_run_cancellation(self, run_id) -> RunCancellationProposal:
+        """Read one non-terminal run before asking the user about cancellation."""
+
+        self._ensure_enabled()
+        clean_id = validate_run_id(run_id)
+        detail = self.get_run(clean_id)
+        if detail.status not in (
+            "queued",
+            "running",
+            "awaiting_approval",
+            "paused",
+        ):
+            raise SaarthiValidationError(
+                "This run has already finished and cannot be cancelled."
+            )
+        prompt = redact_token(
+            "Cancel this Saarthi run? Cancellation may interrupt the current "
+            "execution step.\n\n"
+            f"Run: {clean_id}\n"
+            f"Task: {detail.goal}\n"
+            f"Current status: {detail.status}",
+            self.config.host_token,
+        )
+        return RunCancellationProposal(
+            confirmation_id=secrets.token_urlsafe(24),
+            run_id=clean_id,
+            project_id=detail.project_id,
+            goal=detail.goal,
+            status=detail.status,
+            prompt=prompt,
+        )
+
+    def cancel_run(
+        self, run_id, *, confirmation=None
+    ) -> RunControlResult:
+        """Send one confirmed cancel POST to Saarthi Studio.
+
+        A run is reported as cancelled only when Saarthi answers with
+        ok: true and status: cancelled.
+        """
+
+        self._ensure_enabled()
+        clean_id = validate_run_id(run_id)
+        if not isinstance(confirmation, RunControlConfirmation):
+            raise SaarthiConfirmationRequiredError(
+                "Explicit user confirmation is required before cancelling a run."
+            )
+        if confirmation.kind != "cancel" or confirmation.run_id != clean_id:
+            raise SaarthiConfirmationRequiredError(
+                "The cancellation confirmation does not match the requested run."
+            )
+        if self._closed:
+            raise SaarthiConfigurationError("Saarthi client is closed.")
+        with self._operation_guard(f"cancel:{clean_id}"):
+            with self._operation_lock:
+                if confirmation.confirmation_id in self._used_confirmations:
+                    raise SaarthiConfirmationRequiredError(
+                        "This cancellation confirmation was already used."
+                    )
+                self._used_confirmations.add(confirmation.confirmation_id)
+            path = f"{RUNS_PATH}/{quote(clean_id, safe='')}/cancel"
+            payload = self._request_json(path, method="POST", json_body={})
+        if payload.get("ok") is not True:
+            raise SaarthiInvalidResponseError(
+                "Saarthi host did not confirm the cancellation."
+            )
+        status = _validate_run_status(payload.get("status"))
+        if status != "cancelled":
+            raise SaarthiInvalidResponseError(
+                "Saarthi host did not confirm that the run was cancelled."
+            )
+        return RunControlResult(
+            run_id=clean_id, action="cancel", status=status
+        )
 
     def is_reachable(self) -> bool:
         """Return True when the host answered over verified TLS/HTTPS.

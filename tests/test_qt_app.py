@@ -549,9 +549,10 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(set(self.window._workspace_buttons), {"Chat", "Code", "Details"})
 
     def test_nav_files_and_code_open_code_view(self):
-        self.assertEqual(self.window.pages.count(), 3)
+        self.assertEqual(self.window.pages.count(), 4)
         self.assertIs(self.window.pages.widget(0), self.window.chat_page)
         self.assertIs(self.window.pages.widget(1), self.window.code_studio)
+        self.assertIs(self.window.pages.widget(3), self.window.saarthi_page)
         self.window._activate_nav("code")
         self.assertEqual(self.window.pages.currentIndex(), 1)
         self.assertEqual(self.window._nav_section, "code")

@@ -24,6 +24,7 @@ NAV_ICONS = {
     "home": "home",
     "chat": "message-square",
     "code": "code",
+    "saarthi": "sparkles",
     "tasks": "list-checks",
     "memory": "brain",
     "tools": "wrench",

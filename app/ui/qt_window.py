@@ -87,6 +87,7 @@ from app.ui.design_system import (
     icon as ds_icon, refresh_switches,
 )
 from app.ui.code_tools import CodeSettingsDialog, QuickPickDialog
+from app.ui.saarthi_panel import SaarthiPage
 from app.ui.conversation_spine import ConversationSpine
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.ui.services import (
@@ -120,6 +121,7 @@ NAV_SECTIONS = (
     ("home", "\u2302", "Home"),
     ("chat", "\u25c8", "Chat"),
     ("code", "</>", "Code Studio"),
+    ("saarthi", "*", "Saarthi"),
     ("tasks", "\u2630", "Tasks"),
     ("memory", "\u2665", "Memory"),
     ("tools", "\u2692", "Tools & Skills"),
@@ -1642,6 +1644,20 @@ class QtJarvisWindow(QMainWindow):
         layout.addWidget(sep)
         self._sidebar_separator = sep
 
+        saarthi_btn = QPushButton("Saarthi")
+        saarthi_btn.setObjectName("navLabel")
+        saarthi_btn.setMinimumHeight(36)
+        saarthi_btn.setToolTip("Saarthi Studio development tasks")
+        saarthi_btn.setAccessibleName("Saarthi Studio")
+        saarthi_btn.setIcon(ds_icon("sparkles", self.colors, 18))
+        saarthi_btn.setCursor(Qt.PointingHandCursor)
+        saarthi_btn.setCheckable(True)
+        saarthi_btn.clicked.connect(lambda: self._activate_nav("saarthi"))
+        layout.addWidget(saarthi_btn)
+        self.sidebar_saarthi_btn = saarthi_btn
+        self._nav_buttons["saarthi"] = saarthi_btn
+        self._nav_labels["saarthi"] = saarthi_btn
+
         settings_btn = QPushButton("Settings")
         settings_btn.setObjectName("navLabel")
         settings_btn.setMinimumHeight(36)
@@ -1984,6 +2000,11 @@ class QtJarvisWindow(QMainWindow):
         details_intro.setStyleSheet(f"color:{colors['muted']};")
         self._details_layout.addWidget(details_intro)
         self.pages.addWidget(self.details_page)
+        # Saarthi Studio page (index 3). Separate from Code Studio files.
+        self.saarthi_page = SaarthiPage(self)
+        self.pages.addWidget(self.saarthi_page)
+        self._saarthi_chat_log = []
+        self._saarthi_notifications = []
         layout.addWidget(self.pages, 1)
         self._build_input()
         self.hint = QLabel(HINT)
@@ -2365,6 +2386,11 @@ class QtJarvisWindow(QMainWindow):
         page = self.prefs.get("workspace_page", workspace)
         if page == "Details" and hasattr(self, "pages"):
             self._open_details_page()
+        if (
+            self.prefs.get("nav_section") == "saarthi"
+            and hasattr(self, "saarthi_page")
+        ):
+            self._activate_nav("saarthi", save=False)
 
     def _set_workspace_mode(self, mode, save=True):
         if mode == "Details":
@@ -3080,6 +3106,22 @@ class QtJarvisWindow(QMainWindow):
             str(display_text) if display_text is not None else str(text),
             source,
         )
+        # A clear development request goes to the Saarthi page as a draft.
+        # It is never submitted here and normal chat messages are untouched.
+        page = getattr(self, "saarthi_page", None)
+        if (
+            page is not None
+            and getattr(self.service, "saarthi", None) is not None
+            and not str(text).startswith("[Code Studio]")
+        ):
+            try:
+                guidance = page.chat_guidance(str(text))
+            except Exception:
+                guidance = None
+            if guidance is not None:
+                self._saarthi_chat_message(guidance)
+                self._set_activity("Saarthi task draft")
+                return
         self._begin_busy("Thinking")
         self.tool_mark = self.service.audit_mark()
 
@@ -3748,6 +3790,10 @@ class QtJarvisWindow(QMainWindow):
 
         kind = event.get("type")
 
+        if isinstance(kind, str) and kind.startswith("saarthi_"):
+            self._handle_saarthi_event(event)
+            return
+
         if kind == "plan_update":
             plan = event.get("plan")
             self._plan_state = plan if isinstance(plan, dict) else {}
@@ -4108,6 +4154,77 @@ class QtJarvisWindow(QMainWindow):
                 else self.colors["muted"],
             )
             self._update_voice_controls()
+
+    def _handle_saarthi_event(self, event):
+        """Route one background Saarthi event to the page and chat."""
+
+        page = getattr(self, "saarthi_page", None)
+        if page is None:
+            return
+        try:
+            result = page.apply_event(event)
+        except Exception:
+            return
+        for _key, text in result.get("chat", []):
+            self._saarthi_chat_message(text)
+        for item in result.get("notify", []):
+            self._notify_saarthi(item)
+        if result.get("voice"):
+            self._speak_saarthi_notification(result)
+
+    def _saarthi_chat_message(self, text):
+        text = str(text or "").strip()
+        if not text:
+            return
+        self._saarthi_chat_log.append(text)
+        try:
+            self._sync_empty_state()
+            self.chat_view.add_assistant(
+                text, stamp=format_message_time(time.time())
+            )
+            self.chat_view.scroll_to_bottom()
+            self._sync_conversation_spine()
+        except Exception:
+            pass
+
+    def _notify_saarthi(self, item):
+        text = str(item.get("text", "") or "").strip()
+        key = str(item.get("key", "saarthi") or "saarthi")
+        if not text:
+            return
+        self._saarthi_notifications.append(item)
+        hud = getattr(self, "hud", None)
+        if hud is not None:
+            try:
+                hud.notify("saarthi:" + key, text, seconds=14)
+            except Exception:
+                pass
+        try:
+            self._set_activity(text)
+        except Exception:
+            pass
+
+    def _speak_saarthi_notification(self, result):
+        prefs = getattr(self, "prefs", None)
+        voice = getattr(self, "voice", None)
+        if prefs is None or voice is None:
+            return
+        try:
+            if not prefs.allows_voice_output() or voice.speaking:
+                return
+        except Exception:
+            return
+        text = ""
+        for item in result.get("notify", []):
+            if item.get("text"):
+                text = str(item["text"])
+                break
+        if not text:
+            return
+        try:
+            voice.speak(text, language=self.service.language())
+        except Exception:
+            pass
 
     def _on_reply(self, event):
         source = event.get("source", "text")
@@ -4671,6 +4788,11 @@ class QtJarvisWindow(QMainWindow):
             except Exception:
                 pass
         self.chat_view.set_theme(self.colors, self.fonts)
+        if hasattr(self, "saarthi_page"):
+            try:
+                self.saarthi_page.apply_theme(self.colors, self.fonts)
+            except Exception:
+                pass
         qt_theme.apply(QApplication.instance(), self.colors)
         self.setStyleSheet(qt_theme.stylesheet(self.colors))
         self._render_current()
@@ -4724,10 +4846,10 @@ class QtJarvisWindow(QMainWindow):
         group.setExclusive(True)
 
         self._nav_heading(layout, "MAIN")
-        for key, icon, label in NAV_SECTIONS[:7]:
+        for key, icon, label in NAV_SECTIONS[:8]:
             self._add_nav_button(layout, group, key, icon, label)
         self._nav_heading(layout, "PERSONAL")
-        for key, icon, label in NAV_SECTIONS[7:]:
+        for key, icon, label in NAV_SECTIONS[8:]:
             self._add_nav_button(layout, group, key, icon, label)
         layout.addStretch(0)
 
@@ -4801,6 +4923,19 @@ class QtJarvisWindow(QMainWindow):
             self._nav_section = key
             if save:
                 self.prefs.set("nav_section", key)
+            return
+        if key == "saarthi":
+            if hasattr(self, "saarthi_page"):
+                self.pages.setCurrentWidget(self.saarthi_page)
+                self.saarthi_page.refresh()
+            if hasattr(self, "workspace_title"):
+                self.workspace_title.setText("Saarthi Studio")
+            for btn in getattr(self, "_workspace_buttons", {}).values():
+                btn.setChecked(False)
+            self._set_activity("Saarthi Studio")
+            self._nav_section = "saarthi"
+            if save:
+                self.prefs.set("nav_section", "saarthi")
             return
         if key in ("code", "terminal"):
             self._set_workspace_mode("Code", save=False)

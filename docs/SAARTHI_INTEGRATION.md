@@ -1,23 +1,30 @@
-# Saarthi Studio Integration (Phase 3.1 through Phase 3.4)
+# Saarthi Studio Integration (Phase 3.1 through Phase 3.7)
 
 This document describes the JARVIS side of the Phase 3.1 connection foundation,
 Phase 3.2 project and workspace management, Phase 3.3 development task
-submission, and Phase 3.4 background task monitoring. JARVIS and Saarthi Studio
-remain separate repositories and separate applications. JARVIS talks to
-Saarthi Studio only through Saarthi's existing authenticated HTTPS Host API.
+submission, Phase 3.4 background task monitoring, and Phase 3.5 Qt user
+interface integration. JARVIS and Saarthi Studio remain separate repositories
+and separate applications. JARVIS talks to Saarthi Studio only through
+Saarthi's existing authenticated HTTPS Host API.
 
-> **Status: connection foundation, project management, confirmed task
-> submission and read-only background monitoring.** JARVIS can check whether a
-> configured local Saarthi Studio Host API is reachable, authenticate, read its
-> API version and capabilities, verify `features.agent_runs == true`, list
-> projects, create a project, request explicit-confirmation activation of a
-> project's workspace, submit one development task after explicit confirmation,
-> and poll submitted runs for status, progress, approval notices, and final
-> output. It does **not** execute approvals or rejections, cancel runs, retry
-> or resume runs, approve actions, write files, run commands, or enable
-> `allowWrites`, `allowCommands`, `autoApprove`, or `allowMcp`. There are no
-> Saarthi UI controls or voice commands yet. Full JARVIS/Saarthi integration is
-> not complete.
+> **Status: UI integration implemented for connection, projects, confirmed
+> submission, monitoring, approvals, cancellation, final results and natural
+> chat drafts.** JARVIS can show Saarthi connection state in Settings, list and
+> create Saarthi projects, activate a workspace only after explicit
+> confirmation and verified `workspace.open == true`, submit one task after the
+> Phase 3.3 confirmation, watch active and recent runs, view final output, and
+> explicitly approve, reject or cancel a run using the verified APIs below.
+> Permissions stay fixed at `allowWrites=false`, `allowCommands=false`,
+> `autoApprove=false`, `allowMcp=false`. JARVIS never approves automatically,
+> never submits a task automatically, never activates a workspace silently, and
+> never opens or applies generated files. There are no Saarthi voice commands;
+> only important status notifications and final results are voice-eligible.
+> Phase 3.6 live integration checks were performed against the running local
+> Saarthi Studio instance. JARVIS authenticated over HTTPS, received connection
+> status, created and monitored a run, displayed approval and cancellation
+> results, and stopped monitoring when the run reached a terminal status. UI
+> checks with simulated events and fake workers remain part of the automated
+> regression suite.
 
 ## Configuration
 
@@ -25,7 +32,7 @@ The integration is **disabled by default**. JARVIS does not contact Saarthi when
 it is disabled.
 
 Defaults are defined in `config/settings.py` and validated strictly in
-`app/saarthi/config.py`. Phase 3.4 does not change any configuration rule.
+`app/saarthi/config.py`. Phase 3.5 does not change any configuration rule.
 
 | Environment variable | Default | Notes |
 | --- | --- | --- |
@@ -332,6 +339,34 @@ permission flags are booleans, timestamps are numeric, `pendingAction` is valid,
 for progress handling. An unknown run status or malformed detail is an invalid
 response, never successful completion.
 
+### Run approval and cancellation (Phase 3.5)
+
+Verified from Saarthi Studio's authoritative `approve_run` and `cancel_run`
+handlers in `app/src/agent/agent.rs` and the Host API route/auth wall:
+
+- Approve/reject: `POST /api/host/v1/runs/{id}/approve` with JSON body
+  `{"approve": true|false}`. Saarthi requires the run to be in
+  `awaiting_approval` with a non-empty `pendingAction`; otherwise it returns
+  HTTP 400. An approval returns `{"ok": true, "status": ...}`. A rejection
+  records a `rejected` step, finishes the run as `failed`, and returns
+  `{"ok": true, "status": "failed"}`. Missing `approve` returns HTTP 400
+  `"Provide approve: true or false."`. Unknown runs return HTTP 404
+  `"No such run."`. Approval is refused if the run's stored permissions deny
+  the action.
+- Cancellation: `POST /api/host/v1/runs/{id}/cancel` with no required body.
+  Saarthi allows only `running`, `awaiting_approval`, `paused`, or `queued`
+  runs; other statuses return HTTP 400 `"Run is not running."`. Success returns
+  `{"ok": true, "status": "cancelled"}`. If the run finishes between the
+  status check and the cancel write, Saarthi returns the same HTTP 400.
+- JARVIS prepares approval with `GET /api/host/v1/runs/{id}` and verifies
+  `status == awaiting_approval` and a valid `pendingAction` before showing a
+  confirmation. JARVIS prepares cancellation with the same GET and refuses
+  terminal runs before showing a confirmation. Each confirmation is single-use,
+  bound to the exact run and action, and no POST is retried automatically.
+- JARVIS reports a run as cancelled only when Saarthi answers `ok: true` and
+  `status: "cancelled"`. An HTTP 400 race is reported as a cancellation race,
+  the current run detail is refreshed, and the run is not called cancelled.
+
 ### Error behavior
 
 The client handles the three Phase 3.1 error body shapes plus the string error
@@ -396,8 +431,9 @@ project.
 
 JARVIS never activates a project during startup, after project creation, or
 without this explicit confirmation. The Phase 3.1 approach remains: no new Qt
-UI controls or voice commands are added in Phase 3.2. The confirmation prompt
-is delivered through the worker event queue for a future UI or voice consumer.
+UI confirmation controls were added in Phase 3.5; the prompt is delivered
+through the worker event queue and shown as an explicit Qt confirmation dialog.
+No Saarthi voice commands were added.
 Existing JARVIS UI code ignores unknown event types, so existing UI behavior is
 unchanged.
 
@@ -565,6 +601,10 @@ or the same operation is already queued or running):
 | `confirm_task_submission(confirmation_id, approved)` | Queue explicit yes/no answer; only `True` sends one task POST |
 | `start_run_monitoring(run_id, ...)` / `monitor_run(...)` | Queue read-only monitoring for a valid run ID; rejects duplicate active loops |
 | `stop_run_monitoring(run_id)` | Queue a safe stop of one monitoring loop without changing the run |
+| `request_run_approval(run_id)` | Queue a read-only run check and approval confirmation prompt; never sends approve/reject |
+| `confirm_run_approval(confirmation_id, approved)` | Queue the explicit approve or reject decision; sends one approval POST only |
+| `request_run_cancellation(run_id)` | Queue a read-only non-terminal check and cancellation confirmation prompt; never sends cancel |
+| `confirm_run_cancellation(confirmation_id)` | Queue one explicitly confirmed cancellation POST |
 
 Events use clear types:
 
@@ -594,6 +634,11 @@ Events use clear types:
 | `saarthi_run_interrupted` | Terminal interruption: includes `run_id`, `status: "interrupted"`, `terminal: true`, `interrupted: true`, `error`, `message` noting JARVIS did not restart it |
 | `saarthi_run_monitoring_error` | Monitoring error: `{"ok": false, "run_id", "project", "task_description", "last_status", "retrying": bool, "monitoring_state", "ambiguous": false, "error": {...}, "retry_in": seconds (temporary only), "message"}` |
 | `saarthi_run_monitoring_stopped` | Monitoring stopped: `{"ok": true, "run_id", "status", "terminal": bool, "reason": "terminal_status"|"fatal_error"|"requested", "message"}` |
+| `saarthi_approval_confirmation_required` | Verified approval request prompt: includes `confirmation_id`, `run_id`, `project_id`, `task_description`, `status`, `pending_action`, permissions, `prompt`, `requires_confirmation` |
+| `saarthi_approval_result` | Approval decision result: `{"ok": true, "run_id", "approved": bool, "action": "approve"|"reject", "status", "message"}` or `ok: false` with `error` |
+| `saarthi_cancellation_confirmation_required` | Verified cancellation prompt: includes `confirmation_id`, `run_id`, `project_id`, `task_description`, current `status`, `prompt`, `requires_confirmation` |
+| `saarthi_cancellation_result` | Cancellation result: `{"ok": true, "cancelled": true, "status": "cancelled", "run_id", "message"}` or `ok: false` with `race: false` and `error` |
+| `saarthi_cancellation_race` | Run finished or changed before cancel: `{"ok": false, "race": true, "cancelled": false, "run_id", "status": current status, "terminal": bool, "message"}` |
 
 Operation error names for Phase 3.1/3.2 remain `list_projects`, `create_project`,
 `prepare_activation`, and `activate_project` (confirmation errors and activation
@@ -685,49 +730,143 @@ persistence/recovery, UI responsiveness, and one real loopback HTTPS polling
 test that retrieves final `done` output. No live Saarthi Studio instance is
 contacted by the tests.
 
+Run the Phase 3.5 UI integration tests:
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_saarthi_ui -v
+```
+
+The Phase 3.5 tests cover connection states and reconnect notices, project
+listing/creation/selection, activation confirmation and `workspace.open == false`
+rejection, submission validation and fixed permissions, no automatic submission,
+ambiguous outcomes, all eight run statuses, progress deduplication, multiple
+runs, final and missing output, failed/interrupted display, approval/rejection
+confirmations without automatic calls, cancellation confirmation and race
+handling, terminal-run restrictions, natural-language chat drafts, normal chat
+remaining unaffected, progress not sent to TTS, theme/resize/focus behavior,
+worker event delivery, and shutdown. They use fake workers and offscreen Qt;
+no live Saarthi Studio instance is contacted.
+
 Run the full existing suite:
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
+## Qt UI integration (Phase 3.5)
+
+- **Settings > Saarthi**: shows enabled/disabled, connection status (Disabled,
+  Disconnected, Connecting, Connected, Authentication failed, TLS verification
+  failed, Server unavailable), Host API address, TLS verification status (always
+  on), last successful connection in this session, connection error, and a
+  background Check connection/Reconnect button. The bearer token is never shown
+  and cannot be edited or stored in preferences. The Settings dialog polls only
+  the worker's in-memory status; it never calls the API.
+- **Saarthi page** (visible Saarthi button in the left sidebar, separate from
+  Code Studio): connection summary, project list with active workspace,
+  Load projects, Create project (name + optional folder; never activates),
+  Activate workspace, Development task editor with fixed permission display and
+  Review task and permissions, and Active and recent runs. Saarthi projects are
+  not added to the JARVIS Code Studio file tree or workspace selection.
+- **Workspace activation**: shows project name, location/identity and explains
+  that Saarthi's active workspace will change. Only the explicit answer is sent
+  to the worker. Success is shown only when the verified activation event has
+  `workspace.open === true`; an HTTP 200 or `ok: true` alone is not enough.
+- **Task submission**: validates a non-empty task (up to 5000 characters) and a
+  selected project, then calls the existing Phase 3.3 prepare operation. The
+  confirmation dialog displays project, task, `File writes: not allowed`,
+  `Commands: not allowed`, `Automatic approval: off`, and `MCP: not allowed`.
+  Nothing is submitted unless the user confirms. No second submission path or
+  automatic retry was added.
+- **Run monitoring**: one card per run shows task description, project, run ID,
+  symbol + text status for all eight statuses, current step, up to three newly
+  completed steps, last update time, approval request, monitoring error, and
+  final-output availability. There are no invented percentages or progress bars.
+  View details opens a read-only dialog with all completed steps and the exact
+  final output (selectable, never auto-opened or executed). The page sends no
+  API requests and only receives events from the existing poll loop.
+- **Approval**: an `awaiting_approval` notification and chat message show the
+  actual `pendingAction` summary/tag. Review approval requests a read-only run
+  check, then a dialog shows the operation and permissions with Approve, Reject
+  and Close choices; rejection has a second destructive confirmation. No
+  automatic approval or rejection happens. Permissions are never changed.
+- **Cancellation**: eligible active runs have a destructive Cancel run button.
+  The dialog shows task, project, current status, and interruption warning.
+  Cancel is sent only after explicit confirmation. Terminal runs have no Cancel
+  button, and the client refuses terminal runs before POST. A 400 race is shown
+  as a cancellation race, not as cancelled.
+- **Final result**: the exact Phase 3.4 output is preserved in the run record
+  and details dialog. Missing output explains that the run succeeded but output
+  could not be retrieved. Failed/interrupted runs show only sanitized error
+  information from worker events.
+- **Chat**: clear natural-language development requests (for example "Build a
+  student management system using Python and SQLite.") are detected only when
+  Saarthi is enabled. JARVIS checks connection/project availability, asks for
+  missing information, and otherwise writes a draft into the Saarthi page with
+  the project, task and fixed permissions and says it has not been submitted.
+  General questions and ordinary chat continue through the normal JARVIS LLM
+  path. Saarthi progress milestones, approval requests, failures and final
+  output appear as chat bubbles without ending an in-progress normal reply.
+- **Notifications and voice**: connection lost/restored, task submitted,
+  started, approval required, completed, failed, cancelled, interrupted and
+  cancellation races use the existing HUD notification API with per-event keys
+  to avoid duplicates. Only approval/final/failure/connection-loss events are
+  marked voice-eligible; progress events never call TTS. Existing notification
+  and voice preferences still apply.
+- **Accessibility**: descriptive labels, tooltips/accessibility names on main
+  inputs/buttons, empty and loading text, text status labels plus symbols (not
+  color alone), focusable standard Qt controls with theme focus styling, a
+  scrollable responsive page, dark/light palette updates, and separate
+  destructive styling for Cancel/Reject.
+
 ## Current implementation status
 
-Implemented and unit-tested on the JARVIS side:
+Implemented and tested on the JARVIS side:
 
 - Phase 3.1 connection configuration, HTTPS client, health and capability
   checks, readiness rule, error parsing, token redaction, and background worker.
 - Phase 3.2 project listing, project creation, explicit-confirmation workspace
   activation, strict response validation, duplicate operation prevention, safe
   shutdown, and worker event delivery.
-- Phase 3.3 development task submission with exact verified POST schema,
+- Phase 3.3 development task submission with the exact verified POST schema,
   explicit single-use confirmation, fixed false permissions, recent-run
   inspection for ambiguous POST outcomes, structured results/errors, safe
   worker cancellation/shutdown, and no automatic POST retry.
 - Phase 3.4 read-only run-detail polling on the existing worker thread, status
-  and step progress events, approval-required notices without approval actions,
-  final `done` output extraction, temporary error retry with Retry-After bounds,
-  fatal monitoring-stop handling, safe JSON run-state persistence, and recovery
-  of non-terminal watching runs on restart.
-- Mocked tests and local HTTPS mock-host integration tests; no live Saarthi
-  Studio Host API test has been run.
+  and step progress events, approval-required notices, final `done` output
+  extraction, temporary error retry with Retry-After bounds, fatal
+  monitoring-stop handling, safe JSON run-state persistence, and recovery of
+  non-terminal watching runs on restart.
+- Phase 3.5 Qt Settings connection page, Saarthi main-window page, project and
+  workspace confirmation UI, task confirmation UI, run monitoring/details UI,
+  explicit approval/rejection and cancellation run controls with verified
+  endpoints and race handling, final result display, natural-language chat
+  guidance, existing-notification integration, theme/accessibility support, and
+  mocked/offscreen UI tests.
+- Mocked tests, local HTTPS mock-host tests for Phases 3.1–3.4, offscreen Qt
+  tests with fake workers, and Phase 3.6 live checks against the local Saarthi
+  Studio HTTPS Host API for connection, run creation, monitoring, approval and
+  cancellation.
 
-Not implemented in Phase 3.4:
+Not implemented or not verified in Phase 3.6:
 
-- Approval execution or rejection submission, permission-management UI, and
-  automatic approval. Approval belongs to a later explicitly approved scope.
-- Run cancellation, retry, resume, or restart endpoints.
-- Complete JARVIS Qt UI integration or voice commands; monitoring events are
-  delivered through the existing event queue for a later UI consumer.
-- File writes or command execution through Saarthi.
-- Automatic workspace activation, automatic project selection, or task
-  resubmission.
+- Completion of a full end-to-end development task with generated files against
+  a running Saarthi Studio instance. Live checks used safe no-write tasks and
+  did not modify the user's real project.
+- Saarthi voice commands. Only important notifications/final results are
+  voice-eligible through existing JARVIS voice settings.
+- Run retry, resume, pause, restore, apply or discard controls; only approve,
+  reject and cancel were part of Phase 3.5.
+- Changes to Saarthi's permission system, automatic permission grants, file
+  writes, command execution, MCP, automatic file open/apply, or automatic
+  workspace activation.
+- Editing the Host API address or bearer token inside JARVIS Preferences;
+  configuration remains environment-only.
 
-## Remaining work (not part of Phase 3.4)
+## Remaining work (not part of Phase 3.6)
 
-- Phase 3.5: approval execution and permission workflow (separate approval).
-- Run cancellation and run-control actions for later approved phases.
-- Complete JARVIS UI integration and voice commands for Saarthi, including
-  presentation of confirmation, progress, approval-required, and final output
-  events.
-- End-to-end tests against a running Saarthi Studio Host API.
+- Full generated-file end-to-end verification against a running Saarthi Studio
+  Host API.
+- Any future explicitly approved run-control, permission-workflow or voice
+  command scope.
+- More advanced project metadata management if Saarthi's API adds it.
