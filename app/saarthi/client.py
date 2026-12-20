@@ -2,9 +2,10 @@
 
 Phase 3.1 exposes health and capabilities. Phase 3.2 adds project listing,
 project creation, and explicit-confirmation workspace activation. Phase 3.3
-adds confirmed development task submission and recent-run reconciliation. No
-conversation, chat, file-write, command, approval or progress-polling
-endpoints are exposed.
+adds confirmed development task submission and recent-run reconciliation.
+Phase 3.4 adds read-only run detail retrieval for background monitoring. No
+conversation, chat, file-write, command, approval or run-mutation endpoints
+are exposed.
 """
 
 import json
@@ -452,6 +453,94 @@ class RunList:
 
     def to_dict(self) -> dict:
         return {"runs": [run.to_dict() for run in self.runs]}
+
+
+@dataclass(frozen=True)
+class PendingAction:
+    tag: str
+    summary: str
+
+    def to_dict(self) -> dict:
+        return {"tag": self.tag, "summary": self.summary}
+
+    def identity(self):
+        return (self.tag, self.summary)
+
+
+@dataclass(frozen=True)
+class RunStep:
+    seq: int
+    action: str
+    summary: str
+    output: Optional[str]
+    at: float
+    has_checkpoint: bool
+    status: str
+
+    @property
+    def running(self) -> bool:
+        return self.status == "running"
+
+    @property
+    def completed(self) -> bool:
+        return not self.running
+
+    def to_dict(self) -> dict:
+        return {
+            "seq": self.seq,
+            "action": self.action,
+            "summary": self.summary,
+            "output": self.output,
+            "at": self.at,
+            "hasCheckpoint": self.has_checkpoint,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class RunDetail:
+    id: str
+    project_id: str
+    goal: str
+    status: str
+    created_at: float
+    updated_at: float
+    allow_writes: bool
+    allow_commands: bool
+    auto_approve: bool
+    allow_mcp: bool
+    steps_count: int
+    queue_position: Optional[int]
+    started_at: Optional[float]
+    pending_action: Optional[PendingAction]
+    error: Optional[str]
+    steps: tuple
+    worktree: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "projectId": self.project_id,
+            "goal": self.goal,
+            "status": self.status,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+            "allowWrites": self.allow_writes,
+            "allowCommands": self.allow_commands,
+            "autoApprove": self.auto_approve,
+            "allowMcp": self.allow_mcp,
+            "steps": self.steps_count,
+            "queuePosition": self.queue_position,
+            "startedAt": self.started_at,
+            "pendingAction": (
+                self.pending_action.to_dict()
+                if self.pending_action is not None
+                else None
+            ),
+            "error": self.error,
+            "stepList": [step.to_dict() for step in self.steps],
+            "worktree": self.worktree,
+        }
 
 
 @dataclass(frozen=True)
@@ -1163,6 +1252,208 @@ def _parse_run_list(payload):
     return RunList(runs=runs)
 
 
+def validate_run_id(value) -> str:
+    """Return a canonical UUID v4 run ID or raise SaarthiValidationError."""
+
+    try:
+        return _parse_run_id(value)
+    except SaarthiInvalidResponseError:
+        raise SaarthiValidationError(
+            "A valid Saarthi run ID is required."
+        ) from None
+
+
+def _parse_pending_action(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _invalid_project_response(
+            "Saarthi host run detail has an invalid pendingAction."
+        )
+    tag = value.get("tag")
+    summary = value.get("summary")
+    if not isinstance(tag, str) or not tag.strip():
+        raise _invalid_project_response(
+            "Saarthi host run detail has an invalid pending action tag."
+        )
+    if not isinstance(summary, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail has an invalid pending action summary."
+        )
+    return PendingAction(tag=tag.strip(), summary=summary)
+
+
+def _parse_run_step(raw):
+    if not isinstance(raw, dict):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains an invalid step."
+        )
+    seq = raw.get("seq")
+    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid seq."
+        )
+    action = raw.get("action")
+    if not isinstance(action, str) or not action.strip():
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid action."
+        )
+    summary = raw.get("summary")
+    if not isinstance(summary, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid summary."
+        )
+    output = raw.get("output")
+    if output is not None and not isinstance(output, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid output."
+        )
+    at = raw.get("at")
+    if not _is_json_number(at):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid timestamp."
+        )
+    has_checkpoint = raw.get("hasCheckpoint")
+    if not isinstance(has_checkpoint, bool):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an invalid checkpoint flag."
+        )
+    status = raw.get("status")
+    if not isinstance(status, str) or status not in ("", "running"):
+        raise _invalid_project_response(
+            "Saarthi host run detail contains a step with an unknown status."
+        )
+    return RunStep(
+        seq=seq,
+        action=action.strip(),
+        summary=summary,
+        output=output,
+        at=float(at),
+        has_checkpoint=has_checkpoint,
+        status=status,
+    )
+
+
+def _parse_run_detail(payload, expected_run_id):
+    if not isinstance(payload, dict):
+        raise _invalid_project_response(
+            "Saarthi host run detail response is invalid."
+        )
+    run_id = _parse_run_id(payload.get("id"))
+    if run_id != expected_run_id:
+        raise _invalid_project_response(
+            "Saarthi host run detail response returned a different run ID."
+        )
+    project_id = payload.get("projectId")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid projectId."
+        )
+    goal = payload.get("goal")
+    if not isinstance(goal, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid goal."
+        )
+    status = payload.get("status")
+    if not isinstance(status, str) or status not in RUN_STATUSES:
+        raise SaarthiInvalidResponseError(
+            "Saarthi host run detail response has an unknown run status.",
+            reason="unknown_run_status",
+        )
+    flags = {
+        "allowWrites": payload.get("allowWrites"),
+        "allowCommands": payload.get("allowCommands"),
+        "autoApprove": payload.get("autoApprove"),
+        "allowMcp": payload.get("allowMcp"),
+    }
+    if any(not isinstance(value, bool) for value in flags.values()):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has invalid permission flags."
+        )
+    created_at = payload.get("createdAt")
+    updated_at = payload.get("updatedAt")
+    if not _is_json_number(created_at) or not _is_json_number(updated_at):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has invalid timestamps."
+        )
+    steps_count = payload.get("steps")
+    if (
+        isinstance(steps_count, bool)
+        or not isinstance(steps_count, int)
+        or steps_count < 0
+    ):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid step count."
+        )
+    raw_steps = payload.get("stepList")
+    if not isinstance(raw_steps, list):
+        raise _invalid_project_response(
+            "Saarthi host run detail response is missing stepList."
+        )
+    steps = tuple(_parse_run_step(item) for item in raw_steps)
+    seqs = [step.seq for step in steps]
+    if len(set(seqs)) != len(seqs):
+        raise _invalid_project_response(
+            "Saarthi host run detail response contains duplicate step numbers."
+        )
+    steps = tuple(sorted(steps, key=lambda step: step.seq))
+    if steps_count != len(steps):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an inconsistent step count."
+        )
+    if "pendingAction" not in payload:
+        raise _invalid_project_response(
+            "Saarthi host run detail response is missing pendingAction."
+        )
+    pending_action = _parse_pending_action(payload.get("pendingAction"))
+    error_value = payload.get("error", "")
+    if error_value is None:
+        error_value = ""
+    if not isinstance(error_value, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid error field."
+        )
+    queue_position = payload.get("queuePosition")
+    if queue_position is not None:
+        if (
+            isinstance(queue_position, bool)
+            or not isinstance(queue_position, int)
+            or queue_position < 0
+        ):
+            raise _invalid_project_response(
+                "Saarthi host run detail response has an invalid queuePosition."
+            )
+    started_at = payload.get("startedAt")
+    if started_at is not None and not _is_json_number(started_at):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid startedAt."
+        )
+    worktree = payload.get("worktree")
+    if worktree is not None and not isinstance(worktree, str):
+        raise _invalid_project_response(
+            "Saarthi host run detail response has an invalid worktree."
+        )
+    return RunDetail(
+        id=run_id,
+        project_id=project_id.strip(),
+        goal=goal,
+        status=status,
+        created_at=float(created_at),
+        updated_at=float(updated_at),
+        allow_writes=flags["allowWrites"],
+        allow_commands=flags["allowCommands"],
+        auto_approve=flags["autoApprove"],
+        allow_mcp=flags["allowMcp"],
+        steps_count=steps_count,
+        queue_position=queue_position,
+        started_at=float(started_at) if started_at is not None else None,
+        pending_action=pending_action,
+        error=error_value if error_value else None,
+        steps=steps,
+        worktree=worktree,
+    )
+
+
 def _run_matches_submission(
     run, *, goal, project_id, submitted_at, inspected_at
 ):
@@ -1539,6 +1830,15 @@ class SaarthiClient:
         self._ensure_enabled()
         payload = self._request_json(RUNS_PATH)
         return _parse_run_list(payload)
+
+    def get_run(self, run_id) -> RunDetail:
+        """Read one run and its ordered step list from GET /runs/{id}."""
+
+        self._ensure_enabled()
+        clean_id = validate_run_id(run_id)
+        path = f"{RUNS_PATH}/{quote(clean_id, safe='')}"
+        payload = self._request_json(path)
+        return _parse_run_detail(payload, clean_id)
 
     def prepare_task_submission(
         self, project_id, task_description

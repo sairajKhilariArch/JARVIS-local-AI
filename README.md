@@ -129,7 +129,9 @@ JARVIS aims to become a useful programming companion.
   and capabilities; Phase 3.2 project listing, project creation, and
   explicit-confirmation workspace activation; Phase 3.3 explicit-confirmation
   development task submission with safe false permissions and ambiguous-outcome
-  reconciliation; see [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
+  reconciliation; Phase 3.4 read-only background run monitoring with progress,
+  approval notices, final output, and safe recovery; see
+  [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
 
@@ -207,7 +209,7 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1, Phase 3.2 and Phase 3.3)
+# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.4)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
@@ -221,10 +223,14 @@ shows the project identity, task description, fixed false permission defaults
 (`allowWrites`, `allowCommands`, `autoApprove`, `allowMcp`), and that a
 development agent run will be created. An ambiguous task POST is never retried
 blindly: JARVIS inspects recent runs through `GET /api/host/v1/runs` and reports
-the outcome accurately. JARVIS does **not** yet poll task progress, monitor runs,
-approve actions, enable writes/commands/MCP, or add Saarthi UI or voice
-commands. Full setup, verified API contract, security behavior, worker events,
-and limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+the outcome accurately. Phase 3.4 adds read-only background polling of
+`GET /api/host/v1/runs/{id}` on the existing worker thread, with status and step
+progress events, approval-required notices, final `done` output retrieval, safe
+Retry-After handling, and JSON persistence/recovery of non-terminal runs. JARVIS
+does **not** execute approvals or rejections, cancel or restart runs, enable
+writes/commands/MCP, or add Saarthi UI or voice commands. Full setup, verified
+API contract, security behavior, worker events, and limitations are in
+[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 Set configuration through environment variables. Keep the bearer token out of
 configuration files, logs, screenshots, and source control:

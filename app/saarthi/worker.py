@@ -8,11 +8,16 @@ the shared event queue consumed by the UI poll loop.
 import queue
 import threading
 import time
+from dataclasses import dataclass
 from typing import Optional
 
 from app.saarthi.client import (
     ConnectionStatus,
+    ProjectIdentity,
+    RUN_STATUSES,
+    RunDetail,
     SaarthiClient,
+    SaarthiConfigurationError,
     SaarthiConfirmationRequiredError,
     SaarthiError,
     SaarthiInvalidResponseError,
@@ -21,8 +26,10 @@ from app.saarthi.client import (
     SaarthiValidationError,
     redact_long_text,
     redact_token,
+    validate_run_id,
 )
 from app.saarthi.config import SaarthiConfig
+from app.saarthi.store import RunMonitorStore
 
 
 EVENT_STATUS = "saarthi_status"
@@ -38,6 +45,41 @@ EVENT_SUBMISSION_SUCCEEDED = "saarthi_submission_succeeded"
 EVENT_SUBMISSION_FAILED = "saarthi_submission_failed"
 EVENT_SUBMISSION_UNKNOWN = "saarthi_submission_outcome_unknown"
 EVENT_SUBMISSION_CANCELLED = "saarthi_submission_cancelled"
+EVENT_RUN_MONITORING_STARTED = "saarthi_run_monitoring_started"
+EVENT_RUN_STATUS_CHANGED = "saarthi_run_status_changed"
+EVENT_RUN_PROGRESS = "saarthi_run_progress"
+EVENT_RUN_APPROVAL_REQUIRED = "saarthi_run_approval_required"
+EVENT_RUN_SUCCEEDED = "saarthi_run_succeeded"
+EVENT_RUN_FAILED = "saarthi_run_failed"
+EVENT_RUN_CANCELLED = "saarthi_run_cancelled"
+EVENT_RUN_INTERRUPTED = "saarthi_run_interrupted"
+EVENT_RUN_FINAL_OUTPUT = "saarthi_run_final_output"
+EVENT_RUN_MONITORING_ERROR = "saarthi_run_monitoring_error"
+EVENT_RUN_MONITORING_STOPPED = "saarthi_run_monitoring_stopped"
+
+TERMINAL_RUN_STATUSES = frozenset(
+    {"succeeded", "failed", "cancelled", "interrupted"}
+)
+NON_TERMINAL_RUN_STATUSES = frozenset(
+    {"queued", "running", "awaiting_approval", "paused"}
+)
+MAX_MONITOR_RETRY_WAIT_SECONDS = 60.0
+
+
+@dataclass
+class _RunMonitor:
+    run_id: str
+    project: Optional[dict]
+    task_description: str
+    status: str
+    last_step_seq: int
+    last_step_action: str
+    next_poll: float
+    running_step_key: Optional[tuple] = None
+    last_error_key: Optional[tuple] = None
+    last_approval_key: Optional[tuple] = None
+    consecutive_errors: int = 0
+    recovered: bool = False
 
 
 class SaarthiConnectionWorker:
@@ -55,6 +97,7 @@ class SaarthiConnectionWorker:
         events: Optional[queue.Queue] = None,
         client: Optional[SaarthiClient] = None,
         event_type: str = EVENT_STATUS,
+        run_store=None,
     ):
         if not isinstance(config, SaarthiConfig):
             raise TypeError("A SaarthiConfig instance is required.")
@@ -62,6 +105,9 @@ class SaarthiConnectionWorker:
         self.events = events if events is not None else queue.Queue()
         self.event_type = event_type
         self.client = client if client is not None else SaarthiClient(config)
+        self.run_store = run_store if run_store is not None else RunMonitorStore()
+        self._monitors = {}
+        self._recovery_loaded = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -85,6 +131,11 @@ class SaarthiConnectionWorker:
     def polling(self) -> bool:
         with self._lock:
             return self._checking
+
+    @property
+    def monitored_run_ids(self):
+        with self._lock:
+            return tuple(self._monitors.keys())
 
     def start(self) -> bool:
         if not self.config.enabled:
@@ -180,6 +231,52 @@ class SaarthiConnectionWorker:
             ("confirm_task_submission", confirmation_id, approved),
         )
 
+    def start_run_monitoring(
+        self,
+        run_id,
+        *,
+        project=None,
+        task_description="",
+        initial_status="",
+        last_step_seq=0,
+        last_step_action="",
+    ) -> bool:
+        """Queue read-only background monitoring for one valid run ID."""
+
+        key = ("monitor_run", repr(run_id))
+        with self._lock:
+            if not self._running or self._closed:
+                return False
+            if isinstance(run_id, str) and run_id in self._monitors:
+                return False
+            if key in self._pending_keys:
+                return False
+        return self._submit(
+            key,
+            (
+                "monitor_run",
+                run_id,
+                project,
+                task_description,
+                initial_status,
+                last_step_seq,
+                last_step_action,
+            ),
+        )
+
+    monitor_run = start_run_monitoring
+    start_monitoring = start_run_monitoring
+
+    def stop_run_monitoring(self, run_id) -> bool:
+        """Queue a safe stop of one monitoring loop without changing the run."""
+
+        return self._submit(
+            ("stop_monitor", repr(run_id)),
+            ("stop_monitor", run_id),
+        )
+
+    stop_monitoring = stop_run_monitoring
+
     def _submit(self, key, operation) -> bool:
         with self._lock:
             if not self._running or self._closed:
@@ -251,6 +348,18 @@ class SaarthiConnectionWorker:
             pass
 
     def _error_payload(self, error):
+        if isinstance(error, SaarthiConfigurationError):
+            message = redact_token(str(error), self.config.host_token)
+            if not message:
+                message = "Saarthi configuration is not usable."
+            return {
+                "category": "configuration",
+                "message": message,
+                "status_code": None,
+                "code": None,
+                "request_id": None,
+                "retry_after": None,
+            }
         if isinstance(error, SaarthiError):
             message = redact_token(str(error), self.config.host_token)
             if not message:
@@ -528,6 +637,655 @@ class SaarthiConnectionWorker:
                 **result.to_dict(),
             }
         )
+        self._schedule_submission_monitoring(result)
+
+    def _schedule_submission_monitoring(self, result):
+        get_run = getattr(self.client, "get_run", None)
+        if not callable(get_run):
+            return
+        run_id = getattr(result, "run_id", None)
+        try:
+            clean_id = validate_run_id(run_id)
+        except SaarthiValidationError:
+            return
+        project = _normalize_monitor_project(getattr(result, "project", None))
+        description = redact_long_text(
+            getattr(result, "task_description", "") or "",
+            self.config.host_token,
+            5000,
+        )
+        status = getattr(result, "status", "")
+        if status not in RUN_STATUSES:
+            status = ""
+        self._add_monitor(
+            clean_id,
+            project,
+            description,
+            status,
+            0,
+            "",
+            recovered=False,
+            auto_started=True,
+        )
+
+    def _add_monitor(
+        self,
+        run_id,
+        project,
+        task_description,
+        status,
+        last_step_seq,
+        last_step_action,
+        *,
+        recovered=False,
+        auto_started=False,
+    ):
+        with self._lock:
+            if self._stop.is_set() or run_id in self._monitors:
+                return False
+            monitor = _RunMonitor(
+                run_id=run_id,
+                project=project,
+                task_description=task_description,
+                status=status,
+                last_step_seq=last_step_seq,
+                last_step_action=last_step_action,
+                next_poll=time.monotonic(),
+                recovered=recovered,
+            )
+            self._monitors[run_id] = monitor
+        self._persist_monitor(monitor, "watching")
+        if self._stop.is_set():
+            return True
+        self._emit(
+            {
+                "type": EVENT_RUN_MONITORING_STARTED,
+                "ok": True,
+                "run_id": monitor.run_id,
+                "project": monitor.project,
+                "task_description": monitor.task_description,
+                "status": monitor.status or None,
+                "poll_interval": self.config.poll_interval,
+                "last_step_seq": monitor.last_step_seq,
+                "last_step_action": monitor.last_step_action or None,
+                "recovered": recovered,
+                "auto_started": auto_started,
+                "message": f"Monitoring started for Saarthi run {monitor.run_id}.",
+            }
+        )
+        return True
+
+    def _recover_monitors(self):
+        with self._lock:
+            if self._recovery_loaded:
+                return
+            self._recovery_loaded = True
+        try:
+            records = self.run_store.records()
+        except Exception:
+            records = []
+        for record in records:
+            if self._stop.is_set():
+                return
+            if not isinstance(record, dict):
+                continue
+            if record.get("monitoring_state") != "watching":
+                continue
+            status = record.get("last_status")
+            if status not in RUN_STATUSES:
+                status = ""
+            if status in TERMINAL_RUN_STATUSES:
+                continue
+            try:
+                run_id = validate_run_id(record.get("run_id"))
+            except SaarthiValidationError:
+                continue
+            project = _normalize_monitor_project(record.get("project"))
+            description = redact_long_text(
+                record.get("task_description") or "",
+                self.config.host_token,
+                5000,
+            )
+            step_seq = record.get("last_step_seq", 0)
+            if (
+                isinstance(step_seq, bool)
+                or not isinstance(step_seq, int)
+                or step_seq < 0
+            ):
+                step_seq = 0
+            step_action = record.get("last_step_action") or ""
+            if not isinstance(step_action, str):
+                step_action = ""
+            self._add_monitor(
+                run_id,
+                project,
+                description,
+                status,
+                step_seq,
+                step_action,
+                recovered=True,
+            )
+
+    def _persist_monitor(self, monitor, state):
+        record = {
+            "run_id": monitor.run_id,
+            "project": monitor.project,
+            "task_description": redact_long_text(
+                monitor.task_description, self.config.host_token, 5000
+            ),
+            "last_status": monitor.status if monitor.status in RUN_STATUSES else "",
+            "last_step_seq": monitor.last_step_seq,
+            "last_step_action": monitor.last_step_action,
+            "monitoring_state": state,
+            "last_update": time.time(),
+        }
+        try:
+            self.run_store.upsert(record)
+        except Exception:
+            pass
+
+    def _next_due_monitor(self):
+        now = time.monotonic()
+        with self._lock:
+            monitors = list(self._monitors.values())
+        due = [monitor for monitor in monitors if monitor.next_poll <= now]
+        if not due:
+            return None
+        return min(due, key=lambda monitor: (monitor.next_poll, monitor.run_id))
+
+    def _next_monitor_due_time(self):
+        with self._lock:
+            if not self._monitors:
+                return None
+            return min(
+                monitor.next_poll for monitor in self._monitors.values()
+            )
+
+    def _poll_run(self, monitor):
+        if self._stop.is_set():
+            return
+        try:
+            detail = self.client.get_run(monitor.run_id)
+        except SaarthiConfigurationError as error:
+            if not self._stop.is_set():
+                self._handle_monitor_error(monitor, error)
+            return
+        except SaarthiError as error:
+            if not self._stop.is_set():
+                self._handle_monitor_error(monitor, error)
+            return
+        except Exception:
+            if not self._stop.is_set():
+                self._handle_monitor_error(
+                    monitor,
+                    SaarthiInvalidResponseError(
+                        "Saarthi run monitoring could not complete."
+                    ),
+                )
+            return
+        if self._stop.is_set():
+            return
+        if not isinstance(detail, RunDetail):
+            self._handle_monitor_error(
+                monitor,
+                SaarthiInvalidResponseError(
+                    "Saarthi run detail response is invalid."
+                ),
+            )
+            return
+        if detail.id != monitor.run_id:
+            self._handle_monitor_error(
+                monitor,
+                SaarthiInvalidResponseError(
+                    "Saarthi run detail response returned a different run ID.",
+                    reason="run_id_mismatch",
+                ),
+            )
+            return
+        if (
+            monitor.project
+            and monitor.project.get("id")
+            and detail.project_id != monitor.project.get("id")
+        ):
+            self._handle_monitor_error(
+                monitor,
+                SaarthiInvalidResponseError(
+                    "Saarthi run belongs to a different project than the "
+                    "monitored submission.",
+                    reason="project_mismatch",
+                ),
+            )
+            return
+        self._apply_run_detail(monitor, detail)
+
+    def _monitor_error_event(
+        self,
+        monitor,
+        error,
+        *,
+        retrying,
+        monitoring_state,
+        retry_in=None,
+    ):
+        error_payload = self._error_payload(error)
+        if isinstance(error, SaarthiError) and hasattr(error, "reason"):
+            error_payload["reason"] = getattr(error, "reason")
+        if retrying:
+            message = (
+                "Saarthi run monitoring had a temporary error. Monitoring "
+                "will retry. The task was not resubmitted."
+            )
+        else:
+            message = (
+                "Saarthi run monitoring stopped after an error. Inspect "
+                "Saarthi Studio before trying again."
+            )
+        event = {
+            "type": EVENT_RUN_MONITORING_ERROR,
+            "ok": False,
+            "run_id": monitor.run_id,
+            "project": monitor.project,
+            "task_description": monitor.task_description,
+            "last_status": monitor.status or None,
+            "retrying": bool(retrying),
+            "monitoring_state": monitoring_state,
+            "ambiguous": False,
+            "error": error_payload,
+            "message": message,
+        }
+        if retry_in is not None:
+            event["retry_in"] = retry_in
+        self._emit(event)
+
+    def _emit_monitoring_stopped(self, monitor, reason, message):
+        self._emit(
+            {
+                "type": EVENT_RUN_MONITORING_STOPPED,
+                "ok": True,
+                "run_id": monitor.run_id,
+                "project": monitor.project,
+                "task_description": monitor.task_description,
+                "status": monitor.status or None,
+                "terminal": monitor.status in TERMINAL_RUN_STATUSES,
+                "reason": reason,
+                "message": message,
+            }
+        )
+
+    def _handle_monitor_error(self, monitor, error):
+        category = getattr(error, "category", "invalid_response")
+        if isinstance(error, SaarthiConfigurationError):
+            category = "configuration"
+        reason = getattr(error, "reason", None)
+        fatal = category in {
+            "authentication",
+            "forbidden",
+            "not_found",
+            "tls",
+            "configuration",
+            "validation",
+        } or reason in {"run_id_mismatch", "project_mismatch"}
+        if fatal:
+            self._monitor_error_event(
+                monitor,
+                error,
+                retrying=False,
+                monitoring_state="stopped",
+            )
+            with self._lock:
+                self._monitors.pop(monitor.run_id, None)
+            self._persist_monitor(monitor, "stopped")
+            if not self._stop.is_set():
+                self._emit_monitoring_stopped(
+                    monitor,
+                    "fatal_error",
+                    f"Monitoring stopped for Saarthi run {monitor.run_id}.",
+                )
+            return
+        interval = self.config.poll_interval
+        retry_after = getattr(error, "retry_after", None)
+        if (
+            category in {"rate_limit", "server"}
+            and isinstance(retry_after, int)
+            and retry_after > 0
+        ):
+            delay = max(
+                interval,
+                min(float(retry_after), MAX_MONITOR_RETRY_WAIT_SECONDS),
+            )
+        else:
+            delay = interval
+        monitor.consecutive_errors += 1
+        monitor.next_poll = time.monotonic() + delay
+        signature = (
+            category,
+            getattr(error, "status", None),
+            getattr(error, "code", None),
+            reason,
+            retry_after,
+        )
+        if signature != monitor.last_error_key:
+            monitor.last_error_key = signature
+            self._monitor_error_event(
+                monitor,
+                error,
+                retrying=True,
+                monitoring_state="watching",
+                retry_in=delay,
+            )
+        self._persist_monitor(monitor, "watching")
+
+    def _step_summary_payload(self, step):
+        return {
+            "seq": step.seq,
+            "action": step.action,
+            "summary": step.summary,
+            "status": step.status,
+            "at": step.at,
+            "hasCheckpoint": step.has_checkpoint,
+        }
+
+    def _emit_progress_if_changed(self, monitor, detail):
+        ordered_steps = sorted(detail.steps, key=lambda step: step.seq)
+        completed_steps = [
+            step for step in ordered_steps if step.completed
+        ]
+        new_steps = [
+            step for step in completed_steps if step.seq > monitor.last_step_seq
+        ]
+        if new_steps:
+            last_step = max(new_steps, key=lambda step: step.seq)
+            monitor.last_step_seq = last_step.seq
+            monitor.last_step_action = last_step.action
+        running_steps = [step for step in ordered_steps if step.running]
+        running_step = running_steps[-1] if running_steps else None
+        running_key = (
+            (running_step.seq, running_step.action, running_step.summary)
+            if running_step is not None
+            else None
+        )
+        running_changed = running_key != monitor.running_step_key
+        monitor.running_step_key = running_key
+        if not new_steps and not running_changed:
+            return False
+        parts = []
+        if new_steps:
+            latest = new_steps[-1]
+            parts.append(
+                f"Saarthi completed {len(new_steps)} new step(s). "
+                f"Latest completed step {latest.seq}: {latest.action} - "
+                f"{latest.summary}"
+            )
+        if running_step is not None:
+            parts.append(
+                f"Current step {running_step.seq}: {running_step.action} - "
+                f"{running_step.summary}"
+            )
+        if not parts:
+            parts.append("The running step ended.")
+        event = {
+            "type": EVENT_RUN_PROGRESS,
+            "ok": True,
+            "run_id": monitor.run_id,
+            "project": monitor.project,
+            "task_description": monitor.task_description,
+            "status": detail.status,
+            "new_steps": [
+                self._step_summary_payload(step) for step in new_steps
+            ],
+            "running_step": (
+                self._step_summary_payload(running_step)
+                if running_step is not None
+                else None
+            ),
+            "completed_steps": len(completed_steps),
+            "last_step_seq": monitor.last_step_seq,
+            "last_step_action": monitor.last_step_action or None,
+            "message": " ".join(parts),
+        }
+        self._emit(event)
+        return True
+
+    def _run_status_message(self, detail):
+        if detail.status == "queued":
+            if detail.queue_position:
+                return (
+                    "The task is waiting to start in Saarthi Studio. "
+                    f"Queue position: {detail.queue_position}."
+                )
+            return "The task is waiting to start in Saarthi Studio."
+        if detail.status == "running":
+            return "Saarthi Studio is working on the task."
+        if detail.status == "awaiting_approval":
+            return (
+                "Saarthi Studio needs permission to continue this run. "
+                "Approval is required. JARVIS will not approve automatically."
+            )
+        if detail.status == "paused":
+            return "The run is paused in Saarthi Studio. Monitoring continues."
+        if detail.status == "succeeded":
+            return "The run succeeded in Saarthi Studio."
+        if detail.status == "failed":
+            return "The run failed in Saarthi Studio."
+        if detail.status == "cancelled":
+            return "The run was cancelled in Saarthi Studio."
+        if detail.status == "interrupted":
+            return "The run was interrupted in Saarthi Studio."
+        return "Saarthi run status changed."
+
+    def _emit_status_changed(self, monitor, detail, previous_status):
+        event = {
+            "type": EVENT_RUN_STATUS_CHANGED,
+            "ok": True,
+            "run_id": monitor.run_id,
+            "project": monitor.project,
+            "task_description": monitor.task_description,
+            "previous_status": previous_status or None,
+            "status": detail.status,
+            "terminal": detail.status in TERMINAL_RUN_STATUSES,
+            "queue_position": detail.queue_position,
+            "pending_action": (
+                detail.pending_action.to_dict()
+                if detail.pending_action is not None
+                else None
+            ),
+            "error": detail.error,
+            "message": self._run_status_message(detail),
+        }
+        self._emit(event)
+
+    def _emit_approval_required(self, monitor, detail):
+        pending = (
+            detail.pending_action.to_dict()
+            if detail.pending_action is not None
+            else None
+        )
+        if pending and pending.get("summary"):
+            detail_text = f" Request: {pending['summary']}."
+        elif pending and pending.get("tag"):
+            detail_text = f" Request type: {pending['tag']}."
+        else:
+            detail_text = " Saarthi Studio did not report request details."
+        self._emit(
+            {
+                "type": EVENT_RUN_APPROVAL_REQUIRED,
+                "ok": True,
+                "run_id": monitor.run_id,
+                "project": monitor.project,
+                "task_description": monitor.task_description,
+                "status": "awaiting_approval",
+                "pending_action": pending,
+                "automatic_approval": False,
+                "permissions": {
+                    "allowWrites": detail.allow_writes,
+                    "allowCommands": detail.allow_commands,
+                    "autoApprove": detail.auto_approve,
+                    "allowMcp": detail.allow_mcp,
+                },
+                "message": (
+                    "Saarthi Studio needs permission for this run. Approval "
+                    "is required in Saarthi's own approval workflow. JARVIS "
+                    "did not approve or reject the request."
+                    + detail_text
+                ),
+            }
+        )
+
+    def _apply_run_detail(self, monitor, detail):
+        monitor.last_error_key = None
+        monitor.consecutive_errors = 0
+        monitor.next_poll = time.monotonic() + self.config.poll_interval
+        previous_status = monitor.status
+        self._emit_progress_if_changed(monitor, detail)
+        status_changed = detail.status != previous_status
+        if status_changed:
+            monitor.status = detail.status
+            self._emit_status_changed(monitor, detail, previous_status)
+        if detail.status == "awaiting_approval":
+            approval_key = (
+                detail.pending_action.identity()
+                if detail.pending_action is not None
+                else ()
+            )
+            if monitor.last_approval_key != approval_key:
+                monitor.last_approval_key = approval_key
+                self._emit_approval_required(monitor, detail)
+        else:
+            monitor.last_approval_key = None
+        if detail.status in TERMINAL_RUN_STATUSES:
+            self._handle_terminal_run(monitor, detail)
+            return
+        self._persist_monitor(monitor, "watching")
+
+    def _handle_terminal_run(self, monitor, detail):
+        with self._lock:
+            self._monitors.pop(monitor.run_id, None)
+        monitor.status = detail.status
+        self._persist_monitor(monitor, "terminal")
+        ordered_steps = sorted(detail.steps, key=lambda step: step.seq)
+        completed_steps = [
+            step for step in ordered_steps if step.completed
+        ]
+        base = {
+            "run_id": monitor.run_id,
+            "project": monitor.project,
+            "task_description": monitor.task_description,
+            "status": detail.status,
+            "terminal": True,
+            "completed_steps": len(completed_steps),
+        }
+        if detail.status == "succeeded":
+            done_steps = [
+                step
+                for step in ordered_steps
+                if step.action == "done" and step.completed
+            ]
+            done_step = done_steps[-1] if done_steps else None
+            output = done_step.output if done_step is not None else None
+            available = isinstance(output, str) and bool(output.strip())
+            reason = None
+            if done_step is None:
+                reason = "missing_done_step"
+            elif not available:
+                reason = "missing_output"
+            self._emit(
+                {
+                    "type": EVENT_RUN_SUCCEEDED,
+                    "ok": True,
+                    **base,
+                    "final_output_available": available,
+                    "final_output_reason": reason,
+                    "message": (
+                        "Saarthi run succeeded and returned final output."
+                        if available
+                        else "Saarthi run succeeded, but its final output "
+                        "could not be retrieved."
+                    ),
+                }
+            )
+            if available:
+                self._emit(
+                    {
+                        "type": EVENT_RUN_FINAL_OUTPUT,
+                        "ok": True,
+                        "run_id": monitor.run_id,
+                        "project": monitor.project,
+                        "task_description": monitor.task_description,
+                        "received": True,
+                        "available": True,
+                        "output": output,
+                        "step": done_step.to_dict(),
+                        "message": (
+                            f"Final output received from Saarthi run "
+                            f"{monitor.run_id}."
+                        ),
+                    }
+                )
+            else:
+                self._emit(
+                    {
+                        "type": EVENT_RUN_FINAL_OUTPUT,
+                        "ok": False,
+                        "run_id": monitor.run_id,
+                        "project": monitor.project,
+                        "task_description": monitor.task_description,
+                        "received": False,
+                        "available": False,
+                        "output": None,
+                        "reason": reason,
+                        "message": (
+                            "The run succeeded, but its final output could "
+                            "not be retrieved. Inspect run "
+                            f"{monitor.run_id} in Saarthi Studio."
+                        ),
+                    }
+                )
+        elif detail.status == "failed":
+            error_message = redact_token(
+                detail.error or "", self.config.host_token
+            )
+            self._emit(
+                {
+                    "type": EVENT_RUN_FAILED,
+                    "ok": False,
+                    **base,
+                    "error": detail.error,
+                    "error_message": error_message or None,
+                    "message": (
+                        "Saarthi run failed."
+                        + (f" {error_message}" if error_message else "")
+                    ),
+                }
+            )
+        elif detail.status == "cancelled":
+            self._emit(
+                {
+                    "type": EVENT_RUN_CANCELLED,
+                    "ok": True,
+                    "cancelled": True,
+                    **base,
+                    "message": "Saarthi run was cancelled.",
+                }
+            )
+        elif detail.status == "interrupted":
+            self._emit(
+                {
+                    "type": EVENT_RUN_INTERRUPTED,
+                    "ok": False,
+                    "interrupted": True,
+                    **base,
+                    "error": detail.error,
+                    "message": (
+                        "Saarthi run was interrupted. JARVIS did not restart it."
+                    ),
+                }
+            )
+        self._emit_monitoring_stopped(
+            monitor,
+            "terminal_status",
+            f"Monitoring stopped for Saarthi run {monitor.run_id}: "
+            f"{detail.status}.",
+        )
 
     def _execute_operation(self, key, operation):
         name = operation[0]
@@ -558,6 +1316,86 @@ class SaarthiConnectionWorker:
             elif name == "confirm_task_submission":
                 _, confirmation_id, approved = operation
                 self._handle_confirm_task_submission(confirmation_id, approved)
+            elif name == "monitor_run":
+                (
+                    _,
+                    run_id,
+                    project,
+                    task_description,
+                    initial_status,
+                    last_step_seq,
+                    last_step_action,
+                ) = operation
+                try:
+                    clean_id = validate_run_id(run_id)
+                except SaarthiValidationError as error:
+                    temp = _RunMonitor(
+                        run_id=run_id[:128] if isinstance(run_id, str) else "",
+                        project=None,
+                        task_description="",
+                        status="",
+                        last_step_seq=0,
+                        last_step_action="",
+                        next_poll=0.0,
+                    )
+                    self._monitor_error_event(
+                        temp,
+                        error,
+                        retrying=False,
+                        monitoring_state="stopped",
+                    )
+                else:
+                    description = (
+                        redact_long_text(
+                            task_description,
+                            self.config.host_token,
+                            5000,
+                        )
+                        if isinstance(task_description, str)
+                        else ""
+                    )
+                    status = (
+                        initial_status
+                        if initial_status in RUN_STATUSES
+                        else ""
+                    )
+                    step_seq = last_step_seq
+                    if (
+                        isinstance(step_seq, bool)
+                        or not isinstance(step_seq, int)
+                        or step_seq < 0
+                    ):
+                        step_seq = 0
+                    step_action = (
+                        last_step_action
+                        if isinstance(last_step_action, str)
+                        else ""
+                    )
+                    self._add_monitor(
+                        clean_id,
+                        _normalize_monitor_project(project),
+                        description,
+                        status,
+                        step_seq,
+                        step_action,
+                    )
+            elif name == "stop_monitor":
+                _, run_id = operation
+                with self._lock:
+                    monitor = (
+                        self._monitors.pop(run_id, None)
+                        if isinstance(run_id, str)
+                        else None
+                    )
+                if monitor is not None:
+                    self._persist_monitor(monitor, "stopped")
+                    if not self._stop.is_set():
+                        self._emit_monitoring_stopped(
+                            monitor,
+                            "requested",
+                            f"Monitoring stopped for Saarthi run "
+                            f"{monitor.run_id}.",
+                        )
             elif name == "list_projects":
                 result = self.client.list_projects()
                 if self._stop.is_set():
@@ -616,6 +1454,27 @@ class SaarthiConnectionWorker:
                         stage="submit",
                         confirmation_id=confirmation_id,
                     )
+                elif name == "monitor_run":
+                    run_id = (
+                        operation[1]
+                        if isinstance(operation, tuple) and len(operation) > 1
+                        else ""
+                    )
+                    temp = _RunMonitor(
+                        run_id=run_id[:128] if isinstance(run_id, str) else "",
+                        project=None,
+                        task_description="",
+                        status="",
+                        last_step_seq=0,
+                        last_step_action="",
+                        next_poll=0.0,
+                    )
+                    self._monitor_error_event(
+                        temp,
+                        error,
+                        retrying=False,
+                        monitoring_state="stopped",
+                    )
                 else:
                     self._emit_operation_error(name, operation, error)
         finally:
@@ -632,11 +1491,17 @@ class SaarthiConnectionWorker:
         interval = self.config.poll_interval
         next_check = time.monotonic()
         try:
+            self._recover_monitors()
             while not self._stop.is_set():
                 self._wake.clear()
                 item = self._pop_operation()
                 if item is not None:
                     self._execute_operation(*item)
+                    continue
+
+                due_monitor = self._next_due_monitor()
+                if due_monitor is not None:
+                    self._poll_run(due_monitor)
                     continue
 
                 now = time.monotonic()
@@ -669,6 +1534,12 @@ class SaarthiConnectionWorker:
                     continue
 
                 timeout = max(0.0, next_check - time.monotonic())
+                next_monitor_due = self._next_monitor_due_time()
+                if next_monitor_due is not None:
+                    timeout = max(
+                        0.0,
+                        min(timeout, next_monitor_due - time.monotonic()),
+                    )
                 if timeout > 0:
                     self._wake.wait(timeout)
         finally:
@@ -682,6 +1553,28 @@ class SaarthiConnectionWorker:
                 self._running = False
                 self._checking = False
                 self._thread = None
+
+
+def _normalize_monitor_project(value):
+    if isinstance(value, ProjectIdentity):
+        value = value.to_dict()
+    if not isinstance(value, dict):
+        return None
+    project = {
+        "id": value.get("id") if isinstance(value.get("id"), str) else "",
+        "name": value.get("name") if isinstance(value.get("name"), str) else "",
+        "folder": (
+            value.get("folder") if isinstance(value.get("folder"), str) else ""
+        ),
+        "folder_path": (
+            value.get("folder_path")
+            if isinstance(value.get("folder_path"), str)
+            else ""
+        ),
+    }
+    if not project["id"].strip():
+        return None
+    return project
 
 
 def _redact_value(value, token: str):

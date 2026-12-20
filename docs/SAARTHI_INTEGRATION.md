@@ -1,21 +1,23 @@
-# Saarthi Studio Integration (Phase 3.1, Phase 3.2 and Phase 3.3)
+# Saarthi Studio Integration (Phase 3.1 through Phase 3.4)
 
 This document describes the JARVIS side of the Phase 3.1 connection foundation,
-Phase 3.2 project and workspace management, and Phase 3.3 development task
-submission. JARVIS and Saarthi Studio remain separate repositories and separate
-applications. JARVIS talks to Saarthi Studio only through Saarthi's existing
-authenticated HTTPS Host API.
+Phase 3.2 project and workspace management, Phase 3.3 development task
+submission, and Phase 3.4 background task monitoring. JARVIS and Saarthi Studio
+remain separate repositories and separate applications. JARVIS talks to
+Saarthi Studio only through Saarthi's existing authenticated HTTPS Host API.
 
-> **Status: connection foundation, project management and confirmed task
-> submission only.** JARVIS can check whether a configured local Saarthi Studio
-> Host API is reachable, authenticate, read its API version and capabilities,
-> verify `features.agent_runs == true`, list projects, create a project, request
-> explicit-confirmation activation of a project's workspace, and submit one
-> development task after explicit confirmation. It does **not** poll task
-> progress or monitor runs, cancel runs, approve actions, write files, run
-> commands, or enable `allowWrites`, `allowCommands`, `autoApprove`, or
-> `allowMcp`. There are no Saarthi UI controls or voice commands yet. Full
-> JARVIS/Saarthi integration is not complete.
+> **Status: connection foundation, project management, confirmed task
+> submission and read-only background monitoring.** JARVIS can check whether a
+> configured local Saarthi Studio Host API is reachable, authenticate, read its
+> API version and capabilities, verify `features.agent_runs == true`, list
+> projects, create a project, request explicit-confirmation activation of a
+> project's workspace, submit one development task after explicit confirmation,
+> and poll submitted runs for status, progress, approval notices, and final
+> output. It does **not** execute approvals or rejections, cancel runs, retry
+> or resume runs, approve actions, write files, run commands, or enable
+> `allowWrites`, `allowCommands`, `autoApprove`, or `allowMcp`. There are no
+> Saarthi UI controls or voice commands yet. Full JARVIS/Saarthi integration is
+> not complete.
 
 ## Configuration
 
@@ -23,7 +25,7 @@ The integration is **disabled by default**. JARVIS does not contact Saarthi when
 it is disabled.
 
 Defaults are defined in `config/settings.py` and validated strictly in
-`app/saarthi/config.py`. Phase 3.3 does not change any configuration rule.
+`app/saarthi/config.py`. Phase 3.4 does not change any configuration rule.
 
 | Environment variable | Default | Notes |
 | --- | --- | --- |
@@ -295,6 +297,41 @@ list response does not expose an explicit workspace-open flag. If Saarthi still
 rejects a POST with HTTP 400/409/422 (for example because the workspace is not
 open), JARVIS reports it as a server rejection and does not invent a cause.
 
+### Run detail and monitoring (Phase 3.4)
+
+Verified from Saarthi Studio's authoritative `get_run` handler and
+`run_json`/step query in `app/src/agent/agent.rs`:
+
+- JARVIS uses `GET /api/host/v1/runs/{id}` for monitoring. There is no query
+  parameter and no dedicated agent-run SSE endpoint; monitoring uses polling.
+- The path ID is a canonical lowercase UUID v4. JARVIS validates it before any
+  request and rejects invalid IDs without network access.
+- The detail response is the run object (no top-level `ok`) plus these fields:
+  `id`, `projectId`, `goal`, `status`, `allowWrites`, `allowCommands`,
+  `autoApprove`, `allowMcp`, `steps` (count), `createdAt`, `updatedAt`,
+  `pendingAction` (`null` or `{"tag": "...", "summary": "..."}`), `error`,
+  `queuePosition`, `startedAt`, `stepList`, and optional `worktree`.
+- `stepList` is ordered by step number. Each step has `seq`, `action`,
+  `summary`, `output`, `at`, `hasCheckpoint`, and `status`. Saarthi uses
+  `status: "running"` only for an in-flight placeholder step; completed steps
+  have `status: ""`. Saarthi deletes the running placeholder when the real
+  step lands.
+- Helpful step actions include `read`, `list`, `write`, `command`, `verify`,
+  `review`, `think`, `done`, and `fail`, but JARVIS does not assume a fixed
+  action list.
+- There is no dedicated final report field. The final output is the final
+  completed `done` step's `output` string.
+- Unknown run IDs return HTTP 404 with `{"error": "No such run."}`. The host
+  bearer wall and standard error envelopes apply as in earlier phases.
+
+JARVIS validates the full detail structure: run ID matches the requested ID,
+project ID is non-empty, status is one of the eight documented statuses,
+permission flags are booleans, timestamps are numeric, `pendingAction` is valid,
+`steps` matches `stepList`, step numbers are unique, step status is `""` or
+`"running"`, and step output is text or `null`. Step lists are sorted by `seq`
+for progress handling. An unknown run status or malformed detail is an invalid
+response, never successful completion.
+
 ### Error behavior
 
 The client handles the three Phase 3.1 error body shapes plus the string error
@@ -421,6 +458,94 @@ small clock-skew window:
   response validation, or after the inspected single-run adoption above; no
   progress polling or monitoring is implemented in Phase 3.3.
 
+## Background task monitoring (Phase 3.4)
+
+`SaarthiConnectionWorker` polls `GET /api/host/v1/runs/{id}` on the existing
+daemon worker thread. No second threading system is added. Polling uses the
+configured `SAARTHI_POLL_INTERVAL` clamped to 1–10 seconds. Normal polling waits
+the full interval between requests after each response. A successful run
+submission automatically starts monitoring for the returned run ID when the
+client supports run detail; `start_run_monitoring(run_id, ...)` (also
+`monitor_run`) can start monitoring explicitly, and `stop_run_monitoring(run_id)`
+can stop it safely. Duplicate polling loops for the same run ID are rejected.
+Multiple run IDs are kept independently in a dictionary and polled one at a
+time in due-time order on the same worker thread.
+
+Status handling:
+
+- `queued`: report waiting to start (with queue position when available) and
+  continue monitoring.
+- `running`: report that Saarthi is working and continue monitoring.
+- `awaiting_approval`: emit a status event and an approval-required event with
+  the run ID and `pendingAction` tag/summary. Monitoring continues. JARVIS does
+  not approve or reject, does not call Saarthi approval endpoints, and does not
+  change permission flags.
+- `paused`: report paused and continue monitoring; paused is not terminal.
+- `succeeded`: stop polling, emit a succeeded event, locate the final completed
+  `done` step, and emit the final output event. If the `done` step or its output
+  is missing/empty, report that the run succeeded but final output could not be
+  retrieved; preserve the run ID and do not invent a report.
+- `failed`: stop polling and report failure with the available error text
+  redacted for tokens.
+- `cancelled`: stop polling and report cancellation.
+- `interrupted`: stop polling and report interruption. JARVIS does not restart
+  the run.
+- Unknown status: rejected by the client as an invalid response; the worker
+  reports a monitoring error and never treats it as success.
+
+Progress handling:
+
+- Completed steps are steps whose status is not `running`.
+- New completed steps are detected by step number greater than the last
+  processed completed step number. Steps are reported in ascending order.
+- A currently running step is included when Saarthi exposes one.
+- A progress event is emitted only when there are new completed steps or the
+  running step changes. Repeated polling responses do not repeat progress.
+- Events include concise step summaries, not step output. JARVIS does not
+  invent a progress percentage and does not treat a created step as complete.
+
+Network handling and safe GET retries:
+
+- GET polling is safe to retry on later scheduled polls. JARVIS never creates a
+  new run or resubmits a task when monitoring fails.
+- Timeouts, connection failures, HTTP 429, HTTP 503, other 5xx responses,
+  malformed JSON, and invalid responses are temporary monitoring errors. The
+  worker emits one error event per distinct error signature and retries at the
+  normal interval. For valid HTTP 429/503 `Retry-After`, the next poll waits at
+  least the polling interval and at most 60 seconds.
+- Authentication failure, permission denied, run not found, TLS failure,
+  configuration/validation failure, run ID mismatch, and project mismatch stop
+  monitoring for that run. JARVIS emits a monitoring error and a monitoring
+  stopped event, persists the stopped state, and does not change the run's
+  status or permissions.
+- Monitoring errors never change Saarthi permissions and never approve or
+  reject an action.
+
+## Persistence and recovery (Phase 3.4)
+
+JARVIS has no prior run store. Phase 3.4 adds a small JSON store in
+`app/saarthi/store.py`, using the same atomic JSON file pattern as the existing
+conversation store. The default file is `memory/saarthi_runs.json`. It stores
+only safe monitoring metadata per run:
+
+- run ID (validated canonical UUID v4),
+- project identity (`id`, `name`, `folder`, `folder_path`),
+- bounded task description (bearer tokens removed before saving),
+- last known run status,
+- last processed completed step sequence and action,
+- monitoring state (`watching`, `stopped`, or `terminal`),
+- last update timestamp.
+
+It never stores bearer tokens, step output, or private execution data. Store
+reads ignore malformed files and invalid records. On worker start, records in
+`watching` state with a valid run ID and a non-terminal status are resumed on
+the same worker thread with `recovered: true` in the monitoring-started event.
+Terminal records, stopped records, and invalid run IDs are not resumed. A
+terminal run is never restarted, and recovery never submits or resubmits a task.
+Recovery runs only inside the existing single worker; duplicate monitoring
+loops and duplicate starts are rejected. Worker shutdown during polling stops
+events safely and leaves non-terminal `watching` records for recovery.
+
 ## Background worker and events
 
 `SaarthiConnectionWorker` (`app/saarthi/worker.py`) extends the existing
@@ -438,6 +563,8 @@ or the same operation is already queued or running):
 | `confirm_activation(confirmation_id, approved)` | Queue explicit yes/no answer; only `True` sends activation POST |
 | `request_task_submission(project_id, task_description)` | Queue task/project resolution and emit submission confirmation prompt; never sends task POST |
 | `confirm_task_submission(confirmation_id, approved)` | Queue explicit yes/no answer; only `True` sends one task POST |
+| `start_run_monitoring(run_id, ...)` / `monitor_run(...)` | Queue read-only monitoring for a valid run ID; rejects duplicate active loops |
+| `stop_run_monitoring(run_id)` | Queue a safe stop of one monitoring loop without changing the run |
 
 Events use clear types:
 
@@ -456,6 +583,17 @@ Events use clear types:
 | `saarthi_submission_failed` | Submission failure: `{"ok": false, "operation": "submit_task", "stage": "prepare"|"submit", "ambiguous": false, "confirmation_id": "...", "error": {...}, ...}` |
 | `saarthi_submission_outcome_unknown` | Ambiguous POST or inspection failure: `{"ok": false, "ambiguous": true, "operation": "submit_task", "reason": "no_match"|"multiple_matches"|"inspection_failed", "original_category": "...", "original_reason": "...", "matching_runs": int, "project": {...}, "task_description": "...", "permissions": {...}, "error": {...}}` |
 | `saarthi_submission_cancelled` | User cancelled before any POST: `{"ok": true, "cancelled": true, "submitted": false, "confirmation_id": "...", "project": {...}, "task_description": "...", "permissions": {...}}` |
+| `saarthi_run_monitoring_started` | Monitoring started: `{"ok": true, "run_id": "...", "project": {...}, "task_description": "...", "status": "..."|null, "poll_interval": seconds, "recovered": bool, "auto_started": bool, "message": "..."}` |
+| `saarthi_run_status_changed` | Status change: `{"ok": true, "run_id", "project", "task_description", "previous_status", "status", "terminal": bool, "queue_position", "pending_action", "error", "message"}` |
+| `saarthi_run_progress` | Meaningful step progress: `{"ok": true, "run_id", "status", "new_steps": [{seq, action, summary, status, at, hasCheckpoint}], "running_step": {...}|null, "completed_steps": int, "last_step_seq": int, "last_step_action": "..."|null, "message"}` |
+| `saarthi_run_approval_required` | Approval notice: `{"ok": true, "run_id", "project", "task_description", "status": "awaiting_approval", "pending_action": {...}|null, "automatic_approval": false, "permissions": {...false...}, "message"}` |
+| `saarthi_run_succeeded` | Run success: `{"ok": true, "run_id", "project", "task_description", "status": "succeeded", "terminal": true, "completed_steps": int, "final_output_available": bool, "final_output_reason": "missing_done_step"|"missing_output"|null, "message"}` |
+| `saarthi_run_final_output` | Final output result: available `{"ok": true, "received": true, "available": true, "run_id", "output": "...", "step": {...}, "message"}`; unavailable `{"ok": false, "received": false, "available": false, "output": null, "reason": "missing_done_step"|"missing_output", "run_id", "message"}` |
+| `saarthi_run_failed` | Terminal failure: includes `run_id`, `status: "failed"`, `terminal: true`, `error`, redacted `error_message`, `completed_steps`, `message` |
+| `saarthi_run_cancelled` | Terminal cancellation: includes `run_id`, `status: "cancelled"`, `terminal: true`, `cancelled: true`, `message` |
+| `saarthi_run_interrupted` | Terminal interruption: includes `run_id`, `status: "interrupted"`, `terminal: true`, `interrupted: true`, `error`, `message` noting JARVIS did not restart it |
+| `saarthi_run_monitoring_error` | Monitoring error: `{"ok": false, "run_id", "project", "task_description", "last_status", "retrying": bool, "monitoring_state", "ambiguous": false, "error": {...}, "retry_in": seconds (temporary only), "message"}` |
+| `saarthi_run_monitoring_stopped` | Monitoring stopped: `{"ok": true, "run_id", "status", "terminal": bool, "reason": "terminal_status"|"fatal_error"|"requested", "message"}` |
 
 Operation error names for Phase 3.1/3.2 remain `list_projects`, `create_project`,
 `prepare_activation`, and `activate_project` (confirmation errors and activation
@@ -533,6 +671,20 @@ post-create dropped connection reconciled through `GET /api/host/v1/runs`, plus
 wrong-CA TLS rejection. No live Saarthi Studio instance is contacted by the
 tests.
 
+Run the Phase 3.4 tests:
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_saarthi_monitoring -v
+```
+
+The Phase 3.4 tests cover run-detail validation, polling start/interval/clamp,
+duplicate loops, multiple runs, terminal stop, shutdown, progress ordering and
+deduplication, all eight statuses, unknown status handling, approval notices,
+final output and missing output, error/retry behavior, Retry-After bounds,
+persistence/recovery, UI responsiveness, and one real loopback HTTPS polling
+test that retrieves final `done` output. No live Saarthi Studio instance is
+contacted by the tests.
+
 Run the full existing suite:
 
 ```powershell
@@ -552,24 +704,30 @@ Implemented and unit-tested on the JARVIS side:
   explicit single-use confirmation, fixed false permissions, recent-run
   inspection for ambiguous POST outcomes, structured results/errors, safe
   worker cancellation/shutdown, and no automatic POST retry.
+- Phase 3.4 read-only run-detail polling on the existing worker thread, status
+  and step progress events, approval-required notices without approval actions,
+  final `done` output extraction, temporary error retry with Retry-After bounds,
+  fatal monitoring-stop handling, safe JSON run-state persistence, and recovery
+  of non-terminal watching runs on restart.
 - Mocked tests and local HTTPS mock-host integration tests; no live Saarthi
   Studio Host API test has been run.
 
-Not implemented in Phase 3.3:
+Not implemented in Phase 3.4:
 
-- Progress polling, continuous run monitoring, run cancellation, or progress
-  reporting (Phase 3.4).
-- Approval handling and permission gates beyond keeping the four permission
-  flags false and preserving Saarthi's approval mechanism.
+- Approval execution or rejection submission, permission-management UI, and
+  automatic approval. Approval belongs to a later explicitly approved scope.
+- Run cancellation, retry, resume, or restart endpoints.
+- Complete JARVIS Qt UI integration or voice commands; monitoring events are
+  delivered through the existing event queue for a later UI consumer.
 - File writes or command execution through Saarthi.
-- JARVIS Qt UI dialogs/controls and Saarthi voice commands.
-- Automatic workspace activation or automatic project selection.
+- Automatic workspace activation, automatic project selection, or task
+  resubmission.
 
-## Remaining work (not part of Phase 3.3)
+## Remaining work (not part of Phase 3.4)
 
-- Phase 3.4: run progress polling/monitoring, cancellation, and progress
-  reporting.
-- Approval handling and permission management for later phases.
-- JARVIS UI integration and voice commands for Saarthi, including presentation
-  of the existing backend confirmation prompts.
+- Phase 3.5: approval execution and permission workflow (separate approval).
+- Run cancellation and run-control actions for later approved phases.
+- Complete JARVIS UI integration and voice commands for Saarthi, including
+  presentation of confirmation, progress, approval-required, and final output
+  events.
 - End-to-end tests against a running Saarthi Studio Host API.

@@ -1,11 +1,14 @@
-"""Saarthi Studio integration (Phases 3.1, 3.2 and 3.3).
+"""Saarthi Studio integration (Phases 3.1 through 3.4).
 
 This package provides strict configuration, an HTTPS client limited to verified
-Host API endpoints, and a background worker that uses JARVIS's existing
-queue-based event mechanism. Phase 3.1 adds health/capabilities. Phase 3.2 adds
-project listing, project creation, and explicit-confirmation workspace
-activation. Phase 3.3 adds explicit-confirmation development task submission
-with fixed safe permission defaults and ambiguous-outcome reconciliation.
+Host API endpoints, a small safe run-state store, and a background worker that
+uses JARVIS's existing queue-based event mechanism. Phase 3.1 adds
+health/capabilities. Phase 3.2 adds project listing, project creation, and
+explicit-confirmation workspace activation. Phase 3.3 adds explicit-confirmation
+development task submission with fixed safe permission defaults and
+ambiguous-outcome reconciliation. Phase 3.4 adds read-only background run
+monitoring, progress events, approval-required notices, and final output
+retrieval.
 """
 
 from app.saarthi.client import (
@@ -24,10 +27,13 @@ from app.saarthi.client import (
     ConnectionStatus,
     HealthInfo,
     ProjectIdentity,
+    PendingAction,
     ProjectInfo,
     ProjectList,
+    RunDetail,
     RunList,
     RunRecord,
+    RunStep,
     SaarthiAuthenticationError,
     SaarthiClient,
     SaarthiConfirmationRequiredError,
@@ -58,6 +64,7 @@ from app.saarthi.client import (
     WorkspaceActivationResult,
     redact_long_text,
     redact_token,
+    validate_run_id,
 )
 from app.saarthi.config import (
     SaarthiConfig,
@@ -65,6 +72,7 @@ from app.saarthi.config import (
     clamp_poll_interval,
     normalize_base_url,
 )
+from app.saarthi.store import RunMonitorStore
 from app.saarthi.worker import (
     EVENT_ACTIVATION,
     EVENT_ACTIVATION_CANCELLED,
@@ -72,6 +80,17 @@ from app.saarthi.worker import (
     EVENT_ERROR,
     EVENT_PROJECT_CREATED,
     EVENT_PROJECTS,
+    EVENT_RUN_APPROVAL_REQUIRED,
+    EVENT_RUN_CANCELLED,
+    EVENT_RUN_FAILED,
+    EVENT_RUN_FINAL_OUTPUT,
+    EVENT_RUN_INTERRUPTED,
+    EVENT_RUN_MONITORING_ERROR,
+    EVENT_RUN_MONITORING_STARTED,
+    EVENT_RUN_MONITORING_STOPPED,
+    EVENT_RUN_PROGRESS,
+    EVENT_RUN_STATUS_CHANGED,
+    EVENT_RUN_SUCCEEDED,
     EVENT_STATUS,
     EVENT_SUBMISSION_CANCELLED,
     EVENT_SUBMISSION_CONFIRMATION,
@@ -79,6 +98,9 @@ from app.saarthi.worker import (
     EVENT_SUBMISSION_STARTED,
     EVENT_SUBMISSION_SUCCEEDED,
     EVENT_SUBMISSION_UNKNOWN,
+    MAX_MONITOR_RETRY_WAIT_SECONDS,
+    NON_TERMINAL_RUN_STATUSES,
+    TERMINAL_RUN_STATUSES,
     SaarthiConnectionWorker,
 )
 
@@ -90,6 +112,17 @@ __all__ = [
     "EVENT_ERROR",
     "EVENT_PROJECT_CREATED",
     "EVENT_PROJECTS",
+    "EVENT_RUN_APPROVAL_REQUIRED",
+    "EVENT_RUN_CANCELLED",
+    "EVENT_RUN_FAILED",
+    "EVENT_RUN_FINAL_OUTPUT",
+    "EVENT_RUN_INTERRUPTED",
+    "EVENT_RUN_MONITORING_ERROR",
+    "EVENT_RUN_MONITORING_STARTED",
+    "EVENT_RUN_MONITORING_STOPPED",
+    "EVENT_RUN_PROGRESS",
+    "EVENT_RUN_STATUS_CHANGED",
+    "EVENT_RUN_SUCCEEDED",
     "EVENT_STATUS",
     "EVENT_SUBMISSION_CANCELLED",
     "EVENT_SUBMISSION_CONFIRMATION",
@@ -100,21 +133,28 @@ __all__ = [
     "HEALTH_PATH",
     "MAX_PROJECT_FOLDER_LENGTH",
     "MAX_PROJECT_NAME_LENGTH",
+    "MAX_MONITOR_RETRY_WAIT_SECONDS",
     "MAX_TASK_DESCRIPTION_LENGTH",
+    "NON_TERMINAL_RUN_STATUSES",
     "PROJECTS_PATH",
     "RUNS_PATH",
     "RUN_MATCH_CLOCK_SKEW_SECONDS",
     "RUN_STATUSES",
     "SUPPORTED_API_VERSION",
     "TASK_PERMISSIONS",
+    "TERMINAL_RUN_STATUSES",
     "CapabilitiesInfo",
     "ConnectionStatus",
     "HealthInfo",
     "ProjectIdentity",
+    "PendingAction",
     "ProjectInfo",
     "ProjectList",
+    "RunDetail",
     "RunList",
     "RunRecord",
+    "RunMonitorStore",
+    "RunStep",
     "SaarthiAuthenticationError",
     "SaarthiClient",
     "SaarthiConfig",
@@ -150,4 +190,5 @@ __all__ = [
     "normalize_base_url",
     "redact_long_text",
     "redact_token",
+    "validate_run_id",
 ]
