@@ -1,17 +1,19 @@
-# Saarthi Studio Integration (Phase 3.1 and Phase 3.2)
+# Saarthi Studio Integration (Phase 3.1, Phase 3.2 and Phase 3.3)
 
-This document describes the JARVIS side of the Phase 3.1 connection foundation
-and Phase 3.2 project and workspace management. JARVIS and Saarthi Studio remain
-separate repositories and separate applications. JARVIS talks to Saarthi Studio
-only through Saarthi's existing authenticated HTTPS Host API.
+This document describes the JARVIS side of the Phase 3.1 connection foundation,
+Phase 3.2 project and workspace management, and Phase 3.3 development task
+submission. JARVIS and Saarthi Studio remain separate repositories and separate
+applications. JARVIS talks to Saarthi Studio only through Saarthi's existing
+authenticated HTTPS Host API.
 
-> **Status: connection foundation and project management only.** JARVIS can
-> check whether a configured local Saarthi Studio Host API is reachable,
-> authenticate, read its API version and capabilities, verify
-> `features.agent_runs == true`, list projects, create a project, and request
-> explicit-confirmation activation of a project's workspace. It does **not**
-> submit development tasks, poll task progress, approve actions, write files,
-> run commands, or enable `allowWrites`, `allowCommands`, `autoApprove`, or
+> **Status: connection foundation, project management and confirmed task
+> submission only.** JARVIS can check whether a configured local Saarthi Studio
+> Host API is reachable, authenticate, read its API version and capabilities,
+> verify `features.agent_runs == true`, list projects, create a project, request
+> explicit-confirmation activation of a project's workspace, and submit one
+> development task after explicit confirmation. It does **not** poll task
+> progress or monitor runs, cancel runs, approve actions, write files, run
+> commands, or enable `allowWrites`, `allowCommands`, `autoApprove`, or
 > `allowMcp`. There are no Saarthi UI controls or voice commands yet. Full
 > JARVIS/Saarthi integration is not complete.
 
@@ -21,7 +23,7 @@ The integration is **disabled by default**. JARVIS does not contact Saarthi when
 it is disabled.
 
 Defaults are defined in `config/settings.py` and validated strictly in
-`app/saarthi/config.py`. Phase 3.2 does not change any configuration rule.
+`app/saarthi/config.py`. Phase 3.3 does not change any configuration rule.
 
 | Environment variable | Default | Notes |
 | --- | --- | --- |
@@ -240,6 +242,59 @@ missing/invalid `workspace.open` is rejected with
 `SaarthiInvalidResponseError`. JARVIS never assumes that HTTP 200 means the
 workspace is ready.
 
+### Development task submission (Phase 3.3)
+
+Verified from Saarthi Studio's authoritative `app/src/agent/agent.rs` and
+`app/src/server/host_api.rs`: JARVIS uses only `POST /api/host/v1/runs` for task
+creation and `GET /api/host/v1/runs` to inspect recent runs after an ambiguous
+POST outcome. It does not use `GET /api/host/v1/runs/{id}` in this phase.
+
+Request body sent by JARVIS has exactly these fields:
+
+```json
+{
+  "goal": "<trimmed task description, 1..5000 characters>",
+  "allowWrites": false,
+  "allowCommands": false,
+  "autoApprove": false,
+  "allowMcp": false
+}
+```
+
+`goal` is required, must be non-empty after trimming, and is limited to 5000
+characters. The four permission booleans are explicit and are always sent as
+`false` in Phase 3.3. JARVIS does not send optional Saarthi fields such as
+`skill`, `model`, `maxSteps`, or `profile`, and does not send project/workspace
+fields because Saarthi associates a run with its server-side active project and
+open workspace.
+
+Successful submission response (HTTP 200):
+
+```json
+{"ok": true, "run": {"id": "<UUID v4>", "status": "queued", "queuePosition": 1}}
+```
+
+JARVIS validates `ok == true`, a canonical UUID v4 run ID, a known status, and
+`queuePosition` (positive integer or `null`). If the response includes
+`projectId`, it must match the confirmed project ID; Saarthi's current response
+has no project association field. Known run statuses are `queued`, `running`,
+`awaiting_approval`, `paused`, `succeeded`, `failed`, `cancelled`, and
+`interrupted`.
+
+`GET /api/host/v1/runs` returns `{"runs": [...]}` (newest 50, no top-level
+`ok`). Each run includes `id`, `projectId`, `goal`, `status`, `createdAt`,
+`allowWrites`, `allowCommands`, `autoApprove`, and `allowMcp`, among other
+fields. JARVIS validates these fields and compares project association, exact
+task description, safe permission flags, and creation time to reconcile an
+ambiguous POST.
+
+JARVIS preflight requires the selected project to exist, match the confirmed
+identity, not be archived, be the active project reported by
+`GET /api/host/v1/projects`, and have a non-empty workspace folder. The project
+list response does not expose an explicit workspace-open flag. If Saarthi still
+rejects a POST with HTTP 400/409/422 (for example because the workspace is not
+open), JARVIS reports it as a server rejection and does not invent a cause.
+
 ### Error behavior
 
 The client handles the three Phase 3.1 error body shapes plus the string error
@@ -268,8 +323,12 @@ Mapped failures include:
 | Malformed JSON or unexpected payload | `SaarthiInvalidResponseError` / `invalid_response` |
 | Invalid local project input | `SaarthiValidationError` / `validation` |
 | Duplicate overlapping mutation on one client | `SaarthiOperationInProgressError` / `operation_in_progress` |
-| Activation without valid user approval | `SaarthiConfirmationRequiredError` / `confirmation_required` |
+| Activation or submission without valid user approval | `SaarthiConfirmationRequiredError` / `confirmation_required` |
 | HTTP 200 activation with `workspace.open == false` | `SaarthiWorkspaceActivationError` / `workspace_not_open` |
+| Invalid project identity/context (archived, inactive, changed) | `SaarthiProjectContextError` / `invalid_project_context` |
+| Missing / empty project workspace folder | `SaarthiWorkspaceNotOpenError` / `workspace_not_open` |
+| HTTP 400/409/422 validation rejection on task POST | `SaarthiSubmissionRejectedError` / `submission_rejected` |
+| Ambiguous task POST outcome requiring inspection | `SaarthiSubmissionOutcomeUnknownError` / `submission_outcome_unknown` |
 
 ## Explicit workspace activation confirmation
 
@@ -305,6 +364,63 @@ is delivered through the worker event queue for a future UI or voice consumer.
 Existing JARVIS UI code ignores unknown event types, so existing UI behavior is
 unchanged.
 
+## Explicit development task submission and duplicate protection
+
+Submitting a development task creates an agent run, so JARVIS requires a
+mandatory two-step confirmation even if the user described the task:
+
+1. **Resolve and show.** `SaarthiConnectionWorker.request_task_submission(
+   project_id, task_description)` performs only GET requests on the worker
+   thread, validates the task description and project/workspace context, and
+   emits `saarthi_submission_confirmation_required`. The event contains a
+   single-use `confirmation_id`, project details, the full task description,
+   all four permission defaults, and a prompt showing the project name, project
+   ID, workspace folder, full task description, that a development agent run
+   will be created, and that Saarthi's approval mechanism is preserved. No
+   task POST is sent.
+2. **Ask the user.** The caller shows this prompt and passes the answer to
+   `SaarthiConnectionWorker.confirm_task_submission(confirmation_id, approved)`.
+   `approved is False` emits `saarthi_submission_cancelled`, sends no POST, and
+   reports that submission was cancelled. Only `approved is True` emits
+   `saarthi_submission_started` and calls the client
+   `submit_development_task()` method once.
+
+`SaarthiClient.prepare_task_submission()` only GETs projects and returns a
+`TaskSubmissionProposal`; `submit_development_task()` requires an approved,
+project-matching, task-matching confirmation with the fixed safe permissions.
+Confirmations are single-use in both the worker and the client. The description
+is never submitted as an implicit side effect of describing it.
+
+Permissions stay fixed at the Phase 2 defaults: `allowWrites=false`,
+`allowCommands=false`, `autoApprove=false`, and `allowMcp=false`. The
+`TaskPermissions` type rejects any attempt to set a field to `true` or a
+non-boolean. JARVIS never grants file-write or command permission, never enables
+automatic approval, and preserves Saarthi's own approval gates; an initial
+`awaiting_approval` status is returned as-is without any approval call.
+
+Because Saarthi has no idempotency key, JARVIS never blindly repeats a task
+POST. On a timeout, connection close, HTTP 5xx other than 503, malformed JSON,
+invalid run ID, or other malformed 2xx response, JARVIS performs one
+`GET /api/host/v1/runs` inspection and compares exact project ID, task
+description, all four permission flags (all false), and creation time within a
+small clock-skew window:
+
+- Exactly one plausible match: JARVIS adopts it only after full run-entry
+  validation and reports a structured result with `adopted_existing: true`,
+  `possible_existing_submission: true`, and `confirmed_by: "recent_runs"`.
+- No match, multiple matches, or a failed/malformed inspection: JARVIS raises
+  `SaarthiSubmissionOutcomeUnknownError` and reports `submission_outcome_unknown`
+  with the inspection reason. It asks the user to inspect Saarthi Studio before
+  attempting another submission.
+- HTTP 503 with `Retry-After` and HTTP 429 with `Retry-After` are reported
+  directly with the `Retry-After` value and are not treated as ambiguous POST
+  outcomes. HTTP 400/409/422 server validation errors are reported as
+  `submission_rejected`. Authentication (401), permission (403), and TLS
+  verification failures are reported accurately without exposing the token.
+- A successful result is reported only after a valid run ID and successful
+  response validation, or after the inspected single-run adoption above; no
+  progress polling or monitoring is implemented in Phase 3.3.
+
 ## Background worker and events
 
 `SaarthiConnectionWorker` (`app/saarthi/worker.py`) extends the existing
@@ -320,6 +436,8 @@ or the same operation is already queued or running):
 | `create_project(name, folder="")` | Queue `POST /api/host/v1/projects`; never activates |
 | `request_activation(project_id)` | Queue project resolution and emit confirmation prompt; never sends activation POST |
 | `confirm_activation(confirmation_id, approved)` | Queue explicit yes/no answer; only `True` sends activation POST |
+| `request_task_submission(project_id, task_description)` | Queue task/project resolution and emit submission confirmation prompt; never sends task POST |
+| `confirm_task_submission(confirmation_id, approved)` | Queue explicit yes/no answer; only `True` sends one task POST |
 
 Events use clear types:
 
@@ -332,10 +450,18 @@ Events use clear types:
 | `saarthi_activation_cancelled` | User cancelled: `{"ok": true, "cancelled": true, "confirmation_id": "...", "project": {...}, "activated": false}` |
 | `saarthi_activation` | Verified activation success: `{"ok": true, "activated": true, "project_id": "...", "project": {...}, "workspace": {"open": true, "name": "...", "path": "..."}, "workspace_open": true}` |
 | `saarthi_error` | Operation failure: `{"ok": false, "operation": "...", "ambiguous": bool, "confirmation_id": "..." (when relevant), "error": {"category", "message", "status_code", "code", "request_id", "retry_after"}}` |
+| `saarthi_submission_confirmation_required` | Submission prompt: `{"ok": true, "confirmation_id": "...", "project": {...}, "task_description": "...", "permissions": {...all false...}, "prompt": "...", "requires_confirmation": true}` |
+| `saarthi_submission_started` | One task POST is starting: includes `confirmation_id`, project, task description, permissions, `"status": "submitting"` |
+| `saarthi_submission_succeeded` | Validated submission result: includes `run_id`, `status`, `queue_position`, project, task description, permissions, `adopted_existing`, `possible_existing_submission`, and `confirmed_by` (`post_response` or `recent_runs`) |
+| `saarthi_submission_failed` | Submission failure: `{"ok": false, "operation": "submit_task", "stage": "prepare"|"submit", "ambiguous": false, "confirmation_id": "...", "error": {...}, ...}` |
+| `saarthi_submission_outcome_unknown` | Ambiguous POST or inspection failure: `{"ok": false, "ambiguous": true, "operation": "submit_task", "reason": "no_match"|"multiple_matches"|"inspection_failed", "original_category": "...", "original_reason": "...", "matching_runs": int, "project": {...}, "task_description": "...", "permissions": {...}, "error": {...}}` |
+| `saarthi_submission_cancelled` | User cancelled before any POST: `{"ok": true, "cancelled": true, "submitted": false, "confirmation_id": "...", "project": {...}, "task_description": "...", "permissions": {...}}` |
 
-Operation error names are `list_projects`, `create_project`,
+Operation error names for Phase 3.1/3.2 remain `list_projects`, `create_project`,
 `prepare_activation`, and `activate_project` (confirmation errors and activation
-POST errors both report `activate_project`).
+POST errors both report `activate_project`). Phase 3.3 uses
+`operation: "submit_task"` on submission outcome events; preparation failures
+have `stage: "prepare"` and submission failures have `stage: "submit"`.
 
 ### Worker safety behavior
 
@@ -360,7 +486,10 @@ JARVIS never automatically repeats a project creation or activation POST after
 an ambiguous network timeout. If creation or activation times out, or if an
 activation returns HTTP 2xx with an invalid response, the `saarthi_error` event
 sets `"ambiguous": true` and says that the status is unknown and that Saarthi
-Studio must be inspected before trying again. For activation, the message is:
+Studio must be inspected before trying again. For task submission, ambiguous
+POST outcomes use `saarthi_submission_outcome_unknown` with
+`"ambiguous": true` and the reconciliation fields described above. For
+activation, the message is:
 
 > Workspace activation status is unknown. Inspect Saarthi Studio before trying
 > again.
@@ -382,14 +511,27 @@ Run the Phase 3.2 tests:
 .venv\Scripts\python.exe -m unittest tests.test_saarthi_projects -v
 ```
 
+Run the Phase 3.3 tests:
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_saarthi_submission -v
+```
+
 The Phase 3.2 tests use mocked HTTP sessions for listing, creation, activation,
 confirmation, error, duplicate-request, timeout, TLS, and worker scenarios.
 They also include a real local loopback HTTPS test using OpenSSL to create a
 throwaway certificate and a local Python `ThreadingHTTPServer`. That test
 exercises verified TLS, bearer authentication, project listing, project
 creation, confirmed activation, and a 401 rejection for a wrong token. It is
-skipped only if `openssl` is unavailable. No live Saarthi Studio instance is
-contacted by the tests.
+skipped only if `openssl` is unavailable.
+
+The Phase 3.3 tests use mocked HTTP sessions for task validation, confirmation,
+submission, permission security, ambiguous-outcome reconciliation, worker
+events, duplicate prevention, shutdown, and UI responsiveness. Two real local
+loopback HTTPS tests cover successful task submission with verified TLS and a
+post-create dropped connection reconciled through `GET /api/host/v1/runs`, plus
+wrong-CA TLS rejection. No live Saarthi Studio instance is contacted by the
+tests.
 
 Run the full existing suite:
 
@@ -406,23 +548,28 @@ Implemented and unit-tested on the JARVIS side:
 - Phase 3.2 project listing, project creation, explicit-confirmation workspace
   activation, strict response validation, duplicate operation prevention, safe
   shutdown, and worker event delivery.
-- Mocked tests and a local HTTPS mock-host integration test; no live Saarthi
+- Phase 3.3 development task submission with exact verified POST schema,
+  explicit single-use confirmation, fixed false permissions, recent-run
+  inspection for ambiguous POST outcomes, structured results/errors, safe
+  worker cancellation/shutdown, and no automatic POST retry.
+- Mocked tests and local HTTPS mock-host integration tests; no live Saarthi
   Studio Host API test has been run.
 
-Not implemented in Phase 3.2:
+Not implemented in Phase 3.3:
 
-- Development task submission, polling, cancellation, and progress reporting.
-- Approval handling and permission gates (`allowWrites`, `allowCommands`,
-  `autoApprove`, `allowMcp`).
+- Progress polling, continuous run monitoring, run cancellation, or progress
+  reporting (Phase 3.4).
+- Approval handling and permission gates beyond keeping the four permission
+  flags false and preserving Saarthi's approval mechanism.
 - File writes or command execution through Saarthi.
 - JARVIS Qt UI dialogs/controls and Saarthi voice commands.
-- Automatic activation of any kind.
+- Automatic workspace activation or automatic project selection.
 
-## Remaining work (not part of Phase 3.2)
+## Remaining work (not part of Phase 3.3)
 
-- Phase 3.3+: development task submission, polling, cancellation, and progress
+- Phase 3.4: run progress polling/monitoring, cancellation, and progress
   reporting.
-- Approval handling and permission gates.
+- Approval handling and permission management for later phases.
 - JARVIS UI integration and voice commands for Saarthi, including presentation
-  of the existing backend confirmation prompt.
+  of the existing backend confirmation prompts.
 - End-to-end tests against a running Saarthi Studio Host API.

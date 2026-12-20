@@ -1,9 +1,10 @@
 """HTTPS client for the verified Phase 2 Saarthi Studio Host API endpoints.
 
 Phase 3.1 exposes health and capabilities. Phase 3.2 adds project listing,
-project creation, and explicit-confirmation workspace activation. No
-conversation, chat, file-write, command or task-submission endpoints are
-exposed.
+project creation, and explicit-confirmation workspace activation. Phase 3.3
+adds confirmed development task submission and recent-run reconciliation. No
+conversation, chat, file-write, command, approval or progress-polling
+endpoints are exposed.
 """
 
 import json
@@ -12,6 +13,7 @@ import re
 import secrets
 import ssl
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Optional
@@ -28,13 +30,31 @@ from app.saarthi.config import (
 HEALTH_PATH = "/api/host/v1/health"
 CAPABILITIES_PATH = "/api/host/v1/capabilities"
 PROJECTS_PATH = "/api/host/v1/projects"
+RUNS_PATH = "/api/host/v1/runs"
 SUPPORTED_API_VERSION = "1"
 MAX_PROJECT_NAME_LENGTH = 64
 MAX_PROJECT_FOLDER_LENGTH = 4000
+MAX_TASK_DESCRIPTION_LENGTH = 5000
+RUN_STATUSES = frozenset(
+    {
+        "queued",
+        "running",
+        "awaiting_approval",
+        "paused",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "interrupted",
+    }
+)
+RUN_MATCH_CLOCK_SKEW_SECONDS = 5.0
 
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _PROJECT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_RUN_ID_PATTERN = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
 _BEARER_PATTERN = re.compile(
     r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"
 )
@@ -113,12 +133,43 @@ class SaarthiConfirmationRequiredError(SaarthiError):
     category = "confirmation_required"
 
 
-class SaarthiWorkspaceActivationError(SaarthiError):
+class SaarthiProjectContextError(SaarthiError):
+    category = "invalid_project_context"
+
+
+class SaarthiWorkspaceNotOpenError(SaarthiError):
+    category = "workspace_not_open"
+
+
+class SaarthiWorkspaceActivationError(SaarthiWorkspaceNotOpenError):
     category = "workspace_not_open"
 
     def __init__(self, message, *, reason="workspace_not_open", **kwargs):
         super().__init__(message, **kwargs)
         self.reason = reason
+
+
+class SaarthiSubmissionRejectedError(SaarthiHttpError):
+    category = "submission_rejected"
+
+
+class SaarthiSubmissionOutcomeUnknownError(SaarthiError):
+    category = "submission_outcome_unknown"
+
+    def __init__(
+        self,
+        message,
+        *,
+        reason="unknown",
+        original_category=None,
+        original_reason=None,
+        matching_runs=0,
+    ):
+        super().__init__(message)
+        self.reason = reason
+        self.original_category = original_category
+        self.original_reason = original_reason
+        self.matching_runs = matching_runs
 
 
 class SaarthiInvalidResponseError(SaarthiError):
@@ -284,6 +335,151 @@ class WorkspaceActivationConfirmation:
 
 
 @dataclass(frozen=True)
+class TaskPermissions:
+    """Fixed Phase 3.3 permission defaults for task submission."""
+
+    allow_writes: bool = False
+    allow_commands: bool = False
+    auto_approve: bool = False
+    allow_mcp: bool = False
+
+    def __post_init__(self):
+        for name in (
+            "allow_writes",
+            "allow_commands",
+            "auto_approve",
+            "allow_mcp",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, bool):
+                raise SaarthiValidationError(
+                    "Task permission settings must be true or false."
+                )
+            if value is not False:
+                raise SaarthiValidationError(
+                    "Task submission cannot enable file writes, commands, "
+                    "automatic approval, or MCP tools in Phase 3.3."
+                )
+
+    def to_payload(self) -> dict:
+        return {
+            "allowWrites": self.allow_writes,
+            "allowCommands": self.allow_commands,
+            "autoApprove": self.auto_approve,
+            "allowMcp": self.allow_mcp,
+        }
+
+
+TASK_PERMISSIONS = TaskPermissions()
+
+
+@dataclass(frozen=True)
+class TaskSubmissionProposal:
+    confirmation_id: str
+    project: ProjectInfo
+    task_description: str
+    permissions: TaskPermissions
+    prompt: str
+
+    def confirm(self, approved):
+        if not isinstance(approved, bool):
+            raise SaarthiValidationError(
+                "Submission confirmation must be true or false."
+            )
+        return TaskSubmissionConfirmation(
+            confirmation_id=self.confirmation_id,
+            project=self.project,
+            task_description=self.task_description,
+            permissions=self.permissions,
+            approved=approved,
+        )
+
+
+@dataclass(frozen=True)
+class TaskSubmissionConfirmation:
+    confirmation_id: str
+    project: ProjectInfo
+    task_description: str
+    permissions: TaskPermissions
+    approved: bool
+
+    def __post_init__(self):
+        if not isinstance(self.confirmation_id, str) or not self.confirmation_id.strip():
+            raise SaarthiValidationError("Task submission confirmation is invalid.")
+        if not isinstance(self.project, ProjectInfo):
+            raise SaarthiValidationError("Task submission confirmation is invalid.")
+        if not isinstance(self.task_description, str) or not self.task_description.strip():
+            raise SaarthiValidationError("Task submission confirmation is invalid.")
+        if not isinstance(self.permissions, TaskPermissions):
+            raise SaarthiValidationError("Task submission confirmation is invalid.")
+        if not isinstance(self.approved, bool):
+            raise SaarthiValidationError(
+                "Submission confirmation must be true or false."
+            )
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    id: str
+    project_id: str
+    goal: str
+    status: str
+    created_at: float
+    allow_writes: bool
+    allow_commands: bool
+    auto_approve: bool
+    allow_mcp: bool
+    queue_position: Optional[int] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "projectId": self.project_id,
+            "goal": self.goal,
+            "status": self.status,
+            "createdAt": self.created_at,
+            "allowWrites": self.allow_writes,
+            "allowCommands": self.allow_commands,
+            "autoApprove": self.auto_approve,
+            "allowMcp": self.allow_mcp,
+            "queuePosition": self.queue_position,
+        }
+
+
+@dataclass(frozen=True)
+class RunList:
+    runs: tuple
+
+    def to_dict(self) -> dict:
+        return {"runs": [run.to_dict() for run in self.runs]}
+
+
+@dataclass(frozen=True)
+class TaskSubmissionResult:
+    run_id: str
+    status: str
+    queue_position: Optional[int]
+    project: ProjectIdentity
+    task_description: str
+    permissions: TaskPermissions
+    adopted_existing: bool = False
+    confirmed_by: str = "post_response"
+
+    def to_dict(self) -> dict:
+        return {
+            "run_id": self.run_id,
+            "status": self.status,
+            "queue_position": self.queue_position,
+            "project": self.project.to_dict(),
+            "task_description": self.task_description,
+            "permissions": self.permissions.to_payload(),
+            "adopted_existing": self.adopted_existing,
+            "possible_existing_submission": self.adopted_existing,
+            "confirmed_by": self.confirmed_by,
+        }
+
+
+@dataclass(frozen=True)
 class ConnectionStatus:
     reachable: bool = False
     authenticated: bool = False
@@ -355,6 +551,22 @@ def redact_token(text, token="") -> str:
     value = " ".join(value.split())
     if len(value) > 300:
         value = value[:297] + "..."
+    return value
+
+
+def redact_long_text(text, token="", max_length=12000) -> str:
+    """Redact tokens from longer event text while keeping readable newlines."""
+
+    value = str(text or "")
+    if token:
+        value = value.replace(token, "[redacted]")
+    value = _BEARER_PATTERN.sub("Bearer [redacted]", value)
+    value = "".join(
+        char if (char.isprintable() or char in "\r\n\t") else " "
+        for char in value
+    )
+    if len(value) > max_length:
+        value = value[: max_length - 3] + "..."
     return value
 
 
@@ -745,6 +957,228 @@ def _parse_activation_response(payload, *, project_id, expected_project, token):
     )
 
 
+def _clean_task_description(value) -> str:
+    if not isinstance(value, str):
+        raise SaarthiValidationError("Task description must be text.")
+    if any(
+        (ord(char) < 32 and char not in "\t\n\r") or ord(char) == 127
+        for char in value
+    ):
+        raise SaarthiValidationError(
+            "Task description contains invalid control characters."
+        )
+    description = value.strip()
+    if not description:
+        raise SaarthiValidationError("A development task description is required.")
+    if len(description) > MAX_TASK_DESCRIPTION_LENGTH:
+        raise SaarthiValidationError(
+            "Task description must be at most "
+            f"{MAX_TASK_DESCRIPTION_LENGTH} characters."
+        )
+    return description
+
+
+def _parse_run_id(value) -> str:
+    if not isinstance(value, str):
+        raise SaarthiInvalidResponseError(
+            "Saarthi host returned an invalid run ID.", reason="invalid_run_id"
+        )
+    if not _RUN_ID_PATTERN.fullmatch(value):
+        raise SaarthiInvalidResponseError(
+            "Saarthi host returned an invalid run ID.", reason="invalid_run_id"
+        )
+    return value
+
+
+def _validate_run_status(value) -> str:
+    if not isinstance(value, str) or value not in RUN_STATUSES:
+        raise _invalid_project_response(
+            "Saarthi host returned an unknown run status."
+        )
+    return value
+
+
+def _validate_queue_position(value):
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _invalid_project_response(
+            "Saarthi host returned an invalid queue position."
+        )
+    return value
+
+
+def _validate_task_project_context(listed, project_id, expected=None):
+    project = None
+    for candidate in listed.projects:
+        if candidate.id == project_id:
+            project = candidate
+            break
+    if project is None:
+        raise SaarthiNotFoundError(
+            "No Saarthi project was found with the requested ID."
+        )
+    if expected is not None and (
+        project.id != expected.id
+        or project.name != expected.name
+        or project.folder != expected.folder
+    ):
+        raise SaarthiProjectContextError(
+            "The selected Saarthi project changed. Prepare a new task "
+            "submission confirmation."
+        )
+    if project.archived:
+        raise SaarthiProjectContextError(
+            "The selected Saarthi project is archived. Choose an active project "
+            "before submitting a task."
+        )
+    if listed.active_project_id != project.id:
+        raise SaarthiProjectContextError(
+            "The selected Saarthi project is not the active project. Activate "
+            "it explicitly before submitting a task."
+        )
+    if not (project.folder.strip() or project.folder_path.strip()):
+        raise SaarthiWorkspaceNotOpenError(
+            "The selected Saarthi project has no workspace folder open. Open or "
+            "activate its workspace before submitting a task."
+        )
+    return project
+
+
+def _task_submission_prompt(project, task_description, permissions, token):
+    safe_name = redact_long_text(project.name, token, 300)
+    safe_folder = redact_long_text(
+        project.folder_path or project.folder or "No workspace folder",
+        token,
+        1000,
+    )
+    safe_description = redact_long_text(task_description, token, 6500)
+    return (
+        "Submit this development task to Saarthi Studio?\n"
+        f"Project: {safe_name}\n"
+        f"Project ID: {project.id}\n"
+        f"Workspace folder: {safe_folder}\n"
+        "Task description:\n"
+        f"{safe_description}\n"
+        "Permissions for the agent run:\n"
+        f"allowWrites: {str(permissions.allow_writes).lower()}\n"
+        f"allowCommands: {str(permissions.allow_commands).lower()}\n"
+        f"autoApprove: {str(permissions.auto_approve).lower()}\n"
+        f"allowMcp: {str(permissions.allow_mcp).lower()}\n"
+        "Submitting creates a development agent run in Saarthi Studio. "
+        "It does not grant permission to write files or run commands. "
+        "Saarthi Studio keeps its approval mechanism; a run may pause and "
+        "wait for your approval."
+    )
+
+
+def _parse_run_start(payload, project_id):
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise _invalid_project_response(
+            "Saarthi host run submission response is not ok."
+        )
+    run = payload.get("run")
+    if not isinstance(run, dict):
+        raise _invalid_project_response(
+            "Saarthi host run submission response is missing run."
+        )
+    run_id = _parse_run_id(run.get("id"))
+    status = _validate_run_status(run.get("status"))
+    if "queuePosition" not in run:
+        raise _invalid_project_response(
+            "Saarthi host run submission response is missing queuePosition."
+        )
+    queue_position = _validate_queue_position(run.get("queuePosition"))
+    if "projectId" in run:
+        if not isinstance(run.get("projectId"), str):
+            raise _invalid_project_response(
+                "Saarthi host run submission response has an invalid projectId."
+            )
+        if run.get("projectId") != project_id:
+            raise _invalid_project_response(
+                "Saarthi host run submission response returned a different project."
+            )
+    return run_id, status, queue_position
+
+
+def _parse_run_record(raw):
+    if not isinstance(raw, dict):
+        raise _invalid_project_response(
+            "Saarthi host returned an invalid run entry."
+        )
+    run_id = _parse_run_id(raw.get("id"))
+    project_id = raw.get("projectId")
+    goal = raw.get("goal")
+    if not isinstance(project_id, str) or not isinstance(goal, str):
+        raise _invalid_project_response(
+            "Saarthi host run entry is missing projectId or goal."
+        )
+    status = _validate_run_status(raw.get("status"))
+    created_at = raw.get("createdAt")
+    if not _is_json_number(created_at):
+        raise _invalid_project_response(
+            "Saarthi host run entry has an invalid createdAt."
+        )
+    flags = {
+        "allowWrites": raw.get("allowWrites"),
+        "allowCommands": raw.get("allowCommands"),
+        "autoApprove": raw.get("autoApprove"),
+        "allowMcp": raw.get("allowMcp"),
+    }
+    if any(not isinstance(value, bool) for value in flags.values()):
+        raise _invalid_project_response(
+            "Saarthi host run entry has invalid permission flags."
+        )
+    queue_position = _validate_queue_position(raw.get("queuePosition"))
+    return RunRecord(
+        id=run_id,
+        project_id=project_id,
+        goal=goal,
+        status=status,
+        created_at=float(created_at),
+        allow_writes=flags["allowWrites"],
+        allow_commands=flags["allowCommands"],
+        auto_approve=flags["autoApprove"],
+        allow_mcp=flags["allowMcp"],
+        queue_position=queue_position,
+    )
+
+
+def _parse_run_list(payload):
+    if not isinstance(payload, dict):
+        raise _invalid_project_response(
+            "Saarthi host run list response is invalid."
+        )
+    raw_runs = payload.get("runs")
+    if not isinstance(raw_runs, list):
+        raise _invalid_project_response(
+            "Saarthi host run list response is missing runs."
+        )
+    runs = tuple(_parse_run_record(item) for item in raw_runs)
+    ids = [run.id for run in runs]
+    if len(set(ids)) != len(ids):
+        raise _invalid_project_response(
+            "Saarthi host run list response contains duplicate run IDs."
+        )
+    return RunList(runs=runs)
+
+
+def _run_matches_submission(
+    run, *, goal, project_id, submitted_at, inspected_at
+):
+    return (
+        run.project_id == project_id
+        and run.goal == goal
+        and run.allow_writes is False
+        and run.allow_commands is False
+        and run.auto_approve is False
+        and run.allow_mcp is False
+        and submitted_at - RUN_MATCH_CLOCK_SKEW_SECONDS
+        <= run.created_at
+        <= inspected_at + RUN_MATCH_CLOCK_SKEW_SECONDS
+    )
+
+
 class SaarthiClient:
     """Synchronous client. Call from a background worker, not the Qt UI thread."""
 
@@ -1097,6 +1531,238 @@ class SaarthiClient:
                 project_id=clean_id,
                 expected_project=confirmation.project,
                 token=self.config.host_token,
+            )
+
+    def list_recent_runs(self) -> RunList:
+        """List recent runs from GET /api/host/v1/runs."""
+
+        self._ensure_enabled()
+        payload = self._request_json(RUNS_PATH)
+        return _parse_run_list(payload)
+
+    def prepare_task_submission(
+        self, project_id, task_description
+    ) -> TaskSubmissionProposal:
+        """Resolve the explicit project/workspace and build a confirmation prompt.
+
+        This method performs only a GET request. It never sends a task POST and
+        never activates or changes a workspace.
+        """
+
+        self._ensure_enabled()
+        clean_id = _validate_project_id(project_id)
+        description = _clean_task_description(task_description)
+        listed = self.list_projects()
+        project = _validate_task_project_context(listed, clean_id)
+        return TaskSubmissionProposal(
+            confirmation_id=secrets.token_urlsafe(24),
+            project=project,
+            task_description=description,
+            permissions=TASK_PERMISSIONS,
+            prompt=_task_submission_prompt(
+                project, description, TASK_PERMISSIONS, self.config.host_token
+            ),
+        )
+
+    @staticmethod
+    def _is_ambiguous_run_error(error):
+        if isinstance(
+            error,
+            (
+                SaarthiTimeoutError,
+                SaarthiConnectionError,
+                SaarthiInvalidResponseError,
+            ),
+        ):
+            return True
+        if isinstance(error, SaarthiServerError) and error.status != 503:
+            return True
+        return False
+
+    def _reconcile_ambiguous_submission(
+        self,
+        *,
+        project,
+        task_description,
+        submitted_at,
+        original_error,
+    ):
+        original_category = getattr(original_error, "category", "invalid_response")
+        original_reason = getattr(original_error, "reason", None)
+        try:
+            inspected = self.list_recent_runs()
+        except Exception:
+            raise SaarthiSubmissionOutcomeUnknownError(
+                "Task submission status is unknown because Saarthi Studio could "
+                "not be inspected after an unclear response. Inspect Saarthi "
+                "Studio before trying again.",
+                reason="inspection_failed",
+                original_category=original_category,
+                original_reason=original_reason,
+                matching_runs=0,
+            ) from None
+        inspected_at = time.time()
+        matches = [
+            run
+            for run in inspected.runs
+            if _run_matches_submission(
+                run,
+                goal=task_description,
+                project_id=project.id,
+                submitted_at=submitted_at,
+                inspected_at=inspected_at,
+            )
+        ]
+        if len(matches) == 1:
+            run = matches[0]
+            return TaskSubmissionResult(
+                run_id=run.id,
+                status=run.status,
+                queue_position=run.queue_position,
+                project=ProjectIdentity(
+                    id=project.id,
+                    name=project.name,
+                    folder=project.folder,
+                    folder_path=project.folder_path,
+                ),
+                task_description=task_description,
+                permissions=TASK_PERMISSIONS,
+                adopted_existing=True,
+                confirmed_by="recent_runs",
+            )
+        if not matches:
+            raise SaarthiSubmissionOutcomeUnknownError(
+                "Task submission status is unknown. No matching recent Saarthi "
+                "run was found. Inspect Saarthi Studio before trying again.",
+                reason="no_match",
+                original_category=original_category,
+                original_reason=original_reason,
+                matching_runs=0,
+            )
+        raise SaarthiSubmissionOutcomeUnknownError(
+            "Task submission status is unknown. "
+            f"{len(matches)} possible matching Saarthi runs were found. "
+            "Inspect Saarthi Studio before trying again.",
+            reason="multiple_matches",
+            original_category=original_category,
+            original_reason=original_reason,
+            matching_runs=len(matches),
+        )
+
+    def submit_development_task(
+        self, project_id, task_description, *, confirmation=None
+    ) -> TaskSubmissionResult:
+        """Submit one development task after explicit user confirmation.
+
+        The request is sent once with all permission flags fixed to false. An
+        ambiguous outcome is inspected through GET /api/host/v1/runs and never
+        followed by a duplicate POST.
+        """
+
+        self._ensure_enabled()
+        clean_id = _validate_project_id(project_id)
+        description = _clean_task_description(task_description)
+        if not isinstance(confirmation, TaskSubmissionConfirmation):
+            raise SaarthiConfirmationRequiredError(
+                "Explicit user confirmation is required before submitting a "
+                "Saarthi development task."
+            )
+        if confirmation.approved is not True:
+            raise SaarthiConfirmationRequiredError(
+                "Saarthi development task submission was not confirmed by the user."
+            )
+        if confirmation.project.id != clean_id:
+            raise SaarthiConfirmationRequiredError(
+                "The task submission confirmation does not match the requested project."
+            )
+        if confirmation.task_description != description:
+            raise SaarthiConfirmationRequiredError(
+                "The task description does not match the confirmed description."
+            )
+        if confirmation.permissions != TASK_PERMISSIONS:
+            raise SaarthiConfirmationRequiredError(
+                "The task permission settings do not match the required safe defaults."
+            )
+        with self._operation_guard(f"submit_task:{clean_id}"):
+            with self._operation_lock:
+                if confirmation.confirmation_id in self._used_confirmations:
+                    raise SaarthiConfirmationRequiredError(
+                        "This task submission confirmation has already been used."
+                    )
+                # Consume before sending so an ambiguous outcome cannot lead to
+                # an accidental duplicate POST with the same answer.
+                self._used_confirmations.add(confirmation.confirmation_id)
+            listed = self.list_projects()
+            project = _validate_task_project_context(
+                listed, clean_id, expected=confirmation.project
+            )
+            request_body = {
+                "goal": description,
+                "allowWrites": False,
+                "allowCommands": False,
+                "autoApprove": False,
+                "allowMcp": False,
+            }
+            submitted_at = time.time()
+            try:
+                payload = self._request_json(
+                    RUNS_PATH, method="POST", json_body=request_body
+                )
+            except SaarthiError as error:
+                if self._is_ambiguous_run_error(error):
+                    return self._reconcile_ambiguous_submission(
+                        project=project,
+                        task_description=description,
+                        submitted_at=submitted_at,
+                        original_error=error,
+                    )
+                if (
+                    isinstance(error, SaarthiHttpError)
+                    and error.status in (400, 409, 422)
+                    and not isinstance(
+                        error,
+                        (
+                            SaarthiAuthenticationError,
+                            SaarthiForbiddenError,
+                            SaarthiRateLimitError,
+                            SaarthiNotFoundError,
+                        ),
+                    )
+                ):
+                    raise SaarthiSubmissionRejectedError(
+                        str(error),
+                        status=error.status,
+                        code=error.code,
+                        request_id=error.request_id,
+                        retry_after=error.retry_after,
+                        shape=error.shape,
+                    ) from None
+                raise
+            try:
+                run_id, status, queue_position = _parse_run_start(
+                    payload, clean_id
+                )
+            except SaarthiInvalidResponseError as error:
+                return self._reconcile_ambiguous_submission(
+                    project=project,
+                    task_description=description,
+                    submitted_at=submitted_at,
+                    original_error=error,
+                )
+            return TaskSubmissionResult(
+                run_id=run_id,
+                status=status,
+                queue_position=queue_position,
+                project=ProjectIdentity(
+                    id=project.id,
+                    name=project.name,
+                    folder=project.folder,
+                    folder_path=project.folder_path,
+                ),
+                task_description=description,
+                permissions=TASK_PERMISSIONS,
+                adopted_existing=False,
+                confirmed_by="post_response",
             )
 
     def is_reachable(self) -> bool:

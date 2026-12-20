@@ -127,8 +127,9 @@ JARVIS aims to become a useful programming companion.
   executor check every name and argument before anything runs.
 - Use the opt-in Saarthi Studio HTTPS Host API connection (Phase 3.1 health
   and capabilities; Phase 3.2 project listing, project creation, and
-  explicit-confirmation workspace activation; see
-  [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
+  explicit-confirmation workspace activation; Phase 3.3 explicit-confirmation
+  development task submission with safe false permissions and ambiguous-outcome
+  reconciliation; see [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
 
@@ -206,19 +207,24 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1 and Phase 3.2)
+# 🔗 Saarthi Studio Integration (Phase 3.1, Phase 3.2 and Phase 3.3)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
 and `GET /api/host/v1/capabilities`. Phase 3.2 adds project listing, project
-creation, and explicit-confirmation workspace activation. JARVIS never activates
-a project automatically: it shows the exact project details and requires an
-explicit user confirmation before sending the activation request. Activation
-does not grant permission to write files or run commands. JARVIS does **not**
-yet submit development tasks, approve actions, enable writes/commands/MCP, or
-add Saarthi UI or voice commands. Full setup, verified API contract, security
-behavior, worker events, and limitations are in
-[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+creation, and explicit-confirmation workspace activation. Phase 3.3 adds
+development task submission through the verified `POST /api/host/v1/runs`
+endpoint. JARVIS never activates a project automatically: it shows the exact
+project details and requires an explicit user confirmation before sending the
+activation request. Task submission also requires an explicit confirmation that
+shows the project identity, task description, fixed false permission defaults
+(`allowWrites`, `allowCommands`, `autoApprove`, `allowMcp`), and that a
+development agent run will be created. An ambiguous task POST is never retried
+blindly: JARVIS inspects recent runs through `GET /api/host/v1/runs` and reports
+the outcome accurately. JARVIS does **not** yet poll task progress, monitor runs,
+approve actions, enable writes/commands/MCP, or add Saarthi UI or voice
+commands. Full setup, verified API contract, security behavior, worker events,
+and limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 Set configuration through environment variables. Keep the bearer token out of
 configuration files, logs, screenshots, and source control:

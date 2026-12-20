@@ -13,10 +13,13 @@ from typing import Optional
 from app.saarthi.client import (
     ConnectionStatus,
     SaarthiClient,
+    SaarthiConfirmationRequiredError,
     SaarthiError,
     SaarthiInvalidResponseError,
+    SaarthiSubmissionOutcomeUnknownError,
     SaarthiTimeoutError,
     SaarthiValidationError,
+    redact_long_text,
     redact_token,
 )
 from app.saarthi.config import SaarthiConfig
@@ -29,6 +32,12 @@ EVENT_ACTIVATION_CONFIRMATION = "saarthi_activation_confirmation_required"
 EVENT_ACTIVATION_CANCELLED = "saarthi_activation_cancelled"
 EVENT_ACTIVATION = "saarthi_activation"
 EVENT_ERROR = "saarthi_error"
+EVENT_SUBMISSION_CONFIRMATION = "saarthi_submission_confirmation_required"
+EVENT_SUBMISSION_STARTED = "saarthi_submission_started"
+EVENT_SUBMISSION_SUCCEEDED = "saarthi_submission_succeeded"
+EVENT_SUBMISSION_FAILED = "saarthi_submission_failed"
+EVENT_SUBMISSION_UNKNOWN = "saarthi_submission_outcome_unknown"
+EVENT_SUBMISSION_CANCELLED = "saarthi_submission_cancelled"
 
 
 class SaarthiConnectionWorker:
@@ -65,6 +74,7 @@ class SaarthiConnectionWorker:
         self._operations = queue.Queue()
         self._pending_keys = set()
         self._pending_activation = None
+        self._pending_submission = None
 
     @property
     def running(self) -> bool:
@@ -146,6 +156,30 @@ class SaarthiConnectionWorker:
             ("confirm_activation", confirmation_id, approved),
         )
 
+    def request_task_submission(self, project_id, task_description) -> bool:
+        """Queue project resolution and a task-submission confirmation prompt.
+
+        This operation performs only a GET. It never sends a task POST and
+        never changes the active project or workspace.
+        """
+
+        return self._submit(
+            (
+                "prepare_task_submission",
+                repr(project_id),
+                repr(task_description),
+            ),
+            ("prepare_task_submission", project_id, task_description),
+        )
+
+    def confirm_task_submission(self, confirmation_id, approved) -> bool:
+        """Queue the user's explicit answer to one pending submission prompt."""
+
+        return self._submit(
+            ("confirm_task_submission", repr(confirmation_id)),
+            ("confirm_task_submission", confirmation_id, approved),
+        )
+
     def _submit(self, key, operation) -> bool:
         with self._lock:
             if not self._running or self._closed:
@@ -161,6 +195,7 @@ class SaarthiConnectionWorker:
         with self._lock:
             self._closed = True
             self._pending_activation = None
+            self._pending_submission = None
             self._stop.set()
             self._wake.set()
             thread = self._thread
@@ -215,17 +250,12 @@ class SaarthiConnectionWorker:
         except Exception:
             pass
 
-    def _emit_operation_error(self, operation_name, operation, error):
-        if operation_name == "confirm_activation":
-            public_operation = "activate_project"
-        else:
-            public_operation = operation_name
-
+    def _error_payload(self, error):
         if isinstance(error, SaarthiError):
             message = redact_token(str(error), self.config.host_token)
             if not message:
                 message = "Saarthi request failed."
-            error_payload = {
+            return {
                 "category": getattr(error, "category", "invalid_response"),
                 "message": message,
                 "status_code": getattr(error, "status", None),
@@ -233,15 +263,22 @@ class SaarthiConnectionWorker:
                 "request_id": getattr(error, "request_id", None),
                 "retry_after": getattr(error, "retry_after", None),
             }
+        return {
+            "category": "invalid_response",
+            "message": "Saarthi operation could not complete.",
+            "status_code": None,
+            "code": None,
+            "request_id": None,
+            "retry_after": None,
+        }
+
+    def _emit_operation_error(self, operation_name, operation, error):
+        if operation_name == "confirm_activation":
+            public_operation = "activate_project"
         else:
-            error_payload = {
-                "category": "invalid_response",
-                "message": "Saarthi operation could not complete.",
-                "status_code": None,
-                "code": None,
-                "request_id": None,
-                "retry_after": None,
-            }
+            public_operation = operation_name
+
+        error_payload = self._error_payload(error)
 
         ambiguous = False
         if public_operation in ("create_project", "activate_project") and isinstance(
@@ -344,12 +381,184 @@ class SaarthiConnectionWorker:
             }
         )
 
+    def _emit_submission_failure(
+        self,
+        error,
+        *,
+        stage,
+        confirmation_id=None,
+        project=None,
+        task_description=None,
+    ):
+        event = {
+            "type": EVENT_SUBMISSION_FAILED,
+            "ok": False,
+            "operation": "submit_task",
+            "stage": stage,
+            "ambiguous": False,
+            "error": self._error_payload(error),
+        }
+        if confirmation_id is not None:
+            event["confirmation_id"] = confirmation_id
+        if project is not None:
+            event["project"] = project.to_dict()
+        if task_description is not None:
+            event["task_description"] = task_description
+        if isinstance(error, SaarthiError) and hasattr(error, "reason"):
+            event["error"]["reason"] = getattr(error, "reason")
+        self._emit(event)
+
+    def _emit_submission_unknown(self, error, *, proposal, confirmation_id):
+        error_payload = self._error_payload(error)
+        error_payload["reason"] = error.reason
+        error_payload["original_category"] = error.original_category
+        error_payload["original_reason"] = error.original_reason
+        error_payload["matching_runs"] = error.matching_runs
+        self._emit(
+            {
+                "type": EVENT_SUBMISSION_UNKNOWN,
+                "ok": False,
+                "operation": "submit_task",
+                "stage": "submit",
+                "ambiguous": True,
+                "confirmation_id": confirmation_id,
+                "project": proposal.project.to_dict(),
+                "task_description": proposal.task_description,
+                "permissions": proposal.permissions.to_payload(),
+                "reason": error.reason,
+                "original_category": error.original_category,
+                "original_reason": error.original_reason,
+                "matching_runs": error.matching_runs,
+                "error": error_payload,
+            }
+        )
+
+    def _handle_confirm_task_submission(self, confirmation_id, approved):
+        if not isinstance(confirmation_id, str) or not confirmation_id.strip():
+            self._emit_submission_failure(
+                SaarthiValidationError("A confirmation ID is required."),
+                stage="submit",
+                confirmation_id=confirmation_id,
+            )
+            return
+        if not isinstance(approved, bool):
+            self._emit_submission_failure(
+                SaarthiValidationError(
+                    "Submission confirmation must be true or false."
+                ),
+                stage="submit",
+                confirmation_id=confirmation_id,
+            )
+            return
+        with self._lock:
+            proposal = self._pending_submission
+            if proposal is None or proposal.confirmation_id != confirmation_id:
+                proposal = None
+            else:
+                self._pending_submission = None
+        if proposal is None:
+            self._emit_submission_failure(
+                SaarthiConfirmationRequiredError(
+                    "No matching Saarthi task submission confirmation is pending."
+                ),
+                stage="submit",
+                confirmation_id=confirmation_id,
+            )
+            return
+        if approved is False:
+            if not self._stop.is_set():
+                self._emit(
+                    {
+                        "type": EVENT_SUBMISSION_CANCELLED,
+                        "ok": True,
+                        "cancelled": True,
+                        "submitted": False,
+                        "confirmation_id": confirmation_id,
+                        "project": proposal.project.to_dict(),
+                        "task_description": proposal.task_description,
+                        "permissions": proposal.permissions.to_payload(),
+                    }
+                )
+            return
+        if self._stop.is_set():
+            return
+        self._emit(
+            {
+                "type": EVENT_SUBMISSION_STARTED,
+                "ok": True,
+                "confirmation_id": confirmation_id,
+                "project": proposal.project.to_dict(),
+                "task_description": proposal.task_description,
+                "permissions": proposal.permissions.to_payload(),
+                "status": "submitting",
+            }
+        )
+        if self._stop.is_set():
+            return
+        confirmation = proposal.confirm(True)
+        try:
+            result = self.client.submit_development_task(
+                proposal.project.id,
+                proposal.task_description,
+                confirmation=confirmation,
+            )
+        except SaarthiSubmissionOutcomeUnknownError as error:
+            if not self._stop.is_set():
+                self._emit_submission_unknown(
+                    error, proposal=proposal, confirmation_id=confirmation_id
+                )
+            return
+        except Exception as error:
+            if not self._stop.is_set():
+                self._emit_submission_failure(
+                    error,
+                    stage="submit",
+                    confirmation_id=confirmation_id,
+                    project=proposal.project,
+                    task_description=proposal.task_description,
+                )
+            return
+        if self._stop.is_set():
+            return
+        self._emit(
+            {
+                "type": EVENT_SUBMISSION_SUCCEEDED,
+                "ok": True,
+                "confirmation_id": confirmation_id,
+                **result.to_dict(),
+            }
+        )
+
     def _execute_operation(self, key, operation):
         name = operation[0]
         try:
             if self._stop.is_set():
                 return
-            if name == "list_projects":
+            if name == "prepare_task_submission":
+                _, project_id, task_description = operation
+                proposal = self.client.prepare_task_submission(
+                    project_id, task_description
+                )
+                if self._stop.is_set():
+                    return
+                with self._lock:
+                    self._pending_submission = proposal
+                self._emit(
+                    {
+                        "type": EVENT_SUBMISSION_CONFIRMATION,
+                        "ok": True,
+                        "confirmation_id": proposal.confirmation_id,
+                        "project": proposal.project.to_dict(),
+                        "task_description": proposal.task_description,
+                        "permissions": proposal.permissions.to_payload(),
+                        "prompt": proposal.prompt,
+                        "requires_confirmation": True,
+                    }
+                )
+            elif name == "confirm_task_submission":
+                _, confirmation_id, approved = operation
+                self._handle_confirm_task_submission(confirmation_id, approved)
+            elif name == "list_projects":
                 result = self.client.list_projects()
                 if self._stop.is_set():
                     return
@@ -396,7 +605,19 @@ class SaarthiConnectionWorker:
                 self._handle_confirm_activation(confirmation_id, approved)
         except Exception as error:
             if not self._stop.is_set():
-                self._emit_operation_error(name, operation, error)
+                if name == "prepare_task_submission":
+                    self._emit_submission_failure(error, stage="prepare")
+                elif name == "confirm_task_submission":
+                    confirmation_id = (
+                        operation[1] if isinstance(operation, tuple) and len(operation) > 1 else None
+                    )
+                    self._emit_submission_failure(
+                        error,
+                        stage="submit",
+                        confirmation_id=confirmation_id,
+                    )
+                else:
+                    self._emit_operation_error(name, operation, error)
         finally:
             with self._lock:
                 self._pending_keys.discard(key)
@@ -457,6 +678,7 @@ class SaarthiConnectionWorker:
                 pass
             with self._lock:
                 self._pending_activation = None
+                self._pending_submission = None
                 self._running = False
                 self._checking = False
                 self._thread = None
@@ -466,7 +688,7 @@ def _redact_value(value, token: str):
     """Defensively redact token text from event payloads."""
 
     if isinstance(value, str):
-        return redact_token(value, token)
+        return redact_long_text(value, token)
     if isinstance(value, dict):
         return {
             key: _redact_value(item, token) for key, item in value.items()
