@@ -292,22 +292,26 @@ A `memory/` directory exists in the repository. However, the previous Python imp
 
 For that reason, persistent conversational memory is **not marked as complete** in this document. It should be treated as an area requiring implementation inspection and end-to-end verification.
 
-### 7.8 Saarthi Studio connection foundation — `app/saarthi/`
+### 7.8 Saarthi Studio integration — `app/saarthi/`
 
-Phase 3.1 adds an opt-in connection foundation for the separate Saarthi Studio
-repository. JARVIS remains a separate application and repository; it talks to
-Saarthi Studio only through Saarthi's authenticated HTTPS Host API.
+Phase 3.1 adds an opt-in connection foundation and Phase 3.2 adds project and
+workspace management for the separate Saarthi Studio repository. JARVIS remains
+a separate application and repository; it talks to Saarthi Studio only through
+Saarthi's authenticated HTTPS Host API.
 
 | File | Responsibility |
 | --- | --- |
 | `app/saarthi/config.py` | Strict `SaarthiConfig`, environment loading, HTTPS/loopback validation, token validation, optional CA path, timeout and poll-interval clamping |
-| `app/saarthi/client.py` | `SaarthiClient` limited to `GET /api/host/v1/health` and `GET /api/host/v1/capabilities`, TLS verification, bearer auth, error parsing, sanitized exceptions and `ConnectionStatus` |
-| `app/saarthi/worker.py` | `SaarthiConnectionWorker`: daemon-thread + `queue.Queue` polling, duplicate-check prevention, safe shutdown, token-redacted `saarthi_status` events |
-| `app/saarthi/__init__.py` | Public exports |
+| `app/saarthi/client.py` | `SaarthiClient` for verified `health`, `capabilities`, project listing, project creation, and explicit-confirmation workspace activation; TLS verification, bearer auth, response validation, error parsing, sanitized exceptions, `ConnectionStatus`, and project/activation dataclasses |
+| `app/saarthi/worker.py` | `SaarthiConnectionWorker`: daemon-thread + `queue.Queue` connection polling and queued project operations, duplicate prevention, safe shutdown, token-redacted status/project/error events, and single-use activation confirmation prompts |
+| `app/saarthi/__init__.py` | Public exports including event type constants |
 
 The integration is disabled by default and adds no new UI controls or voice
-commands. See [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for
-configuration, security behavior, and tests.
+commands. Project listing and creation use the verified Phase 2 API. Workspace
+activation requires an explicit confirmation prompt and `workspace.open == true`;
+JARVIS never activates automatically or treats activation as file-write/command
+permission. See [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for
+configuration, the verified API contract, security behavior, events, and tests.
 
 ## 8. Technology stack
 
@@ -506,10 +510,10 @@ Before starting JARVIS:
 
 Do not put private API keys, passwords, or other secrets into documentation or commit them to source control.
 
-### 12.1 Saarthi Studio connection (Phase 3.1)
+### 12.1 Saarthi Studio integration (Phase 3.1 and Phase 3.2)
 
-Saarthi Studio connection settings are strict and opt-in. The defaults in
-`config/settings.py` are:
+Saarthi Studio connection settings are strict and opt-in. Phase 3.2 keeps the
+same configuration and security rules. The defaults in `config/settings.py` are:
 
 | Environment variable | Default | Rule |
 | --- | --- | --- |
@@ -534,9 +538,12 @@ $env:SAARTHI_HOST_TOKEN = Read-Host "Saarthi Host API token"
 ```
 
 Do not echo the token after setting it. Malformed configuration is rejected and
-JARVIS continues to run. Phase 3.1 only checks health and capabilities; it does
-not implement project management, development task submission, approval,
-writes, commands, MCP, Saarthi UI, or voice commands. Full details are in
+JARVIS continues to run. JARVIS supports health/capabilities checks, project
+listing, project creation, and explicit-confirmation workspace activation. It
+does not implement development task submission, approval, file writes, commands,
+MCP, Saarthi UI, or voice commands yet. Activation requires explicit user
+confirmation and verified `workspace.open == true`; it is separate from
+file-write and command permission. Full details are in
 [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 ## 13. Running JARVIS
@@ -769,6 +776,14 @@ HTTPS test; skipped only if `openssl` is unavailable):
 python -m unittest tests.test_saarthi -v
 ```
 
+Phase 3.2 Saarthi project and workspace tests (mocked HTTP plus one real local
+loopback HTTPS project integration test; skipped only if `openssl` is
+unavailable):
+
+```powershell
+python -m unittest tests.test_saarthi_projects -v
+```
+
 ### Test individual speech/voice scripts
 
 The repository also contains root-level scripts:
@@ -818,7 +833,7 @@ This table reflects the project information and source inspection available when
 | Web search service                 | Implemented through the tool registry             | `websearch/toolset.py`, `tests/test_web_search_tools.py`             |
 | Persistent assistant memory        | Not verified / incomplete                         | Directory exists; active implementation was not confirmed by import scan |
 | Multi-step task planning           | Implemented (bounded)                             | `tasks/planner.py`, `tests/test_task_planner.py`. 2-6 registered tool calls, fixed plan, stops on failure |
-| Saarthi Studio connection foundation (Phase 3.1) | Implemented; mocked and local HTTPS tests | `app/saarthi/`, `tests/test_saarthi.py`. Health/capabilities check only; no project or task integration, UI, or voice commands yet |
+| Saarthi Studio integration (Phase 3.1–3.2) | Implemented; mocked and local HTTPS tests | `app/saarthi/`, `tests/test_saarthi.py`, `tests/test_saarthi_projects.py`. Health/capabilities checks, project listing, project creation, and explicit-confirmation workspace activation; no development task submission, approvals, file writes, commands, UI, or voice commands yet |
 | Cross-platform support             | Not established                                   | Current documentation focuses on Windows                                 |
 
 **Status meanings**

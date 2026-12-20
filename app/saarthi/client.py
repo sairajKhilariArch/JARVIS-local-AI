@@ -1,15 +1,21 @@
 """HTTPS client for the verified Phase 2 Saarthi Studio Host API endpoints.
 
-Only GET /api/host/v1/health and GET /api/host/v1/capabilities are exposed.
-No project, workspace, conversation, chat or task-submission endpoints are
-implemented in this phase.
+Phase 3.1 exposes health and capabilities. Phase 3.2 adds project listing,
+project creation, and explicit-confirmation workspace activation. No
+conversation, chat, file-write, command or task-submission endpoints are
+exposed.
 """
 
 import json
+import math
 import re
+import secrets
 import ssl
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -21,10 +27,14 @@ from app.saarthi.config import (
 
 HEALTH_PATH = "/api/host/v1/health"
 CAPABILITIES_PATH = "/api/host/v1/capabilities"
+PROJECTS_PATH = "/api/host/v1/projects"
 SUPPORTED_API_VERSION = "1"
+MAX_PROJECT_NAME_LENGTH = 64
+MAX_PROJECT_FOLDER_LENGTH = 4000
 
 _CODE_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_PROJECT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _BEARER_PATTERN = re.compile(
     r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"
 )
@@ -87,6 +97,30 @@ class SaarthiServerError(SaarthiHttpError):
     category = "server"
 
 
+class SaarthiNotFoundError(SaarthiHttpError):
+    category = "not_found"
+
+
+class SaarthiValidationError(SaarthiError, ValueError):
+    category = "validation"
+
+
+class SaarthiOperationInProgressError(SaarthiError):
+    category = "operation_in_progress"
+
+
+class SaarthiConfirmationRequiredError(SaarthiError):
+    category = "confirmation_required"
+
+
+class SaarthiWorkspaceActivationError(SaarthiError):
+    category = "workspace_not_open"
+
+    def __init__(self, message, *, reason="workspace_not_open", **kwargs):
+        super().__init__(message, **kwargs)
+        self.reason = reason
+
+
 class SaarthiInvalidResponseError(SaarthiError):
     category = "invalid_response"
 
@@ -121,6 +155,132 @@ class CapabilitiesInfo:
             "features": dict(self.features),
             "limits": dict(self.limits),
         }
+
+
+@dataclass(frozen=True)
+class ProjectInfo:
+    """Project record returned by GET /api/host/v1/projects.
+
+    Every field comes from the verified host response. No workspace state or
+    activation state is added by JARVIS.
+    """
+
+    id: str
+    name: str
+    folder: str
+    folder_path: str
+    created_at: float
+    updated_at: float
+    archived: bool
+    archived_at: Optional[float]
+    thinking: str
+    model: str
+    token_budget: int
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "folder": self.folder,
+            "folder_path": self.folder_path,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "archived": self.archived,
+            "archived_at": self.archived_at,
+            "thinking": self.thinking,
+            "model": self.model,
+            "token_budget": self.token_budget,
+        }
+
+
+@dataclass(frozen=True)
+class ProjectList:
+    projects: tuple
+    active_project_id: str
+
+    def to_dict(self) -> dict:
+        return {
+            "active": self.active_project_id,
+            "projects": [project.to_dict() for project in self.projects],
+        }
+
+
+@dataclass(frozen=True)
+class ProjectIdentity:
+    id: str
+    name: str
+    folder: str
+    folder_path: str
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "folder": self.folder,
+            "folder_path": self.folder_path,
+        }
+
+
+@dataclass(frozen=True)
+class WorkspaceActivationResult:
+    project: ProjectIdentity
+    workspace_name: str
+    workspace_path: str
+
+    @property
+    def workspace_open(self) -> bool:
+        return True
+
+    @property
+    def activated(self) -> bool:
+        return True
+
+    def to_dict(self) -> dict:
+        return {
+            "project": self.project.to_dict(),
+            "workspace": {
+                "open": True,
+                "name": self.workspace_name,
+                "path": self.workspace_path,
+            },
+            "workspace_open": True,
+            "activated": True,
+        }
+
+
+@dataclass(frozen=True)
+class WorkspaceActivationProposal:
+    confirmation_id: str
+    project: ProjectInfo
+    prompt: str
+
+    def confirm(self, approved):
+        if not isinstance(approved, bool):
+            raise SaarthiValidationError(
+                "Activation confirmation must be true or false."
+            )
+        return WorkspaceActivationConfirmation(
+            confirmation_id=self.confirmation_id,
+            project=self.project,
+            approved=approved,
+        )
+
+
+@dataclass(frozen=True)
+class WorkspaceActivationConfirmation:
+    confirmation_id: str
+    project: ProjectInfo
+    approved: bool
+
+    def __post_init__(self):
+        if not isinstance(self.confirmation_id, str) or not self.confirmation_id.strip():
+            raise SaarthiValidationError("Activation confirmation is invalid.")
+        if not isinstance(self.project, ProjectInfo):
+            raise SaarthiValidationError("Activation confirmation is invalid.")
+        if not isinstance(self.approved, bool):
+            raise SaarthiValidationError(
+                "Activation confirmation must be true or false."
+            )
 
 
 @dataclass(frozen=True)
@@ -273,6 +433,10 @@ def _parse_error_response(response, token) -> _ParsedError:
                 ),
                 message=message if isinstance(message, str) else "",
             )
+        if isinstance(error, str):
+            # Merged desktop handlers (for example project routes) use a
+            # simple {"error": "..."} body. Treat it as opaque server text.
+            return _ParsedError(shape="string_error", message=error)
         if isinstance(payload.get("message"), str):
             return _ParsedError(
                 shape="message",
@@ -319,6 +483,268 @@ def _parse_retry_after(response) -> Optional[int]:
     return seconds if seconds >= 0 else None
 
 
+def _is_json_number(value) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _clean_project_name(value) -> str:
+    if not isinstance(value, str):
+        raise SaarthiValidationError("Project name must be text.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise SaarthiValidationError(
+            "Project name contains invalid control characters."
+        )
+    name = " ".join(value.split())
+    if not name:
+        raise SaarthiValidationError("A project name is required.")
+    if len(name) > MAX_PROJECT_NAME_LENGTH:
+        raise SaarthiValidationError(
+            f"Project name must be at most {MAX_PROJECT_NAME_LENGTH} characters."
+        )
+    return name
+
+
+def _clean_project_folder(value) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise SaarthiValidationError("Project folder must be text.")
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise SaarthiValidationError(
+            "Project folder contains invalid control characters."
+        )
+    folder = value.strip()
+    if len(folder) > MAX_PROJECT_FOLDER_LENGTH:
+        raise SaarthiValidationError(
+            f"Project folder must be at most {MAX_PROJECT_FOLDER_LENGTH} characters."
+        )
+    return folder
+
+
+def _validate_project_id(value) -> str:
+    if not isinstance(value, str):
+        raise SaarthiValidationError("Project ID must be text.")
+    candidate = value.strip()
+    if not candidate or candidate != value:
+        raise SaarthiValidationError("A valid Saarthi project ID is required.")
+    if not _PROJECT_ID_PATTERN.fullmatch(candidate):
+        raise SaarthiValidationError("A valid Saarthi project ID is required.")
+    return candidate
+
+
+def _invalid_project_response(message):
+    return SaarthiInvalidResponseError(message, reason="invalid_payload")
+
+
+def _parse_project_info(raw) -> ProjectInfo:
+    if not isinstance(raw, dict):
+        raise _invalid_project_response(
+            "Saarthi host returned an invalid project entry."
+        )
+    project_id = raw.get("id")
+    name = raw.get("name")
+    folder = raw.get("folder")
+    folder_path = raw.get("folder_path")
+    if not all(isinstance(value, str) for value in (project_id, name, folder, folder_path)):
+        raise _invalid_project_response(
+            "Saarthi host project entry is missing required text fields."
+        )
+    if not project_id.strip() or project_id != project_id.strip():
+        raise _invalid_project_response(
+            "Saarthi host project entry has an invalid ID."
+        )
+    if not name.strip():
+        raise _invalid_project_response(
+            "Saarthi host project entry has an invalid name."
+        )
+    created_at = raw.get("created_at")
+    updated_at = raw.get("updated_at")
+    if not _is_json_number(created_at) or not _is_json_number(updated_at):
+        raise _invalid_project_response(
+            "Saarthi host project entry has invalid timestamps."
+        )
+    archived = raw.get("archived")
+    if not isinstance(archived, bool):
+        raise _invalid_project_response(
+            "Saarthi host project entry has an invalid archived flag."
+        )
+    archived_at = raw.get("archived_at")
+    if archived_at is not None and not _is_json_number(archived_at):
+        raise _invalid_project_response(
+            "Saarthi host project entry has an invalid archived timestamp."
+        )
+    thinking = raw.get("thinking")
+    model = raw.get("model")
+    if not isinstance(thinking, str) or not isinstance(model, str):
+        raise _invalid_project_response(
+            "Saarthi host project entry has invalid preference fields."
+        )
+    token_budget = raw.get("token_budget")
+    if isinstance(token_budget, bool) or not isinstance(token_budget, int):
+        raise _invalid_project_response(
+            "Saarthi host project entry has an invalid token budget."
+        )
+    return ProjectInfo(
+        id=project_id,
+        name=name,
+        folder=folder,
+        folder_path=folder_path,
+        created_at=float(created_at),
+        updated_at=float(updated_at),
+        archived=archived,
+        archived_at=float(archived_at) if archived_at is not None else None,
+        thinking=thinking,
+        model=model,
+        token_budget=token_budget,
+    )
+
+
+def _parse_project_list(payload) -> ProjectList:
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise _invalid_project_response(
+            "Saarthi host project list response is not ok."
+        )
+    active = payload.get("active")
+    if not isinstance(active, str):
+        raise _invalid_project_response(
+            "Saarthi host project list response is missing active."
+        )
+    raw_projects = payload.get("projects")
+    if not isinstance(raw_projects, list):
+        raise _invalid_project_response(
+            "Saarthi host project list response is missing projects."
+        )
+    projects = tuple(_parse_project_info(item) for item in raw_projects)
+    ids = [project.id for project in projects]
+    if len(set(ids)) != len(ids):
+        raise _invalid_project_response(
+            "Saarthi host project list response contains duplicate project IDs."
+        )
+    return ProjectList(projects=projects, active_project_id=active)
+
+
+def _parse_project_identity(raw, label):
+    if not isinstance(raw, dict):
+        raise _invalid_project_response(
+            f"Saarthi host {label} response has invalid project information."
+        )
+    project_id = raw.get("id")
+    name = raw.get("name")
+    folder = raw.get("folder")
+    folder_path = raw.get("folder_path")
+    if not all(isinstance(value, str) for value in (project_id, name, folder, folder_path)):
+        raise _invalid_project_response(
+            f"Saarthi host {label} response is missing project identity fields."
+        )
+    if not project_id.strip() or not name.strip():
+        raise _invalid_project_response(
+            f"Saarthi host {label} response has an invalid project identity."
+        )
+    return ProjectIdentity(
+        id=project_id,
+        name=name,
+        folder=folder,
+        folder_path=folder_path,
+    )
+
+
+def _parse_created_project(payload, requested_name, requested_folder):
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise _invalid_project_response(
+            "Saarthi host project creation response is not ok."
+        )
+    created = _parse_project_identity(payload, "project creation")
+    nested = _parse_project_identity(payload.get("project"), "project creation")
+    if nested != created:
+        raise _invalid_project_response(
+            "Saarthi host project creation response contains inconsistent project data."
+        )
+    if created.name != requested_name or created.folder != requested_folder:
+        raise _invalid_project_response(
+            "Saarthi host project creation response did not match the request."
+        )
+    return created
+
+
+def _activation_prompt(project, token):
+    folder = project.folder_path or project.folder or "No workspace folder"
+    name = redact_token(project.name, token)
+    safe_folder = redact_token(folder, token)
+    archived = " (archived)" if project.archived else ""
+    return (
+        f'Activate Saarthi Studio project "{name}"{archived} (ID: {project.id})?\n'
+        f"Workspace folder: {safe_folder}\n"
+        "This changes Saarthi Studio's active workspace. "
+        "It does not grant permission to write files or run commands. "
+        "Confirm only if you want to activate this exact project."
+    )
+
+
+def _parse_activation_response(payload, *, project_id, expected_project, token):
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise _invalid_project_response(
+            "Saarthi host activation response is not ok."
+        )
+    identity = _parse_project_identity(payload, "activation")
+    if identity.id != project_id:
+        raise _invalid_project_response(
+            "Saarthi host activation response returned a different project ID."
+        )
+    if (
+        identity.name != expected_project.name
+        or identity.folder != expected_project.folder
+    ):
+        raise _invalid_project_response(
+            "Saarthi host activation response did not match the confirmed project."
+        )
+    workspace = payload.get("workspace")
+    if not isinstance(workspace, dict):
+        raise _invalid_project_response(
+            "Saarthi host activation response is missing workspace status."
+        )
+    open_value = workspace.get("open")
+    if not isinstance(open_value, bool):
+        raise _invalid_project_response(
+            "Saarthi host activation response has an invalid workspace.open value."
+        )
+    if open_value is False:
+        server_message = workspace.get("message", "")
+        if not isinstance(server_message, str):
+            raise _invalid_project_response(
+                "Saarthi host activation response has an invalid workspace message."
+            )
+        message = (
+            "Saarthi reported that the workspace did not open. "
+            "Workspace activation was not successful."
+        )
+        safe_message = redact_token(server_message, token)
+        if safe_message:
+            message = f"{message} {safe_message}"
+        raise SaarthiWorkspaceActivationError(
+            redact_token(message, token), status=200
+        )
+    workspace_name = workspace.get("name")
+    workspace_path = workspace.get("path")
+    if (
+        not isinstance(workspace_name, str)
+        or not workspace_name.strip()
+        or not isinstance(workspace_path, str)
+        or not workspace_path.strip()
+    ):
+        raise _invalid_project_response(
+            "Saarthi host activation response is missing workspace details."
+        )
+    return WorkspaceActivationResult(
+        project=identity,
+        workspace_name=workspace_name,
+        workspace_path=workspace_path,
+    )
+
+
 class SaarthiClient:
     """Synchronous client. Call from a background worker, not the Qt UI thread."""
 
@@ -333,6 +759,9 @@ class SaarthiClient:
         self._session = session
         self._owns_session = False
         self._closed = False
+        self._operation_lock = threading.Lock()
+        self._active_operation = None
+        self._used_confirmations = set()
 
     def close(self):
         self._closed = True
@@ -368,6 +797,23 @@ class SaarthiClient:
             self._owns_session = True
         return self._session
 
+    @contextmanager
+    def _operation_guard(self, operation_key):
+        """Allow only one JARVIS-initiated mutation at a time on this client."""
+
+        with self._operation_lock:
+            if self._active_operation is not None:
+                raise SaarthiOperationInProgressError(
+                    "Another Saarthi operation is already in progress."
+                )
+            self._active_operation = operation_key
+        try:
+            yield
+        finally:
+            with self._operation_lock:
+                if self._active_operation == operation_key:
+                    self._active_operation = None
+
     @staticmethod
     def _raise_transport_error(error):
         if isinstance(error, (requests.exceptions.SSLError, ssl.SSLError)):
@@ -392,8 +838,10 @@ class SaarthiClient:
             "Could not connect to Saarthi host."
         ) from None
 
-    def _request_json(self, path: str) -> dict:
+    def _request_json(self, path: str, *, method: str = "GET", json_body=None) -> dict:
         self._ensure_enabled()
+        if method not in ("GET", "POST"):
+            raise SaarthiConfigurationError("Unsupported Saarthi request method.")
         url = f"{self.config.base_url}{path}"
         headers = {
             "Authorization": f"Bearer {self.config.host_token}",
@@ -404,15 +852,27 @@ class SaarthiClient:
             if self.config.ca_cert_path is not None
             else True
         )
+        timeout = (self.config.connection_timeout, self.config.read_timeout)
         session = self._get_session()
         try:
-            response = session.get(
-                url,
-                headers=headers,
-                timeout=(self.config.connection_timeout, self.config.read_timeout),
-                verify=verify,
-                allow_redirects=False,
-            )
+            if method == "GET":
+                response = session.get(
+                    url,
+                    headers=headers,
+                    timeout=timeout,
+                    verify=verify,
+                    allow_redirects=False,
+                )
+            else:
+                headers["Content-Type"] = "application/json"
+                response = session.post(
+                    url,
+                    headers=headers,
+                    json=json_body,
+                    timeout=timeout,
+                    verify=verify,
+                    allow_redirects=False,
+                )
         except Exception as error:
             self._raise_transport_error(error)
 
@@ -443,6 +903,8 @@ class SaarthiClient:
                 raise SaarthiAuthenticationError(message, **kwargs)
             if status == 403:
                 raise SaarthiForbiddenError(message, **kwargs)
+            if status == 404:
+                raise SaarthiNotFoundError(message, **kwargs)
             if status == 429:
                 raise SaarthiRateLimitError(message, **kwargs)
             if 500 <= status <= 599:
@@ -547,6 +1009,95 @@ class SaarthiClient:
 
     def get_capabilities(self) -> CapabilitiesInfo:
         return self.capabilities()
+
+    def list_projects(self) -> ProjectList:
+        """List projects from GET /api/host/v1/projects."""
+
+        self._ensure_enabled()
+        payload = self._request_json(PROJECTS_PATH)
+        return _parse_project_list(payload)
+
+    def create_project(self, name, folder="") -> ProjectIdentity:
+        """Create a project with POST /api/host/v1/projects.
+
+        The request is made once. A timeout is not retried. This method never
+        activates the created project.
+        """
+
+        self._ensure_enabled()
+        clean_name = _clean_project_name(name)
+        clean_folder = _clean_project_folder(folder)
+        with self._operation_guard(f"create:{clean_name}:{clean_folder}"):
+            payload = self._request_json(
+                PROJECTS_PATH,
+                method="POST",
+                json_body={"name": clean_name, "folder": clean_folder},
+            )
+            return _parse_created_project(payload, clean_name, clean_folder)
+
+    def prepare_workspace_activation(self, project_id) -> WorkspaceActivationProposal:
+        """Resolve the exact project and build an explicit confirmation prompt.
+
+        This method performs only a GET request. It never sends an activation
+        request. The returned proposal must be confirmed by the user before
+        activate_project() can send anything.
+        """
+
+        self._ensure_enabled()
+        clean_id = _validate_project_id(project_id)
+        listed = self.list_projects()
+        for project in listed.projects:
+            if project.id == clean_id:
+                return WorkspaceActivationProposal(
+                    confirmation_id=secrets.token_urlsafe(24),
+                    project=project,
+                    prompt=_activation_prompt(project, self.config.host_token),
+                )
+        raise SaarthiNotFoundError(
+            "No Saarthi project was found with the requested ID."
+        )
+
+    def activate_project(
+        self, project_id, *, confirmation=None
+    ) -> WorkspaceActivationResult:
+        """Activate one exact project after explicit user confirmation.
+
+        The request is sent once, only after confirmation.approved is true and
+        the confirmation matches the requested project. A timeout is never
+        retried automatically.
+        """
+
+        self._ensure_enabled()
+        clean_id = _validate_project_id(project_id)
+        if not isinstance(confirmation, WorkspaceActivationConfirmation):
+            raise SaarthiConfirmationRequiredError(
+                "Explicit user confirmation is required before activating a Saarthi workspace."
+            )
+        if confirmation.approved is not True:
+            raise SaarthiConfirmationRequiredError(
+                "Saarthi workspace activation was not confirmed by the user."
+            )
+        if confirmation.project.id != clean_id:
+            raise SaarthiConfirmationRequiredError(
+                "The activation confirmation does not match the requested project."
+            )
+        with self._operation_guard(f"activate:{clean_id}"):
+            with self._operation_lock:
+                if confirmation.confirmation_id in self._used_confirmations:
+                    raise SaarthiConfirmationRequiredError(
+                        "This activation confirmation has already been used."
+                    )
+                # Consume before sending so an ambiguous timeout cannot be
+                # followed by an accidental duplicate POST with the same answer.
+                self._used_confirmations.add(confirmation.confirmation_id)
+            path = f"{PROJECTS_PATH}/{quote(clean_id, safe='')}/activate"
+            payload = self._request_json(path, method="POST", json_body={})
+            return _parse_activation_response(
+                payload,
+                project_id=clean_id,
+                expected_project=confirmation.project,
+                token=self.config.host_token,
+            )
 
     def is_reachable(self) -> bool:
         """Return True when the host answered over verified TLS/HTTPS.

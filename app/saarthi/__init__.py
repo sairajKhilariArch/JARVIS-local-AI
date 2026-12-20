@@ -1,29 +1,44 @@
-"""Saarthi Studio connection foundation (Phase 3.1).
+"""Saarthi Studio integration (Phase 3.1 connection foundation and Phase 3.2 projects).
 
-This package provides strict configuration, an HTTPS client limited to the
-verified health and capabilities endpoints, and a background worker that uses
-JARVIS's existing queue-based event mechanism.
+This package provides strict configuration, an HTTPS client limited to verified
+Host API endpoints, and a background worker that uses JARVIS's existing
+queue-based event mechanism. Phase 3.2 adds project listing, project creation,
+and explicit-confirmation workspace activation.
 """
 
 from app.saarthi.client import (
     CAPABILITIES_PATH,
     HEALTH_PATH,
+    MAX_PROJECT_FOLDER_LENGTH,
+    MAX_PROJECT_NAME_LENGTH,
+    PROJECTS_PATH,
     SUPPORTED_API_VERSION,
     CapabilitiesInfo,
     ConnectionStatus,
     HealthInfo,
+    ProjectIdentity,
+    ProjectInfo,
+    ProjectList,
     SaarthiAuthenticationError,
     SaarthiClient,
+    SaarthiConfirmationRequiredError,
     SaarthiConfigurationError,
     SaarthiConnectionError,
     SaarthiError,
     SaarthiForbiddenError,
     SaarthiHttpError,
     SaarthiInvalidResponseError,
+    SaarthiNotFoundError,
+    SaarthiOperationInProgressError,
     SaarthiRateLimitError,
     SaarthiServerError,
     SaarthiTLSError,
     SaarthiTimeoutError,
+    SaarthiValidationError,
+    SaarthiWorkspaceActivationError,
+    WorkspaceActivationConfirmation,
+    WorkspaceActivationProposal,
+    WorkspaceActivationResult,
     redact_token,
 )
 from app.saarthi.config import (
@@ -32,30 +47,60 @@ from app.saarthi.config import (
     clamp_poll_interval,
     normalize_base_url,
 )
-from app.saarthi.worker import SaarthiConnectionWorker
+from app.saarthi.worker import (
+    EVENT_ACTIVATION,
+    EVENT_ACTIVATION_CANCELLED,
+    EVENT_ACTIVATION_CONFIRMATION,
+    EVENT_ERROR,
+    EVENT_PROJECT_CREATED,
+    EVENT_PROJECTS,
+    EVENT_STATUS,
+    SaarthiConnectionWorker,
+)
 
 __all__ = [
     "CAPABILITIES_PATH",
+    "EVENT_ACTIVATION",
+    "EVENT_ACTIVATION_CANCELLED",
+    "EVENT_ACTIVATION_CONFIRMATION",
+    "EVENT_ERROR",
+    "EVENT_PROJECT_CREATED",
+    "EVENT_PROJECTS",
+    "EVENT_STATUS",
     "HEALTH_PATH",
+    "MAX_PROJECT_FOLDER_LENGTH",
+    "MAX_PROJECT_NAME_LENGTH",
+    "PROJECTS_PATH",
     "SUPPORTED_API_VERSION",
     "CapabilitiesInfo",
     "ConnectionStatus",
     "HealthInfo",
+    "ProjectIdentity",
+    "ProjectInfo",
+    "ProjectList",
     "SaarthiAuthenticationError",
     "SaarthiClient",
     "SaarthiConfig",
     "SaarthiConfigError",
     "SaarthiConfigurationError",
+    "SaarthiConfirmationRequiredError",
     "SaarthiConnectionError",
     "SaarthiConnectionWorker",
     "SaarthiError",
     "SaarthiForbiddenError",
     "SaarthiHttpError",
     "SaarthiInvalidResponseError",
+    "SaarthiNotFoundError",
+    "SaarthiOperationInProgressError",
     "SaarthiRateLimitError",
     "SaarthiServerError",
     "SaarthiTLSError",
     "SaarthiTimeoutError",
+    "SaarthiValidationError",
+    "SaarthiWorkspaceActivationError",
+    "WorkspaceActivationConfirmation",
+    "WorkspaceActivationProposal",
+    "WorkspaceActivationResult",
     "clamp_poll_interval",
     "normalize_base_url",
     "redact_token",

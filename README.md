@@ -125,8 +125,9 @@ JARVIS aims to become a useful programming companion.
   keys and shortcuts, and read the text on the screen with OCR.
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
-- Check an optional connection to Saarthi Studio over its authenticated HTTPS
-  Host API (Phase 3.1 connection foundation only: health and capabilities; see
+- Use the opt-in Saarthi Studio HTTPS Host API connection (Phase 3.1 health
+  and capabilities; Phase 3.2 project listing, project creation, and
+  explicit-confirmation workspace activation; see
   [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
@@ -205,14 +206,19 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Connection Foundation (Phase 3.1)
+# 🔗 Saarthi Studio Integration (Phase 3.1 and Phase 3.2)
 
-JARVIS has an opt-in connection foundation for the Saarthi Studio authenticated
-HTTPS Host API. It is **disabled by default** and currently only checks
-`GET /api/host/v1/health` and `GET /api/host/v1/capabilities`. It does not create
-projects, submit development tasks, approve actions, enable writes/commands/MCP,
-or add Saarthi UI or voice commands yet. Full setup, security behavior, and
-limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
+API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
+and `GET /api/host/v1/capabilities`. Phase 3.2 adds project listing, project
+creation, and explicit-confirmation workspace activation. JARVIS never activates
+a project automatically: it shows the exact project details and requires an
+explicit user confirmation before sending the activation request. Activation
+does not grant permission to write files or run commands. JARVIS does **not**
+yet submit development tasks, approve actions, enable writes/commands/MCP, or
+add Saarthi UI or voice commands. Full setup, verified API contract, security
+behavior, worker events, and limitations are in
+[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 Set configuration through environment variables. Keep the bearer token out of
 configuration files, logs, screenshots, and source control:
