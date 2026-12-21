@@ -297,8 +297,9 @@ For that reason, persistent conversational memory is **not marked as complete** 
 Phase 3.1 adds an opt-in connection foundation, Phase 3.2 adds project and
 workspace management, Phase 3.3 adds explicit-confirmation development task
 submission, Phase 3.4 adds background run monitoring, Phase 3.5 adds the Qt
-user interface, and Phase 4 adds development task delegation from chat and
-voice for the separate Saarthi Studio repository. JARVIS remains a
+user interface, Phase 4 adds development task delegation from chat and voice,
+and Phase 5 adds progress, approval, notification and task-history answers for
+the separate Saarthi Studio repository. JARVIS remains a
 separate application and repository; it talks to Saarthi Studio only through
 Saarthi's authenticated HTTPS Host API. Saarthi projects stay separate from
 JARVIS Code Studio workspaces.
@@ -353,6 +354,20 @@ must confirm activation there. Submitting still needs the existing
 confirmation dialog and keeps all four permission flags `false`. Normal
 questions stay on the normal assistant path, and chat keeps working when
 Saarthi is disabled or unavailable.
+
+Phase 5 (progress, approvals and results) reuses the same worker, client, run
+store and confirmation dialogs. The page shows project, task, run ID, status,
+current step, newest completed steps, last update, approval request, error and
+final-output state. Queued runs are not shown as running and no percentage is
+invented. On start the worker sends one `saarthi_run_history` event with up to
+100 safe saved records, and the UI restores only runs it does not already know,
+so terminal history survives a restart without notifications. Chat and voice
+answer status, approval, project, completed-step, failure, result, history and
+missed-notification questions from that stored data, and say so honestly when
+there is no data or Saarthi is not connected. Voice speaks a short version and
+never approves. Each confirmation ID is single use, so a repeated approval
+decision is refused without a second API call. Cancellation is reported only
+after Saarthi confirms it.
 
 ## 8. Technology stack
 

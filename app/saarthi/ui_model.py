@@ -386,6 +386,9 @@ class SaarthiUiModel:
         self.last_error = ""
         self.runs = {}
         self.draft_task = ""
+        # Bounded list of the notifications this session already showed, so
+        # the user can ask what they missed.
+        self.recent_notifications = []
         self._notified = set()
         self._chatted = set()
         self._last_ready = False
@@ -548,6 +551,8 @@ class SaarthiUiModel:
             self._handle_run_terminal(event, out, "cancelled")
         elif kind == "saarthi_run_interrupted":
             self._handle_run_terminal(event, out, "interrupted")
+        elif kind == "saarthi_run_history":
+            self._handle_run_history(event, out)
         elif kind == "saarthi_run_final_output":
             self._handle_final_output(event, out)
         elif kind == "saarthi_run_monitoring_error":
@@ -772,9 +777,62 @@ class SaarthiUiModel:
             {"time": record["last_update"], "summary": summary}
         ]
 
+    def _handle_run_history(self, event, out):
+        """Restore saved run records after a restart.
+
+        Only missing runs are added, so a live record is never overwritten by
+        stale saved data.
+        """
+
+        rows = event.get("runs")
+        if not isinstance(rows, list):
+            return
+        for raw in rows:
+            if not isinstance(raw, dict):
+                continue
+            run_id = _safe_text(raw.get("run_id"))
+            if not run_id or run_id in self.runs:
+                continue
+            status = _safe_text(raw.get("status"))
+            if status not in RUN_STATUSES:
+                status = ""
+            updated = raw.get("last_update")
+            if isinstance(updated, bool) or not isinstance(updated, (int, float)):
+                updated = 0.0
+            label = (
+                time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(updated))
+                if updated
+                else ""
+            )
+            self.runs[run_id] = {
+                "run_id": run_id,
+                "project": _project_brief(raw.get("project")),
+                "task_description": _safe_text(raw.get("task_description")),
+                "status": status,
+                "queue_position": None,
+                "running_step": None,
+                "completed_steps": [],
+                "last_update": label,
+                "updated_ts": float(updated),
+                "terminal": status in TERMINAL_RUN_STATUSES,
+                "monitoring_state": _safe_text(raw.get("monitoring_state")),
+                "final_output": None,
+                "error": "",
+                "pending_action": None,
+                "permissions": {},
+                "last_step_seq": raw.get("last_step_seq") or 0,
+                "last_step_action": _safe_text(raw.get("last_step_action")),
+                "restored": True,
+                "events": [],
+            }
+        out["changed"] = True
+
     def _handle_run_status(self, event, out):
+        # Read the previous status before _ensure_run applies the new one, so
+        # a real status change is still noticed for notifications.
+        existing = self.runs.get(_safe_text(event.get("run_id"))) or {}
+        previous = _safe_text(existing.get("status"))
         record = self._ensure_run(event)
-        previous = record.get("status") or ""
         status = _safe_text(event.get("status"))
         if status:
             record["status"] = status
@@ -1083,6 +1141,17 @@ class SaarthiUiModel:
             return
         self._notified.add(key)
         out["notify"].append({"key": key, "text": text, "kind": kind})
+        self.recent_notifications = (
+            self.recent_notifications[-49:]
+            + [
+                {
+                    "key": key,
+                    "text": text,
+                    "kind": kind,
+                    "time": time.strftime("%H:%M:%S", time.localtime()),
+                }
+            ]
+        )
         if voice:
             out["voice"] = True
 
@@ -1091,6 +1160,310 @@ class SaarthiUiModel:
             return
         self._chatted.add(key)
         out["chat"].append((key, text))
+
+
+STATUS_INTENTS = (
+    ("missed", re.compile(r"(?i)\bwhat did i miss\b|\bmissed notifications?\b")),
+    (
+        "approval",
+        re.compile(
+            r"(?i)\bwaiting for (?:my )?approval\b|\bneeds? (?:my )?approval\b"
+            r"|\bpending approval\b|\bapproval (?:request|needed)\b"
+        ),
+    ),
+    ("project", re.compile(r"(?i)\bwhich project\b|\bwhat project\b")),
+    ("failed", re.compile(r"(?i)\bwhy did\b[^.?!]*\bfail\b|\bdid (?:it|saarthi|the task) fail\b|\bwhat failed\b")),
+    (
+        "completed",
+        re.compile(r"(?i)\bwhat did (?:it|saarthi|the task) (?:complete|finish|do)\b"),
+    ),
+    (
+        "result",
+        re.compile(
+            r"(?i)\b(?:latest|last|recent)\b[^.?!]*\b(?:result|output)\b"
+            r"|\bshow me the (?:result|output)\b"
+        ),
+    ),
+    (
+        "history",
+        re.compile(r"(?i)\b(?:history|previous|past|older)\b[^.?!]*\b(?:runs?|tasks?)\b"),
+    ),
+    (
+        "finish",
+        re.compile(r"(?i)\btell me when\b[^.?!]*\b(?:finish|finishes|done|complete|completes)\b"),
+    ),
+    (
+        "progress",
+        re.compile(
+            r"(?i)\b(?:what(?:'s| is)|how(?:'s| is))\b[^.?!]*"
+            r"\b(?:progress|status|going|working on)\b"
+            r"|\bcurrent status\b"
+            r"|\bsaarthi\b[^.?!]*\b(?:status|progress|working)\b"
+            r"|\b(?:is|has)\s+saarthi\b[^.?!]*\b(?:waiting|done|finished|started)\b"
+            r"|\bprogress\?",
+        ),
+    ),
+)
+
+ACTIVE_STATUSES = frozenset(
+    {"queued", "running", "awaiting_approval", "paused"}
+)
+
+
+def _run_title(record):
+    return _safe_text(record.get("task_description")) or "a Saarthi task"
+
+
+def _run_project(record, model):
+    project = record.get("project") or {}
+    if project.get("name"):
+        return project["name"]
+    if project.get("id"):
+        return model.project_name(project["id"]) or project["id"]
+    return "an unknown project"
+
+
+def _activity_text(record):
+    status = record.get("status") or ""
+    if status == "queued":
+        position = record.get("queue_position")
+        return "queued and not started yet" + (
+            f" (queue position {position})" if position else ""
+        )
+    if status == "awaiting_approval":
+        return "waiting for your approval"
+    if status == "paused":
+        return "paused"
+    if status == "running":
+        step = record.get("running_step")
+        if isinstance(step, dict):
+            summary = _safe_text(step.get("summary")) or _safe_text(step.get("action"))
+            if summary:
+                return f"running, current step: {summary}"
+        return "running"
+    if status:
+        return run_status_label(status).lower()
+    return "in an unknown state"
+
+
+def _latest_active(model):
+    active = [
+        record
+        for record in model.runs.values()
+        if (record.get("status") in ACTIVE_STATUSES)
+    ]
+    if not active:
+        return None
+    return max(active, key=lambda item: item.get("updated_ts", 0.0))
+
+
+def _latest_terminal(model):
+    done = [
+        record
+        for record in model.runs.values()
+        if record.get("terminal") is True or record.get("status") in TERMINAL_RUN_STATUSES
+    ]
+    if not done:
+        return None
+    return max(done, key=lambda item: item.get("updated_ts", 0.0))
+
+
+def _connection_prefix(model):
+    if not model.enabled:
+        return "Saarthi Studio integration is disabled."
+    if not model.connected:
+        return "Saarthi Studio is not connected right now."
+    return ""
+
+
+def _status_answer_for(intent, model):
+    prefix = _connection_prefix(model)
+    if intent == "missed":
+        recent = model.recent_notifications[-10:]
+        if not recent:
+            body = "There are no new Saarthi notifications in this session."
+        else:
+            lines = [item["text"] for item in reversed(recent)]
+            body = "Recent Saarthi notifications: " + " | ".join(lines)
+        return f"{prefix} {body}".strip()
+
+    if not model.runs:
+        return (
+            f"{prefix} I have no Saarthi run information yet.".strip()
+        )
+
+    if intent == "finish":
+        active = _latest_active(model)
+        if active is None:
+            return (
+                f"{prefix} No Saarthi task is running right now, so there is "
+                "nothing to wait for."
+            ).strip()
+        return (
+            f"{prefix} I will tell you when {_run_title(active)} finishes. "
+            "You get a notification when it starts, needs approval, or ends."
+        ).strip()
+
+    if intent == "approval":
+        waiting = [
+            record
+            for record in model.runs.values()
+            if record.get("status") == "awaiting_approval"
+        ]
+        if not waiting:
+            return (
+                f"{prefix} Saarthi Studio is not waiting for your approval right now."
+            ).strip()
+        record = max(waiting, key=lambda item: item.get("updated_ts", 0.0))
+        pending = record.get("pending_action") or {}
+        action = _safe_text(pending.get("summary")) or _safe_text(pending.get("tag"))
+        text = (
+            f"{prefix} Yes. Saarthi Studio is waiting for your approval for "
+            f"{_run_title(record)} in {_run_project(record, model)}."
+        )
+        if action:
+            text += f" Requested operation: {action}."
+        text += (
+            " Open the Saarthi page to approve or reject it. "
+            "JARVIS did not approve anything."
+        )
+        return text.strip()
+
+    if intent == "project":
+        active = _latest_active(model) or _latest_terminal(model)
+        if active is None:
+            names = ", ".join(
+                item.get("name") or item.get("id") for item in model.projects
+            )
+            body = (
+                f"No project has a Saarthi task. Known projects: {names}."
+                if names else "No Saarthi project is selected."
+            )
+            return f"{prefix} {body}".strip()
+        return (
+            f"{prefix} The current Saarthi task runs in "
+            f"{_run_project(active, model)}."
+        ).strip()
+
+    if intent == "failed":
+        failed = [
+            record
+            for record in model.runs.values()
+            if record.get("status") == "failed" or record.get("error")
+        ]
+        if not failed:
+            return f"{prefix} No Saarthi task has failed.".strip()
+        record = max(failed, key=lambda item: item.get("updated_ts", 0.0))
+        reason = _safe_text(record.get("error"))
+        text = f"{prefix} The last failed Saarthi task was {_run_title(record)}."
+        text += f" Reason: {reason}." if reason else (
+            " Saarthi did not report a reason, so I will not guess one."
+        )
+        return text.strip()
+
+    if intent == "completed":
+        record = _latest_terminal(model)
+        if record is None:
+            return f"{prefix} No Saarthi task has finished yet.".strip()
+        steps = [
+            _safe_text(step.get("summary")) or _safe_text(step.get("action"))
+            for step in (record.get("completed_steps") or [])[-3:]
+            if isinstance(step, dict)
+        ]
+        steps = [item for item in steps if item]
+        text = (
+            f"{prefix} {_run_title(record)} is "
+            f"{run_status_label(record.get('status')).lower()}."
+        )
+        if steps:
+            text += " Last reported steps: " + "; ".join(steps) + "."
+        elif record.get("last_step_action"):
+            text += f" Last reported step: {record['last_step_action']}."
+        else:
+            text += " Saarthi reported no step details here."
+        return text.strip()
+
+    if intent == "result":
+        record = _latest_terminal(model)
+        if record is None:
+            return f"{prefix} There is no finished Saarthi task yet.".strip()
+        final = record.get("final_output") or {}
+        if final.get("available") and final.get("output"):
+            return (
+                f"{prefix} Latest Saarthi result for {_run_title(record)}: "
+                f"{final['output']}"
+            ).strip()
+        if record.get("status") == "succeeded":
+            return (
+                f"{prefix} {_run_title(record)} succeeded, but its final output "
+                "was not available. Open the run details for what Saarthi did "
+                "report."
+            ).strip()
+        return (
+            f"{prefix} The latest Saarthi task is "
+            f"{run_status_label(record.get('status')).lower()}. No final result "
+            "exists for it."
+        ).strip()
+
+    if intent == "history":
+        counts = {}
+        for record in model.runs.values():
+            status = record.get("status") or "unknown"
+            counts[status] = counts.get(status, 0) + 1
+        parts = [
+            f"{counts.get(status, 0)} {run_status_label(status).lower()}"
+            for status in (
+                "queued", "running", "awaiting_approval", "paused",
+                "succeeded", "failed", "cancelled", "interrupted",
+            )
+            if counts.get(status)
+        ]
+        body = (
+            "Saarthi run history: " + ", ".join(parts) + "."
+            if parts
+            else "No Saarthi runs are stored."
+        )
+        return f"{prefix} {body}".strip()
+
+    # progress
+    active = _latest_active(model)
+    if active is not None:
+        text = (
+            f"{prefix} Saarthi Studio has a task for {_run_project(active, model)}: "
+            f"{_run_title(active)}. It is {_activity_text(active)}."
+        )
+        if active.get("last_update"):
+            text += f" Last update: {active['last_update']}."
+        return text.strip()
+    last = _latest_terminal(model)
+    if last is None:
+        return f"{prefix} No Saarthi task is running right now.".strip()
+    return (
+        f"{prefix} No Saarthi task is running right now. The last task was "
+        f"{_run_title(last)} in {_run_project(last, model)}: "
+        f"{run_status_label(last.get('status')).lower()}."
+    ).strip()
+
+
+def run_status_answer(text, model, *, worker_available=True):
+    """Answer a question about Saarthi runs from stored run data.
+
+    Returns None when the text is not a run question, so normal chat and the
+    Phase 4 delegation flow are untouched. It never invents a run, a step, a
+    percentage or a result.
+    """
+
+    if not isinstance(model, SaarthiUiModel):
+        return None
+    if not worker_available:
+        return None
+    value = " ".join(str(text or "").split())
+    if not value:
+        return None
+    for intent, pattern in STATUS_INTENTS:
+        if pattern.search(value):
+            return _status_answer_for(intent, model)
+    return None
 
 
 def development_chat_guidance(text, model, *, worker_available=True):

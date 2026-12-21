@@ -3121,7 +3121,11 @@ class QtJarvisWindow(QMainWindow):
                 guidance = None
             if guidance is not None:
                 self._saarthi_chat_message(guidance)
-                self._set_activity("Saarthi task draft")
+                if source == "voice":
+                    # Voice gets the same guidance, spoken briefly. A voice
+                    # question never approves, rejects or submits anything.
+                    self._speak_saarthi_text(guidance)
+                self._set_activity("Saarthi status")
                 return
         self._begin_busy("Thinking")
         self.tool_mark = self.service.audit_mark()
@@ -4236,6 +4240,25 @@ class QtJarvisWindow(QMainWindow):
                 pass
         try:
             self._set_activity(text)
+        except Exception:
+            pass
+
+    def _speak_saarthi_text(self, text):
+        """Speak one Saarthi guidance line. Keeps speech short."""
+
+        prefs = getattr(self, "prefs", None)
+        voice = getattr(self, "voice", None)
+        if prefs is None or voice is None:
+            return
+        spoken = " ".join(str(text or "").split())
+        if len(spoken) > 300:
+            spoken = spoken[:300].rsplit(". ", 1)[0] + "."
+        if not spoken:
+            return
+        try:
+            if not prefs.allows_voice_output() or voice.speaking:
+                return
+            voice.speak(spoken, language=self.service.language())
         except Exception:
             pass
 

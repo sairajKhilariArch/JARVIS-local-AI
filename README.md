@@ -136,7 +136,9 @@ JARVIS aims to become a useful programming companion.
   results, plus natural-language chat drafts; Phase 4 development task
   delegation from text chat and voice, with task preparation, project choice
   by name or selection, and explicit workspace activation and submission
-  confirmations; see
+  confirmations; Phase 5 progress, approval, notification and task-history
+  answers in chat and voice, restored history after a restart, and no invented
+  progress; see
   [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
@@ -244,7 +246,10 @@ the task description keeps the user's own words, a project is chosen from an
 explicit name in the request or the current selection, and missing or ambiguous
 project details and unclear goals are asked in chat. A different workspace is
 never activated automatically, and submission still needs the existing
-confirmation dialog. JARVIS does **not** approve,
+confirmation dialog. Phase 5 adds progress, approval, notification and history
+answers from stored run data in chat and voice, restores saved run history
+after a restart, and refuses a second approval decision for the same request.
+JARVIS does **not** approve,
 reject, cancel, submit or activate automatically, enable writes/commands/MCP,
 auto-open or apply generated files, or provide Saarthi voice commands. Only
 important notifications and final results are voice-eligible. Full setup,

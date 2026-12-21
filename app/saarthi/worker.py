@@ -62,6 +62,7 @@ EVENT_RUN_INTERRUPTED = "saarthi_run_interrupted"
 EVENT_RUN_FINAL_OUTPUT = "saarthi_run_final_output"
 EVENT_RUN_MONITORING_ERROR = "saarthi_run_monitoring_error"
 EVENT_RUN_MONITORING_STOPPED = "saarthi_run_monitoring_stopped"
+EVENT_RUN_HISTORY = "saarthi_run_history"
 EVENT_EVENT_GAP = "saarthi_event_gap"
 EVENT_APPROVAL_CONFIRMATION = "saarthi_approval_confirmation_required"
 EVENT_APPROVAL_RESULT = "saarthi_approval_result"
@@ -1037,6 +1038,70 @@ class SaarthiConnectionWorker:
             }
         )
         return True
+
+    def _emit_run_history(self):
+        """Emit safe saved run records so history survives a restart.
+
+        Only fields already stored by ``RunMonitorStore`` are sent. No run
+        output, token or step text is added. The list is capped so the event
+        stays small.
+        """
+        try:
+            records = self.run_store.records()
+        except Exception:
+            records = []
+        rows = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            try:
+                run_id = validate_run_id(record.get("run_id"))
+            except SaarthiValidationError:
+                continue
+            status = record.get("last_status")
+            if status not in RUN_STATUSES:
+                status = ""
+            step_seq = record.get("last_step_seq", 0)
+            if (
+                isinstance(step_seq, bool)
+                or not isinstance(step_seq, int)
+                or step_seq < 0
+            ):
+                step_seq = 0
+            step_action = record.get("last_step_action") or ""
+            if not isinstance(step_action, str):
+                step_action = ""
+            updated = record.get("last_update")
+            if isinstance(updated, bool) or not isinstance(updated, (int, float)):
+                updated = 0.0
+            rows.append(
+                {
+                    "run_id": run_id,
+                    "project": _normalize_monitor_project(
+                        record.get("project")
+                    ),
+                    "task_description": redact_long_text(
+                        record.get("task_description") or "",
+                        self.config.host_token,
+                        5000,
+                    ),
+                    "status": status,
+                    "last_step_seq": step_seq,
+                    "last_step_action": step_action,
+                    "monitoring_state": record.get("monitoring_state") or "",
+                    "last_update": float(updated),
+                }
+            )
+        if not rows:
+            return
+        rows.sort(key=lambda item: item["last_update"])
+        self._emit(
+            {
+                "type": EVENT_RUN_HISTORY,
+                "ok": True,
+                "runs": rows[-100:],
+            }
+        )
 
     def _recover_monitors(self):
         with self._lock:
@@ -2081,6 +2146,7 @@ class SaarthiConnectionWorker:
         try:
             self._recover_monitors()
             self._redeliver_critical_events()
+            self._emit_run_history()
             while not self._stop.is_set():
                 self._wake.clear()
                 item = self._pop_operation()

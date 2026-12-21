@@ -976,8 +976,8 @@ Recovery guarantees and limits:
 Commands and results are listed in the Phase 3.7 report. Summary:
 
 - Each of the 11 Saarthi test files passes on its own: 250 tests in total.
-- The 11 files together pass: `Ran 250 tests ... OK`. Phase 4 adds one more
-  file, so the current total is 279 tests in 12 files.
+- The 11 files together pass: `Ran 250 tests ... OK`. Phase 4 and Phase 5
+  add two more files, so the current total is 308 tests in 13 files.
 - Full project suite: `Ran 1569 tests`, 2 failures and 12 errors, all outside
   the Saarthi integration. They reproduce on a clean checkout of the previous
   commit: 12 module import errors for the missing optional package
@@ -1068,6 +1068,99 @@ request without a Saarthi worker still reaches the normal assistant.
   improvements belong to Phase 5.
 - The Phase 3.6 live development workflow check (real project files created and
   tests run through JARVIS to Saarthi) is still outstanding.
+
+## Phase 5 — Progress tracking, approvals and results
+
+JARVIS now manages the workflow after a task is submitted. The worker, client,
+run store, event journal and confirmation dialogs from Phase 3 are reused. No
+second monitoring or approval system was added.
+
+### Progress tracking
+
+- The page shows the project, task, run ID, status badge, current step, newest
+  completed steps, last update time, approval request, error and final-output
+  state for every run.
+- Queued runs show the queue position and "waiting to start". A queued task is
+  never shown as running.
+- A status change from `queued` to `running` now raises one start notification.
+  Before this phase the previous status was read after the new one was stored,
+  so the start notification never fired.
+- No percentage or activity is invented. Steps come only from Saarthi.
+
+### History after a restart
+
+- On start the worker reads `memory/saarthi_runs.json` and sends one
+  `saarthi_run_history` event with at most 100 safe records (run ID, project,
+  task text, last status, last step, monitoring state, timestamp).
+- The UI restores a run only when that run ID is not already known, so saved
+  data never overwrites live data.
+- History raises no notifications. Records with a bad run ID or bad fields are
+  skipped, and a corrupted store file is treated as empty.
+- The run store still keeps no token and no run output.
+
+### Chat and voice questions
+
+`run_status_answer` answers these from stored run data. Text and voice use the
+same function through the Saarthi page.
+
+| Question | Answer source |
+| --- | --- |
+| What is Saarthi working on? What's the progress? | newest active run: status, current step, last update |
+| Is Saarthi waiting for my approval? | runs with status `awaiting_approval` and the pending action |
+| Which project is being developed? | project of the newest run |
+| What did it complete? | newest terminal run and its reported steps |
+| Why did the task fail? | saved error, or "will not guess" when none |
+| Show me the latest result | stored final output, or the honest "not available" |
+| Show history / previous runs | counts per status |
+| What did I miss? | the newest 10 notifications of this session |
+| Tell me when the task finishes | explains that notifications already cover it |
+
+- Answers never invent a run, a step, a percentage or a result.
+- When Saarthi is not connected the answer starts with that fact and then gives
+  the last known state.
+- Voice speaks a short version (at most 300 characters, no JSON). A voice
+  question never approves, rejects, cancels or submits anything.
+
+### Notifications
+
+- Existing notifications: task submitted, run queued, run started, approval
+  required, success with result, failure, cancellation, interruption, monitoring
+  error, connection lost and connection restored.
+- Each notification is keyed per run and per change, so repeated polling does
+  not show it twice.
+- The newest 50 notifications are kept in the UI model so the user can ask what
+they missed. The worker's critical-event journal still handles delivery while
+  the UI is closed.
+- Notification delivery is non-blocking queue puts, as in Phase 3.7.
+
+### Approvals
+
+- `awaiting_approval` shows the requested operation and the four permission
+  flags in the approval dialog.
+- The user must choose Approve, Reject or Close. A rejection asks for a second
+  confirmation. Nothing is approved automatically.
+- A confirmation ID is single use. A second decision for the same ID is
+  refused with "No matching Saarthi approval confirmation is pending", and no
+  second API call is made.
+- A failed decision is reported. The user can ask again; a new approval
+  request is required, and it is not sent automatically.
+- After a decision the run is polled again so the page shows the real status.
+
+### Cancellation
+
+- Cancellation needs an explicit confirmation and is reported only after
+  Saarthi confirms it.
+- A run that finished before the request is reported as a race and is not
+  reported as cancelled. Terminal runs have no Cancel action.
+
+### Limits
+
+- History is the saved monitoring data only: no step output and no full log.
+- Notifications are in memory for the session. The journal covers delivery,
+  not a long-term notification list.
+- Answers are rule based. An unusual question falls back to normal chat.
+- The Phase 3.6 live development workflow check (real files created and tests
+  run through JARVIS to Saarthi) is still outstanding.
 
 ## Remaining work (not part of Phase 3.6)
 

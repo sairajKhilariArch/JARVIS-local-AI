@@ -32,6 +32,7 @@ from app.saarthi.ui_model import (
     SaarthiUiModel,
     development_chat_guidance,
     prepare_development_delegation,
+    run_status_answer,
     run_status_kind,
     run_status_label,
     run_status_symbol,
@@ -788,6 +789,10 @@ class SaarthiPage(QWidget):
 
         if self._worker() is None:
             return None
+        # A question about Saarthi runs is answered from stored run data.
+        status_answer = run_status_answer(text, self.model, worker_available=True)
+        if status_answer:
+            return status_answer
         prepared = prepare_development_delegation(
             text, self.model, worker_available=True
         )
