@@ -976,12 +976,98 @@ Recovery guarantees and limits:
 Commands and results are listed in the Phase 3.7 report. Summary:
 
 - Each of the 11 Saarthi test files passes on its own: 250 tests in total.
-- The 11 files together pass: `Ran 250 tests ... OK`.
+- The 11 files together pass: `Ran 250 tests ... OK`. Phase 4 adds one more
+  file, so the current total is 279 tests in 12 files.
 - Full project suite: `Ran 1569 tests`, 2 failures and 12 errors, all outside
   the Saarthi integration. They reproduce on a clean checkout of the previous
   commit: 12 module import errors for the missing optional package
   `sounddevice`, one `Preferences` default-theme assertion, and one hands-free
   voice assertion.
+
+## Phase 4 — Development task delegation
+
+JARVIS understands a development request, prepares it, and hands it to Saarthi
+Studio through the existing Phase 3 confirmation and submission path. JARVIS
+stays the orchestrator. Saarthi Studio stays the execution engine. The two
+repositories remain separate.
+
+### Recognition
+
+`detect_development_request` in `app/saarthi/ui_model.py` accepts only a clear
+request to build or change software: a build/change verb plus a software
+object, and no question or "how do I" form. So "Build a student management
+system" is delegated, while "Explain Python classes", "What is a REST API?" and
+"How do I fix this error?" stay in normal chat. Words such as build, code,
+Python or project alone never delegate.
+
+### Task preparation
+
+`prepare_task_description` keeps the user's own words. Only a polite lead-in
+("JARVIS, please ...") and extra whitespace are removed, the text is capped at
+Saarthi's 5000-character limit, and no requirement is added. A request with no
+goal ("build it", "fix that") returns `needs_clarification` and JARVIS asks one
+question instead of guessing.
+
+### Project and workspace selection
+
+`prepare_development_delegation` returns one of these states:
+
+| status | meaning |
+| --- | --- |
+| `not_development` | normal chat, nothing prepared |
+| `disabled` | Saarthi integration is off |
+| `unavailable` | Saarthi is not connected, or no worker is running |
+| `no_projects` | no Saarthi project is known yet |
+| `needs_project` | projects exist but none is chosen or active |
+| `ambiguous_project` | the request names more than one project |
+| `needs_clarification` | the goal is too vague to send |
+| `ready` | draft prepared and placed on the Saarthi page |
+
+- A project named as a whole word in the request is selected. Only the
+  selection changes; the workspace does not.
+- Otherwise the current selection, then the active project, is used.
+- Two or more named projects are reported as ambiguous and JARVIS asks which
+  one to use.
+- `needs_activation` is true when the chosen project is not the active
+  workspace. The reply tells the user to activate it on the Saarthi page and
+  confirm there. JARVIS never activates or switches the workspace itself, and
+  an activation answer is only accepted when Saarthi reports
+  `workspace.open == true`.
+
+### Confirmation, submission and result
+
+- Chat and voice only prepare a draft on the Saarthi page. They never submit.
+- Submission uses the Phase 3 path: `request_task_submission` performs read-only
+  GET checks and shows the confirmation prompt with the project, project ID,
+  workspace folder, task description, the four permission flags and the note
+  that a development run will be created. Nothing is sent before the user
+  answers that prompt.
+- The four permission flags stay `false` (`allowWrites`, `allowCommands`,
+  `autoApprove`, `allowMcp`). `TaskPermissions` rejects any other value at the
+  client, so no chat or voice path can enable them.
+- A task POST is sent once. An ambiguous outcome is inspected through
+  `GET /api/host/v1/runs` and reported as unknown; it is never retried blindly.
+- A success reply reports the run ID, project and status, stores the run
+  reference in `memory/saarthi_runs.json`, and says that the run was submitted,
+  not that development is complete.
+
+### Chat and voice
+
+Both inputs reach `SaarthiPage.chat_guidance`, which calls the same
+`prepare_development_delegation`. Voice does not bypass confirmation. When
+Saarthi is disabled or not connected, chat returns a short explanation, and a
+request without a Saarthi worker still reaches the normal assistant.
+
+### Limits
+
+- Recognition is rule based. An unusual phrasing may need the user to select
+  the project and press Review on the Saarthi page.
+- The task text is the user's request. JARVIS does not split it into a plan or
+  add technical detail that the user did not give.
+- Delegation is single-turn. Multi-step conversations and progress follow-up
+  improvements belong to Phase 5.
+- The Phase 3.6 live development workflow check (real project files created and
+  tests run through JARVIS to Saarthi) is still outstanding.
 
 ## Remaining work (not part of Phase 3.6)
 

@@ -133,7 +133,10 @@ JARVIS aims to become a useful programming companion.
   approval notices, final output, and safe recovery; Phase 3.5 Qt UI integration
   with Settings connection status, a Saarthi page for projects, workspace
   activation, task confirmation, monitoring, approvals, cancellation and final
-  results, plus natural-language chat drafts; see
+  results, plus natural-language chat drafts; Phase 4 development task
+  delegation from text chat and voice, with task preparation, project choice
+  by name or selection, and explicit workspace activation and submission
+  confirmations; see
   [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md)).
 
 ## 🧠 6. Memory and Context
@@ -212,7 +215,7 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 3.7 remediation)
+# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 4)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
@@ -235,7 +238,13 @@ page (sidebar button) for project listing/creation, confirmed workspace
 activation, task review/submission, active/recent runs, read-only details and
 final output, and explicit approval, rejection and cancellation confirmations.
 Clear natural-language development requests in chat become reviewed drafts on
-the Saarthi page; normal chat is unchanged. JARVIS does **not** approve,
+the Saarthi page; normal chat is unchanged. Phase 4 adds development task
+delegation: a clear development request from text chat or voice is recognised,
+the task description keeps the user's own words, a project is chosen from an
+explicit name in the request or the current selection, and missing or ambiguous
+project details and unclear goals are asked in chat. A different workspace is
+never activated automatically, and submission still needs the existing
+confirmation dialog. JARVIS does **not** approve,
 reject, cancel, submit or activate automatically, enable writes/commands/MCP,
 auto-open or apply generated files, or provide Saarthi voice commands. Only
 important notifications and final results are voice-eligible. Full setup,

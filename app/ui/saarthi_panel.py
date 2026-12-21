@@ -31,6 +31,7 @@ from app.saarthi.ui_model import (
     ACTIVE_CANCELLABLE_STATUSES,
     SaarthiUiModel,
     development_chat_guidance,
+    prepare_development_delegation,
     run_status_kind,
     run_status_label,
     run_status_symbol,
@@ -778,18 +779,31 @@ class SaarthiPage(QWidget):
         return result
 
     def chat_guidance(self, text):
-        """Return a Saarthi chat reply for a clear development request."""
+        """Return a Saarthi chat reply for a clear development request.
+
+        Text chat and voice input both call this method. It prepares a draft in
+        this page. It never submits a task: the user must press the review
+        button and answer the confirmation dialog.
+        """
 
         if self._worker() is None:
+            return None
+        prepared = prepare_development_delegation(
+            text, self.model, worker_available=True
+        )
+        if prepared["status"] == "not_development":
             return None
         guidance = development_chat_guidance(
             text, self.model, worker_available=True
         )
-        if guidance is None:
-            return None
-        if self.model.draft_task:
+        if prepared["status"] == "ready" and self.model.draft_task:
             self.task_edit.setPlainText(self.model.draft_task)
         self.refresh()
+        if prepared["status"] == "ready":
+            try:
+                self.task_edit.setFocus()
+            except Exception:
+                pass
         return guidance
 
     # -- theme ---------------------------------------------------------

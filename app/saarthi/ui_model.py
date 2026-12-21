@@ -81,6 +81,30 @@ _QUESTION_ONLY = re.compile(
 )
 _HOW_TO = re.compile(r"(?i)\bhow\s+(do|can|should|would)\s+(i|you|we)\b")
 
+# Phase 4 delegation helpers.
+_POLITE_LEAD = re.compile(
+    r"(?i)^\s*(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis)\s*[,:;]?\s+"
+    r"|^\s*(?:please|kindly)\s+"
+)
+_VAGUE_GOAL = re.compile(
+    r"(?i)^(?:build|create|make|fix|add|implement|write|code|develop|"
+    r"refactor|debug|generate)\s+(?:it|that|this|something|stuff|things?)"
+    r"\s*[.!?]*$"
+)
+_NO_GOAL = re.compile(
+    r"(?i)^(?:build|create|make|fix|add|implement|write|code|develop|"
+    r"refactor|debug|generate)\s*[.!?]*$"
+)
+MAX_TASK_CHARS = 5000
+# Fixed permission defaults for every delegated task. Never changed by chat
+# or voice input, and never enabled automatically.
+DELEGATION_PERMISSIONS = {
+    "allowWrites": False,
+    "allowCommands": False,
+    "autoApprove": False,
+    "allowMcp": False,
+}
+
 
 def detect_development_request(text) -> bool:
     """Return True only for a clear request to build or change software."""
@@ -93,6 +117,185 @@ def detect_development_request(text) -> bool:
     if not _DEV_ACTION.search(value):
         return False
     return bool(_DEV_OBJECT.search(value))
+
+
+def prepare_task_description(text):
+    """Return ``(task, needs_clarification)`` for one development request.
+
+    The user's own words are kept. Nothing is added. Only a polite lead-in and
+    the assistant name are removed; the text is capped at Saarthi's limit.
+    """
+
+    value = " ".join(str(text or "").split())
+    # Remove a stack of lead-ins such as "JARVIS, please ...".
+    for _ in range(4):
+        cleaned = _POLITE_LEAD.sub("", value, count=1).strip()
+        if cleaned == value:
+            break
+        value = cleaned
+    if not value:
+        return "", True
+    if _NO_GOAL.match(value) or _VAGUE_GOAL.match(value):
+        return value, True
+    if len(value) > MAX_TASK_CHARS:
+        value = value[:MAX_TASK_CHARS].rstrip()
+    return value, False
+
+
+def find_projects_mentioned(text, projects):
+    """Projects whose name appears as a whole word in the request."""
+
+    value = str(text or "")
+    found = []
+    for item in projects or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if len(name) < 3:
+            continue
+        pattern = r"(?i)(?<![\w-])" + re.escape(name) + r"(?![\w-])"
+        if re.search(pattern, value):
+            found.append(item)
+    return found
+
+
+def prepare_development_delegation(text, model, *, worker_available=True):
+    """Turn one user request into a prepared delegation, or a clear refusal.
+
+    Returns a dict:
+
+    ``status``   one of not_development, disabled, unavailable, no_projects,
+                 needs_project, ambiguous_project, needs_clarification, ready
+    ``message``  text to show the user (empty for not_development)
+    ``task``     prepared task description, or ""
+    ``project``  the chosen project brief, or None
+    ``needs_activation``  True when the project is not the active workspace
+    ``permissions``  always DELEGATION_PERMISSIONS
+
+    This never submits a task and never activates a workspace. It only
+    prepares a draft and picks a project by explicit name or current selection.
+    """
+
+    result = {
+        "status": "not_development",
+        "message": "",
+        "task": "",
+        "project": None,
+        "needs_activation": False,
+        "permissions": dict(DELEGATION_PERMISSIONS),
+    }
+    is_development = detect_development_request(text)
+    task, needs_clarification = prepare_task_description(text)
+    # A clear action word with no goal ("build it") is development intent.
+    vague_intent = bool(_DEV_ACTION.search(str(text or ""))) and (
+        needs_clarification or _NO_GOAL.match(task)
+    )
+    if not is_development and not vague_intent:
+        return result
+    if vague_intent:
+        result["status"] = "needs_clarification"
+        result["task"] = task
+        result["message"] = (
+            "I can delegate that to Saarthi Studio, but I need one more detail: "
+            "what exactly should be built or changed?"
+        )
+        return result
+    if not worker_available or not isinstance(model, SaarthiUiModel):
+        result["status"] = "unavailable"
+        return result
+    if not model.enabled:
+        result["status"] = "disabled"
+        result["message"] = (
+            "Saarthi Studio integration is disabled. Enable it in JARVIS "
+            "Settings > Saarthi and restart JARVIS before sending development tasks."
+        )
+        return result
+    if not model.connected:
+        result["status"] = "unavailable"
+        result["message"] = (
+            "Saarthi Studio is not connected right now, so I did not send that "
+            "development task. Open the Saarthi page and check the connection first."
+        )
+        return result
+    if not model.projects:
+        result["status"] = "no_projects"
+        result["message"] = (
+            "I can send that development task to Saarthi Studio, but I need a "
+            "project first. Open the Saarthi page, load or create a project, "
+            "then ask me again."
+        )
+        return result
+
+    mentioned = find_projects_mentioned(text, model.projects)
+    if len(mentioned) > 1:
+        names = ", ".join(
+            item.get("name") or item.get("id") for item in mentioned
+        )
+        result["status"] = "ambiguous_project"
+        result["task"] = task
+        result["message"] = (
+            "That request names more than one Saarthi project: "
+            f"{names}. Tell me which one to use, then ask me again."
+        )
+        return result
+    project = None
+    if mentioned:
+        project = mentioned[0]
+        model.select_project(project.get("id"))
+    else:
+        project = model.selected_project() or model.active_project()
+    if project is None:
+        names = ", ".join(
+            item.get("name") or item.get("id") for item in model.projects
+        )
+        result["status"] = "needs_project"
+        result["task"] = task
+        result["message"] = (
+            "Which Saarthi project should use this task? Available projects: "
+            f"{names}. Select one on the Saarthi page, then ask me again."
+        )
+        return result
+
+    brief = _project_brief(project)
+    needs_activation = str(model.active_project_id or "") != (
+        brief["id"] if brief else ""
+    )
+    model.draft_task = task
+    result.update(
+        {
+            "status": "ready",
+            "task": task,
+            "project": brief,
+            "needs_activation": needs_activation,
+        }
+    )
+    workspace = (
+        (brief.get("folder_path") or brief.get("folder"))
+        if brief
+        else ""
+    )
+    lines = [
+        "I prepared this Saarthi Studio task draft for you:",
+        "",
+        f"Project: {brief.get('name') or brief.get('id') if brief else 'Unknown'}",
+        f"Workspace folder: {workspace or 'not reported by Saarthi yet'}",
+        f"Task: {task}",
+        "",
+        _permission_text(DELEGATION_PERMISSIONS),
+        "",
+    ]
+    if needs_activation:
+        lines.append(
+            "This project is not the active Saarthi workspace yet. Activate it "
+            "on the Saarthi page and confirm the prompt there. JARVIS will not "
+            "change the workspace for you."
+        )
+    lines.append(
+        "I have not submitted it. Open the Saarthi page, review the draft, "
+        "and confirm submission explicitly."
+    )
+    result["message"] = "\n".join(lines)
+    return result
 
 
 def connection_view(enabled, status, checking=False):
@@ -893,52 +1096,17 @@ class SaarthiUiModel:
 def development_chat_guidance(text, model, *, worker_available=True):
     """Return a chat reply for a natural development request, or None.
 
-    This never submits a task. It either explains what is missing or writes a
-    draft into the Saarthi panel and asks the user to review and confirm there.
+    This never submits a task and never activates a workspace. It explains
+    what is missing, or writes a prepared draft into the Saarthi page and asks
+    the user to review and confirm submission there.
+
+    Text chat and voice input share this function, and both share it with
+    ``prepare_development_delegation``, so there is one delegation flow.
     """
 
-    if not detect_development_request(text):
-        return None
-    if not worker_available or not isinstance(model, SaarthiUiModel):
-        return None
-    if not model.enabled:
-        return (
-            "Saarthi Studio integration is disabled. Enable it in JARVIS "
-            "Settings > Saarthi and restart JARVIS before sending development tasks."
-        )
-    if not model.connected:
-        return (
-            "Saarthi Studio is not connected right now, so I did not send that "
-            "development task. Open the Saarthi page and check the connection first."
-        )
-    if not model.projects:
-        return (
-            "I can send that development task to Saarthi Studio, but I need a "
-            "project first. Open the Saarthi page, load or create a project, "
-            "then ask me again."
-        )
-    project = model.selected_project() or model.active_project()
-    if project is None:
-        names = ", ".join(
-            item.get("name") or item.get("id") for item in model.projects
-        )
-        return (
-            "Which Saarthi project should use this task? Available projects: "
-            f"{names}. Select one on the Saarthi page, then ask me again."
-        )
-    model.draft_task = str(text or "").strip()
-    project_name = project.get("name") or project.get("id")
-    permissions = {
-        "allowWrites": False,
-        "allowCommands": False,
-        "autoApprove": False,
-        "allowMcp": False,
-    }
-    return (
-        "I prepared this Saarthi Studio task draft for you:\n\n"
-        f"Project: {project_name}\n"
-        f"Task: {model.draft_task}\n\n"
-        f"{_permission_text(permissions)}\n\n"
-        "I have not submitted it. Open the Saarthi page, review the draft, "
-        "and confirm submission explicitly."
+    prepared = prepare_development_delegation(
+        text, model, worker_available=worker_available
     )
+    if prepared["status"] in ("not_development", "unavailable") and not prepared["message"]:
+        return None
+    return prepared["message"] or None

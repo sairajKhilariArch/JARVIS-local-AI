@@ -296,8 +296,9 @@ For that reason, persistent conversational memory is **not marked as complete** 
 
 Phase 3.1 adds an opt-in connection foundation, Phase 3.2 adds project and
 workspace management, Phase 3.3 adds explicit-confirmation development task
-submission, Phase 3.4 adds background run monitoring, and Phase 3.5 adds the Qt
-user interface for the separate Saarthi Studio repository. JARVIS remains a
+submission, Phase 3.4 adds background run monitoring, Phase 3.5 adds the Qt
+user interface, and Phase 4 adds development task delegation from chat and
+voice for the separate Saarthi Studio repository. JARVIS remains a
 separate application and repository; it talks to Saarthi Studio only through
 Saarthi's authenticated HTTPS Host API. Saarthi projects stay separate from
 JARVIS Code Studio workspaces.
@@ -308,7 +309,8 @@ JARVIS Code Studio workspaces.
 | `app/saarthi/client.py` | `SaarthiClient` for verified `health`, `capabilities`, project listing, project creation, explicit-confirmation workspace activation, explicit-confirmation development task submission, and read-only run detail retrieval; TLS verification, bearer auth, response validation, run response/recent-run/run-detail validation, error parsing, sanitized exceptions, `ConnectionStatus`, project/activation dataclasses, task/run submission dataclasses, and run step/detail dataclasses |
 | `app/saarthi/worker.py` | `SaarthiConnectionWorker`: daemon-thread + `queue.Queue` connection polling, queued project/task operations, and read-only run monitoring on the same thread; duplicate prevention, safe shutdown, token-redacted status/project/submission/monitoring events, single-use activation/submission confirmation prompts, progress deduplication, approval notices without approval actions, final output extraction, and recovery of watching runs |
 | `app/saarthi/store.py` | Small atomic JSON `RunMonitorStore` for safe monitoring metadata only (run ID, project identity, bounded task text, last status, last processed step, monitoring state, timestamp); never stores bearer tokens or step output |
-| `app/saarthi/ui_model.py` | Pure, Qt-free UI state and chat guidance: connection state mapping, project/run state from background events, all eight status labels/symbols, notification/chat deduplication, approval/cancellation confirmation state, dev-request detection, and draft guidance |
+| `app/saarthi/ui_model.py` | Pure, Qt-free UI state and chat guidance: connection state mapping, project/run state from background events, all eight status labels/symbols, notification/chat deduplication, approval/cancellation confirmation state, dev-request detection, Phase 4 `prepare_development_delegation` (task preparation, project choice by name or selection, ambiguity and clarification handling), and draft guidance shared by text and voice |
+| `app/saarthi/event_log.py` | Bounded durable critical-event journal: 1 MiB / 512 records, append-only JSON lines, acknowledgement markers, re-delivery of unread records, and a bounded id de-duplicator for the UI |
 | `app/ui/saarthi_panel.py` | Reusable Qt `SaarthiPage` and read-only `RunDetailsDialog`: connection summary, projects/workspace activation, task editor with fixed permissions, run cards, confirmation dialogs, approval/reject/cancel actions, exact final output display |
 | `app/ui/qt_settings.py` | New Settings > Saarthi connection page (enabled/disabled, state, Host API address, TLS on, last success, error, background check/reconnect) with no token display/edit/storage |
 | `app/ui/qt_window.py` | Sidebar Saarthi entry, page routing, Saarthi event handling through the existing poll loop, chat draft intercept for clear development requests, HUD notifications and important-only voice eligibility, theme hook |
@@ -339,6 +341,18 @@ auto-open/apply generated files, enable writes/commands/MCP, or change
 permissions. See [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md) for
 configuration, the verified API contract, UI behavior, security, events, and
 tests.
+
+Phase 4 (development task delegation) keeps the same worker, client and
+confirmation path. A clear development request from text chat or voice is
+recognised, the user's own words become the task description (nothing is
+invented), a project is chosen from an explicit name in the request or from the
+current selection, and a draft is placed on the Saarthi page. Ambiguous or
+missing project details are asked in chat, an unclear goal asks for one more
+detail, and a different workspace is never activated automatically: the user
+must confirm activation there. Submitting still needs the existing
+confirmation dialog and keeps all four permission flags `false`. Normal
+questions stay on the normal assistant path, and chat keeps working when
+Saarthi is disabled or unavailable.
 
 ## 8. Technology stack
 
