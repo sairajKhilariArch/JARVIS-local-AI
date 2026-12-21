@@ -563,6 +563,132 @@ class QtWindowTests(unittest.TestCase):
         self.window._activate_nav("terminal")
         self.assertEqual(self.window.pages.currentIndex(), 1)
 
+    def test_saarthi_navigation_back_preserves_chat_and_code_state(self):
+        from PySide6.QtWidgets import QApplication
+
+        w = self.window
+        w._activate_nav("chat")
+        QApplication.processEvents()
+        # Give the chat real scroll range, then set a known position.
+        for _ in range(10):
+            w.chat_view.add_assistant("Long chat content.\n" * 8)
+        for _ in range(25):
+            QApplication.processEvents()
+            time.sleep(0.01)
+        bar = w.chat_view.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(int(bar.maximum() * 0.4))
+        QApplication.processEvents()
+        scroll_before = bar.value()
+        conversation_before = w.service.current_id
+        messages_before = list(w.service.messages())
+
+        # Chat -> Saarthi: the sidebar button is highlighted and Back is clear.
+        w.sidebar_saarthi_btn.click()
+        QApplication.processEvents()
+        self.assertIs(w.pages.currentWidget(), w.saarthi_page)
+        self.assertTrue(w.sidebar_saarthi_btn.isChecked())
+        self.assertFalse(w._workspace_buttons["Chat"].isChecked())
+        self.assertFalse(w._workspace_buttons["Code"].isChecked())
+        self.assertTrue(w.saarthi_page.back_button.isVisibleTo(w.saarthi_page))
+        self.assertEqual(w.saarthi_page.back_target(), "Back to Chat")
+        self.assertEqual(w.workspace_title.text(), "Saarthi Studio")
+
+        # Back -> Chat: state and scroll position are intact.
+        w.saarthi_page.back_button.click()
+        QApplication.processEvents()
+        self.assertIs(w.pages.currentWidget(), w.chat_page)
+        self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+        self.assertTrue(w._workspace_buttons["Chat"].isChecked())
+        self.assertEqual(w.workspace_title.text(), "Chat")
+        self.assertEqual(w.service.current_id, conversation_before)
+        self.assertEqual(list(w.service.messages()), messages_before)
+        self.assertEqual(bar.value(), scroll_before)
+
+        # Code -> Saarthi -> Code: open files, active file and text survive.
+        w._activate_nav("code")
+        QApplication.processEvents()
+        first = Path(self.folder.name) / "first.py"
+        second = Path(self.folder.name) / "second.py"
+        first.write_text("alpha = 1\n", encoding="utf-8")
+        second.write_text("beta = 2\n", encoding="utf-8")
+        w._code_open_file(first)
+        w._code_open_file(second)
+        QApplication.processEvents()
+        open_before = list(w._code_open)
+        active_before = w._code_active
+        buffers_before = dict(w._code_buffers)
+        editor_before = w.code_editor.toPlainText()
+        self.assertGreaterEqual(len(open_before), 2)
+
+        w.sidebar_saarthi_btn.click()
+        QApplication.processEvents()
+        self.assertEqual(w.saarthi_page.back_target(), "Back to Code")
+        w.saarthi_page.back_button.click()
+        QApplication.processEvents()
+        self.assertIs(w.pages.currentWidget(), w.code_studio)
+        self.assertTrue(w._workspace_buttons["Code"].isChecked())
+        self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+        self.assertEqual(w._code_open, open_before)
+        self.assertEqual(w._code_active, active_before)
+        self.assertEqual(w._code_buffers, buffers_before)
+        self.assertEqual(w.code_editor.toPlainText(), editor_before)
+
+    def test_saarthi_cross_section_exits_and_repeated_entry(self):
+        from PySide6.QtWidgets import QApplication
+
+        w = self.window
+        conversation = w.service.current_id
+        w._activate_nav("chat")
+        QApplication.processEvents()
+
+        # Chat -> Saarthi -> Code using the workspace tab.
+        w.sidebar_saarthi_btn.click()
+        QApplication.processEvents()
+        self.assertEqual(w.saarthi_page.back_target(), "Back to Chat")
+        w._workspace_buttons["Code"].click()
+        QApplication.processEvents()
+        self.assertIs(w.pages.currentWidget(), w.code_studio)
+        self.assertTrue(w._workspace_buttons["Code"].isChecked())
+        self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+        self.assertEqual(w.service.current_id, conversation)
+
+        # Code -> Saarthi -> Chat using the workspace tab.
+        w.sidebar_saarthi_btn.click()
+        QApplication.processEvents()
+        self.assertEqual(w.saarthi_page.back_target(), "Back to Code")
+        w._workspace_buttons["Chat"].click()
+        QApplication.processEvents()
+        self.assertIs(w.pages.currentWidget(), w.chat_page)
+        self.assertTrue(w._workspace_buttons["Chat"].isChecked())
+        self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+        self.assertEqual(w.service.current_id, conversation)
+
+        # Repeated entry and exit keeps returning to the right section.
+        for _ in range(3):
+            w._activate_nav("code")
+            QApplication.processEvents()
+            w.sidebar_saarthi_btn.click()
+            QApplication.processEvents()
+            self.assertTrue(w.sidebar_saarthi_btn.isChecked())
+            self.assertEqual(w.saarthi_page.back_target(), "Back to Code")
+            w.saarthi_page.back_button.click()
+            QApplication.processEvents()
+            self.assertIs(w.pages.currentWidget(), w.code_studio)
+            self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+
+            w._activate_nav("chat")
+            QApplication.processEvents()
+            w.sidebar_saarthi_btn.click()
+            QApplication.processEvents()
+            self.assertTrue(w.sidebar_saarthi_btn.isChecked())
+            self.assertEqual(w.saarthi_page.back_target(), "Back to Chat")
+            w.saarthi_page.back_button.click()
+            QApplication.processEvents()
+            self.assertIs(w.pages.currentWidget(), w.chat_page)
+            self.assertFalse(w.sidebar_saarthi_btn.isChecked())
+        self.assertEqual(w.service.current_id, conversation)
+
     def test_chat_page_has_no_code_controls_and_code_page_has_all(self):
         from PySide6.QtWidgets import QPushButton
 
@@ -1451,6 +1577,184 @@ class QtWindowTests(unittest.TestCase):
         # Regression: "activity" events use setText, not the Tk-style set.
         self.window._handle_event({"type": "activity", "text": "Working"})
         self.assertEqual(self.window.activity_var.text(), "Working")
+
+    def test_activity_panel_layout_is_compact_and_does_not_clip(self):
+        from PySide6.QtCore import Qt
+
+        w = self.window
+        for key, value in (
+            ("assistant", "Ready"),
+            ("ai", "Disconnected"),
+            ("voice", "Off"),
+            ("microphone", "Unavailable"),
+            ("computer", "Unavailable"),
+        ):
+            w.status_labels[key].setText(value)
+
+        # Header is fixed above the scroll area and holds title and close.
+        self.assertIs(w.activity_title.parentWidget(), w.activity_header)
+        self.assertTrue(w.activity_close_button.isVisibleTo(w.activity_panel))
+        self.assertEqual(w.activity_title.text(), "Activity")
+        self.assertFalse(w.activity_scroll.isAncestorOf(w.activity_header))
+        self.assertEqual(w.activity_workspace.text(), "Chat workspace")
+
+        def section_for(widget):
+            node = widget.parentWidget()
+            while node is not None and node is not w.activity_body:
+                if node.objectName() == "section":
+                    return node
+                node = node.parentWidget()
+            return None
+
+        for width, height in ((1440, 900), (900, 600), (1920, 1080)):
+            w.resize(width, height)
+            for _ in range(6):
+                QApplication.processEvents()
+                time.sleep(0.01)
+            self.assertLessEqual(
+                w.activity_body.width(), w.activity_scroll.viewport().width()
+            )
+            self.assertEqual(w.activity_scroll.horizontalScrollBar().maximum(), 0)
+            now_card = section_for(w.status_labels["assistant"])
+            voice_card = section_for(w.continuous_button)
+            self.assertIsNotNone(now_card)
+            self.assertIsNotNone(voice_card)
+            self.assertLess(now_card.geometry().y(), voice_card.geometry().y())
+            # Sections stay compact at the top; voice controls are not pushed
+            # against the panel bottom on tall windows.
+            self.assertLessEqual(
+                voice_card.geometry().bottom(), w.activity_body.height()
+            )
+            if height >= 900:
+                self.assertLess(
+                    voice_card.geometry().bottom(),
+                    w.activity_body.height() - 100,
+                )
+            # Every status row keeps its labels inside the row, readable and
+            # not overlapping; values are right-aligned and never cut.
+            for row in w._status_rows:
+                for label in (row.name, row.value):
+                    rect = label.geometry()
+                    self.assertGreaterEqual(rect.left(), 0)
+                    self.assertLessEqual(rect.right(), row.width())
+                    self.assertGreaterEqual(rect.top(), 0)
+                    self.assertLessEqual(rect.bottom(), row.height())
+                    self.assertGreaterEqual(label.height(), label.fontMetrics().height())
+                self.assertFalse(
+                    row.name.geometry().intersects(row.value.geometry())
+                )
+                self.assertGreaterEqual(
+                    row.value.width(), row.value.sizeHint().width()
+                )
+                self.assertEqual(
+                    row.value.alignment() & Qt.AlignRight, Qt.AlignRight
+                )
+                if row.name.width() < row.name.sizeHint().width():
+                    self.assertGreater(
+                        row.name.height(), row.name.fontMetrics().height()
+                    )
+
+        # Workspace label follows the active section.
+        w._activate_nav("code")
+        QApplication.processEvents()
+        self.assertEqual(w.activity_workspace.text(), "Code workspace")
+        w._activate_nav("saarthi")
+        QApplication.processEvents()
+        self.assertEqual(w.activity_workspace.text(), "Saarthi Studio")
+        w._activate_nav("chat")
+        QApplication.processEvents()
+        self.assertEqual(w.activity_workspace.text(), "Chat workspace")
+
+        # Header close button hides the panel and updates the saved pref.
+        w.activity_close_button.click()
+        QApplication.processEvents()
+        self.assertFalse(w.activity_panel.isVisible())
+        self.assertFalse(w.prefs.get("right_panel"))
+        w.toggle_right_panel()
+        QApplication.processEvents()
+        self.assertTrue(w.activity_panel.isVisible())
+
+    def test_activity_voice_listening_toggle(self):
+        w = self.window
+        self.assertFalse(w.voice_on_button.isChecked())
+        self.assertFalse(self.listener.running)
+
+        w.voice_on_button.click()
+        QApplication.processEvents()
+        self.assertTrue(w.voice_on_button.isChecked())
+        self.assertTrue(self.listener.running)
+        self.assertEqual(self.listener.mode, "wake")
+        self.assertTrue(w.prefs.get("wake_word"))
+
+        w.voice_on_button.click()
+        QApplication.processEvents()
+        self.assertFalse(w.voice_on_button.isChecked())
+        self.assertFalse(self.listener.running)
+        self.assertFalse(w.prefs.get("wake_word"))
+
+    def test_activity_panel_scrolls_without_moving_chat(self):
+        w = self.window
+        w._activate_nav("chat")
+        QApplication.processEvents()
+        for _ in range(10):
+            w.chat_view.add_assistant("Long chat content.\n" * 8)
+        for _ in range(25):
+            QApplication.processEvents()
+            time.sleep(0.01)
+        chat_bar = w.chat_view.verticalScrollBar()
+        self.assertGreater(chat_bar.maximum(), 0)
+        chat_bar.setValue(int(chat_bar.maximum() * 0.4))
+        QApplication.processEvents()
+        chat_before = chat_bar.value()
+
+        # Make the panel content taller than its viewport.
+        w.approval_card.setVisible(True)
+        w.speaking_button.setVisible(True)
+        w.activity_scroll.setFixedHeight(180)
+        for _ in range(5):
+            QApplication.processEvents()
+            time.sleep(0.01)
+        activity_bar = w.activity_scroll.verticalScrollBar()
+        self.assertTrue(w.activity_scroll.widgetResizable())
+        self.assertGreater(activity_bar.maximum(), 0)
+        self.assertEqual(
+            w.activity_header.mapTo(w.activity_panel, w.activity_header.rect().topLeft()).y(),
+            0,
+        )
+        body_before = w.activity_body.mapTo(
+            w.activity_scroll.viewport(), w.activity_body.rect().topLeft()
+        ).y()
+
+        activity_bar.setValue(activity_bar.maximum())
+        QApplication.processEvents()
+        body_after = w.activity_body.mapTo(
+            w.activity_scroll.viewport(), w.activity_body.rect().topLeft()
+        ).y()
+        self.assertLess(body_after, body_before)
+        # Chat scroll position is unchanged by the Activity scroll.
+        self.assertEqual(chat_bar.value(), chat_before)
+        # Header stays visible, and voice controls are reachable.
+        self.assertTrue(w.activity_header.isVisible())
+        self.assertEqual(
+            w.activity_header.mapTo(w.activity_panel, w.activity_header.rect().topLeft()).y(),
+            0,
+        )
+        voice_bottom = w.continuous_button.mapTo(
+            w.activity_scroll.viewport(),
+            w.continuous_button.rect().bottomLeft(),
+        ).y()
+        self.assertLessEqual(
+            voice_bottom, w.activity_scroll.viewport().height() + 1
+        )
+        self.assertLessEqual(
+            w.continuous_button.height(), w.continuous_button.sizeHint().height() + 40
+        )
+
+        w.approval_card.setVisible(False)
+        w.speaking_button.setVisible(False)
+        w.activity_scroll.setMinimumHeight(0)
+        w.activity_scroll.setMaximumHeight(16777215)
+        QApplication.processEvents()
 
     def test_rename_uses_the_selected_conversation(self):
         first_id = self.service.current_id

@@ -1134,6 +1134,145 @@ class _ContextGrowthWidget(QWidget):
         painter.end()
 
 
+class _ActivityTextLabel(QLabel):
+    """A QLabel that tells its row when the text changes."""
+
+    textChanged = Signal()
+
+    def setText(self, text):
+        if str(text) == self.text():
+            return
+        super().setText(text)
+        self.textChanged.emit()
+
+
+class _ActivityStatusRow(QWidget):
+    """Status name on the left, value on the right.
+
+    When the panel is too narrow for both, the value moves to a second
+    line and stays right-aligned, so text is not clipped.
+    """
+
+    def __init__(self, dot, name, value, parent=None):
+        super().__init__(parent)
+        self.dot = dot
+        self.name = name
+        self.value = value
+        for widget in (dot, name, value):
+            widget.setParent(self)
+            widget.installEventFilter(self)
+        for widget in (name, value):
+            if hasattr(widget, "textChanged"):
+                widget.textChanged.connect(self._schedule)
+        self._stacked = None
+        self._adjusting = False
+        self._pending = False
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setFixedHeight(15)
+
+    def eventFilter(self, obj, event):
+        if obj in (self, self.dot, self.name, self.value) and event.type() in (
+            QEvent.Resize,
+            QEvent.LayoutRequest,
+            QEvent.FontChange,
+            QEvent.Show,
+        ):
+            self._schedule()
+        return super().eventFilter(obj, event)
+
+    def _schedule(self):
+        if self._pending:
+            return
+        self._pending = True
+        QTimer.singleShot(0, self._scheduled)
+
+    def _scheduled(self):
+        self._pending = False
+        try:
+            self._relayout()
+        except RuntimeError:
+            # The row was deleted before the queued update ran.
+            pass
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._relayout()
+
+    def _relayout(self):
+        if self._adjusting:
+            return
+        width = self.width()
+        if width <= 0:
+            return
+        dot_w = 12
+        dot_h = max(self.dot.sizeHint().height(), 11)
+        name_hint = self.name.sizeHint()
+        value_hint = self.value.sizeHint()
+        gap = 8
+        margin = 1
+        line_gap = 2
+        need = dot_w + gap + name_hint.width() + gap + value_hint.width()
+        stacked = width < need
+        if stacked:
+            name_w = max(0, width - dot_w - gap)
+            name_h = max(
+                name_hint.height(), self.name.heightForWidth(name_w)
+            )
+            top_h = max(dot_h, name_h)
+            total_h = margin * 2 + top_h + line_gap + value_hint.height()
+        else:
+            name_h = name_hint.height()
+            top_h = max(dot_h, name_h, value_hint.height())
+            total_h = margin * 2 + top_h
+        self._adjusting = True
+        try:
+            height_changed = self.height() != total_h
+            if self._stacked != stacked or height_changed:
+                self._stacked = stacked
+                self.setFixedHeight(total_h)
+            if height_changed:
+                parent = self.parentWidget()
+                if parent is not None:
+                    if parent.layout() is not None:
+                        parent.layout().invalidate()
+                    parent.updateGeometry()
+            if stacked:
+                self.dot.setGeometry(
+                    0, margin + (top_h - dot_h) // 2, dot_w, dot_h
+                )
+                self.name.setGeometry(
+                    dot_w + gap, margin, name_w, name_h
+                )
+                value_w = min(width, value_hint.width())
+                self.value.setGeometry(
+                    width - value_w,
+                    margin + top_h + line_gap,
+                    value_w,
+                    value_hint.height(),
+                )
+            else:
+                self.dot.setGeometry(
+                    0, margin + (top_h - dot_h) // 2, dot_w, dot_h
+                )
+                value_w = value_hint.width()
+                self.value.setGeometry(
+                    width - value_w,
+                    margin + (top_h - value_hint.height()) // 2,
+                    value_w,
+                    value_hint.height(),
+                )
+                name_x = dot_w + gap
+                name_w = max(0, width - value_w - gap - name_x)
+                self.name.setGeometry(
+                    name_x,
+                    margin + (top_h - name_h) // 2,
+                    name_w,
+                    name_h,
+                )
+        finally:
+            self._adjusting = False
+
+
 class QtJarvisWindow(QMainWindow):
     """The main PySide6 window."""
 
@@ -1255,6 +1394,7 @@ class QtJarvisWindow(QMainWindow):
         self._onboarding_rows = {}
         self._nav_buttons = {}
         self._nav_section = "chat"
+        self._saarthi_return_mode = None
         self._nav_labels = {}
         self._nav_headings = []
         self._sidebar_collapsed = False
@@ -2008,6 +2148,7 @@ class QtJarvisWindow(QMainWindow):
         self.pages.addWidget(self.details_page)
         # Saarthi Studio page (index 3). Separate from Code Studio files.
         self.saarthi_page = SaarthiPage(self)
+        self.saarthi_page.set_on_back(self.return_from_saarthi)
         self.pages.addWidget(self.saarthi_page)
         self._saarthi_chat_log = []
         self._saarthi_notifications = []
@@ -2208,33 +2349,46 @@ class QtJarvisWindow(QMainWindow):
         outer = QVBoxLayout(panel)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        body = QWidget()
-        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(12, 12, 12, 10)
-        layout.setSpacing(6)
-        scroll.setWidget(body)
-        outer.addWidget(scroll)
-        self.activity_body = body
-        self.activity_scroll = scroll
 
+        # Fixed header outside the scroll area, so it stays visible.
         header = QWidget()
+        header.setObjectName("activityHeader")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setContentsMargins(12, 10, 8, 8)
+        header_layout.setSpacing(8)
         title = QLabel("Activity")
+        title.setObjectName("activityTitle")
         title.setFont(fonts["bold"])
         header_layout.addWidget(title, 1)
         close = QPushButton("✕")
         close.setObjectName("iconButton")
         close.setFixedSize(28, 28)
+        close.setToolTip("Close the activity panel")
+        close.setAccessibleName("Close activity panel")
         close.clicked.connect(self.toggle_right_panel)
-        header_layout.addWidget(close)
-        layout.addWidget(header)
+        header_layout.addWidget(close, 0, Qt.AlignVCenter)
+        outer.addWidget(header, 0)
+        self.activity_header = header
+        self.activity_title = title
+        self.activity_close_button = close
+
+        scroll = QScrollArea()
+        scroll.setObjectName("activityScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        body = QWidget()
+        body.setObjectName("activityBody")
+        body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(12, 4, 12, 12)
+        layout.setSpacing(10)
+        layout.setAlignment(Qt.AlignTop)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
+        self.activity_body = body
+        self.activity_scroll = scroll
 
         self.status_labels = {}
         self.status_dots = {}
@@ -2247,37 +2401,55 @@ class QtJarvisWindow(QMainWindow):
             ("microphone", "Microphone"),
             ("computer", "Computer control"),
         ):
-            row = QWidget()
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(8)
-
             dot = QLabel("●")
+            dot.setFixedWidth(12)
+            dot.setAlignment(Qt.AlignCenter)
             dot.setStyleSheet(f"color:{colors['muted']};")
-            name = QLabel(label)
+            name = _ActivityTextLabel(label)
             name.setFont(fonts["small"])
             name.setStyleSheet(f"color:{colors['muted']};")
-            value = QLabel("…")
+            name.setWordWrap(True)
+            name.setMinimumWidth(0)
+            name.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+            value = _ActivityTextLabel("…")
             value.setFont(fonts["small"])
             value.setStyleSheet(f"color:{colors['text']};")
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
 
-            row_layout.addWidget(dot)
-            row_layout.addWidget(name, 1)
-            row_layout.addWidget(value)
+            row = _ActivityStatusRow(dot, name, value)
+            row.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             self._status_rows.append(row)
             self.status_labels[key] = value
             self.status_dots[key] = dot
 
-        # Status rows sit directly under NOW in one flat list. No boxes.
+        # System status: NOW heading, workspace label, current activity and
+        # its status rows, all in one flat card.
         now = QFrame()
         now.setObjectName("section")
+        now.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         now_layout = QVBoxLayout(now)
         now_layout.setContentsMargins(12, 10, 12, 12)
+        now_layout.setSpacing(6)
+        now_header = QHBoxLayout()
+        now_header.setContentsMargins(0, 0, 0, 0)
+        now_header.setSpacing(8)
         now_label = QLabel("NOW")
         now_label.setFont(fonts["tiny"])
         now_label.setStyleSheet(f"color:{colors['subtle']};")
-        now_layout.addWidget(now_label)
+        now_header.addWidget(now_label, 0, Qt.AlignLeft)
+        self.activity_workspace = QLabel("Chat workspace")
+        self.activity_workspace.setObjectName("activityWorkspace")
+        self.activity_workspace.setFont(fonts["tiny"])
+        self.activity_workspace.setStyleSheet(f"color:{colors['muted']};")
+        self.activity_workspace.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.activity_workspace.setWordWrap(True)
+        self.activity_workspace.setMinimumWidth(0)
+        self.activity_workspace.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Preferred
+        )
+        now_header.addWidget(self.activity_workspace, 1)
+        now_layout.addLayout(now_header)
         self.activity_var = QLabel("Ready")
         self.activity_var.setFont(fonts["bold"])
         self.activity_var.setWordWrap(True)
@@ -2291,6 +2463,9 @@ class QtJarvisWindow(QMainWindow):
         # Buttons call hud_activity approve/reject (existing paths).
         self.approval_card = QFrame()
         self.approval_card.setObjectName("approvalCard")
+        self.approval_card.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
         approval_layout = QVBoxLayout(self.approval_card)
         approval_layout.setContentsMargins(12, 10, 12, 12)
         approval_layout.setSpacing(6)
@@ -2326,6 +2501,7 @@ class QtJarvisWindow(QMainWindow):
 
         voice_controls = QFrame()
         voice_controls.setObjectName("section")
+        voice_controls.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         voice_layout = QVBoxLayout(voice_controls)
         voice_layout.setContentsMargins(12, 10, 12, 12)
         voice_layout.setSpacing(6)
@@ -2337,11 +2513,14 @@ class QtJarvisWindow(QMainWindow):
 
         def _voice_row(text):
             row = QWidget()
+            row.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(8)
             lab = QLabel(text)
             lab.setFont(fonts["small"])
+            lab.setWordWrap(True)
+            lab.setMinimumWidth(0)
             row_layout.addWidget(lab, 1)
             voice_layout.addWidget(row)
             return row_layout
@@ -2370,6 +2549,8 @@ class QtJarvisWindow(QMainWindow):
         self.speaking_button.clicked.connect(self.stop_speaking)
         self.speaking_button.setVisible(False)
         layout.addWidget(self.speaking_button)
+        # Keep content at the top and let spare height stay empty below.
+        layout.addStretch(1)
 
         self._build_context_panel()
         self._refresh_context_tabs()
@@ -2404,6 +2585,9 @@ class QtJarvisWindow(QMainWindow):
             return
         mode = mode if mode in WORKSPACE_MODES else "Chat"
         self._workspace_mode = mode
+        self._saarthi_return_mode = None
+        if hasattr(self, "activity_workspace"):
+            self.activity_workspace.setText(f"{mode} workspace")
         if hasattr(self, "pages"):
             index = 1 if mode == "Code" else 0
             was_code = self.pages.currentIndex() == 1
@@ -4965,6 +5149,17 @@ class QtJarvisWindow(QMainWindow):
         for name, btn in self._nav_labels.items():
             btn.setChecked(name == key)
 
+    def _clear_workspace_checked(self):
+        """Uncheck Chat/Code/Details while Saarthi is the active section."""
+        buttons = getattr(self, "_workspace_buttons", {})
+        group = getattr(self, "_details_group", None)
+        if group is not None:
+            group.setExclusive(False)
+        for btn in buttons.values():
+            btn.setChecked(False)
+        if group is not None:
+            group.setExclusive(True)
+
     def _activate_nav(self, key, save=True):
         """Legacy entry point. Routes to the workspace, then restores it."""
         self._nav_section = key
@@ -4989,12 +5184,21 @@ class QtJarvisWindow(QMainWindow):
             return
         if key == "saarthi":
             if hasattr(self, "saarthi_page"):
+                if self.pages.currentWidget() is not self.saarthi_page:
+                    mode = self._workspace_mode_for_return()
+                    self._saarthi_return_mode = mode
+                elif getattr(self, "_saarthi_return_mode", None) not in WORKSPACE_MODES:
+                    self._saarthi_return_mode = self._workspace_mode_for_return()
+                self.saarthi_page.set_back_target(
+                    getattr(self, "_saarthi_return_mode", None) or "Chat"
+                )
                 self.pages.setCurrentWidget(self.saarthi_page)
                 self.saarthi_page.refresh()
             if hasattr(self, "workspace_title"):
                 self.workspace_title.setText("Saarthi Studio")
-            for btn in getattr(self, "_workspace_buttons", {}).values():
-                btn.setChecked(False)
+            if hasattr(self, "activity_workspace"):
+                self.activity_workspace.setText("Saarthi Studio")
+            self._clear_workspace_checked()
             self._set_activity("Saarthi Studio")
             self._nav_section = "saarthi"
             if save:
@@ -5037,6 +5241,37 @@ class QtJarvisWindow(QMainWindow):
             self._set_nav_checked(self._nav_section)
             return
         self._set_workspace_mode(previous, save=False)
+
+    def _workspace_mode_for_return(self):
+        """The Chat or Code section a Back click should restore."""
+        pages = getattr(self, "pages", None)
+        if pages is not None:
+            index = pages.currentIndex()
+            if index == 1:
+                return "Code"
+            if index == 0:
+                return "Chat"
+            if index == 2:
+                mode = getattr(self, "_details_return_mode", None)
+                if mode in WORKSPACE_MODES:
+                    return mode
+        mode = getattr(self, "_workspace_mode", "Chat")
+        return "Code" if mode == "Code" else "Chat"
+
+    def return_from_saarthi(self):
+        """Back from Saarthi to the Chat or Code section shown before it."""
+        mode = getattr(self, "_saarthi_return_mode", None)
+        if mode not in WORKSPACE_MODES:
+            mode = "Code" if getattr(self, "_workspace_mode", "Chat") == "Code" else "Chat"
+        self._saarthi_return_mode = None
+        self._set_workspace_mode(mode, save=True)
+        if mode == "Chat" and hasattr(self, "input"):
+            try:
+                self.input.setFocus()
+            except Exception:
+                pass
+        self._set_activity(f"{mode} workspace")
+        return True
 
     def show_help(self):
         self.open_settings("about")

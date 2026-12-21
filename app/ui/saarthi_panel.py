@@ -142,6 +142,7 @@ class SaarthiPage(QWidget):
         self.last_notifications = []
         self.chat_log = []
         self._confirming = False
+        self._on_back = None
         self._approval_intent = set()
         self._cancel_intent = set()
         self._project_signature = None
@@ -157,6 +158,34 @@ class SaarthiPage(QWidget):
 
         self._build()
         self.refresh()
+
+    # -- navigation ----------------------------------------------------
+    def set_on_back(self, callback):
+        """Set the action for the Back button and show it when wired."""
+        self._on_back = callback if callable(callback) else None
+        if hasattr(self, "back_button"):
+            self.back_button.setVisible(self._on_back is not None)
+
+    def set_back_target(self, label):
+        """Name the section the Back button returns to."""
+        target = str(label or "").strip()
+        if target:
+            self.back_button.setText(f"Back to {target}")
+            self.back_button.setToolTip(f"Return to {target} without changing it")
+        else:
+            self.back_button.setText("Back")
+            self.back_button.setToolTip("Return to the previous JARVIS section")
+
+    def back_target(self):
+        return self.back_button.text()
+
+    def _request_back(self, _checked=False):
+        if self._on_back is None:
+            return False
+        try:
+            return bool(self._on_back())
+        except Exception:
+            return False
 
     # -- configuration display ----------------------------------------
     def _config_info(self, worker):
@@ -206,6 +235,17 @@ class SaarthiPage(QWidget):
         outer.addWidget(scroll)
 
         head = QHBoxLayout()
+        self.back_button = Button(
+            "Back",
+            kind="secondary",
+            icon_name="chevron-left",
+            colors=colors,
+        )
+        self.back_button.setObjectName("saarthiBackButton")
+        self.back_button.setToolTip("Return to the previous JARVIS section")
+        self.back_button.clicked.connect(self._request_back)
+        self.back_button.setVisible(False)
+        head.addWidget(self.back_button, 0, Qt.AlignTop)
         titles = QVBoxLayout()
         titles.setSpacing(2)
         title = heading_label("Saarthi Studio", 1)
