@@ -1921,6 +1921,11 @@ class QtJarvisWindow(QMainWindow):
         self.chat_view = ChatView(content, colors, fonts)
         self.chat_view.set_action_handler(self._message_action)
         self.chat_view.set_on_scroll(self._sync_spine_active)
+        # The spine's right-edge rail drives the chat's own scrollbar, so
+        # both controls always share one scroll position and range.
+        self.conversation_spine.set_scroll_bar(
+            self.chat_view.verticalScrollBar()
+        )
         chat_layout.addWidget(self.chat_view, 1)
 
         self.welcome = QFrame()

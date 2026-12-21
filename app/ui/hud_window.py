@@ -248,7 +248,6 @@ class JarvisHud(QWidget):
         self.screen_btn = Button("Screen", kind="hud_text", parent=header)
         self.screen_btn.setObjectName("hudActionButton")
         self.screen_btn.setFixedHeight(26)
-        self.screen_btn.setMinimumWidth(52)
         self.screen_btn.setToolTip("Look at the screen: menu, preview, then analyse")
         self.screen_btn.setCursor(Qt.PointingHandCursor)
         self.screen_btn.clicked.connect(self.screen_action)
@@ -257,7 +256,6 @@ class JarvisHud(QWidget):
         self.hide_btn = Button("Main", kind="hud_text", parent=header)
         self.hide_btn.setObjectName("hudActionButton")
         self.hide_btn.setFixedHeight(26)
-        self.hide_btn.setMinimumWidth(44)
         self.hide_btn.setToolTip("Hide the HUD and show the main window")
         self.hide_btn.setCursor(Qt.PointingHandCursor)
         self.hide_btn.clicked.connect(self.hide_hud)
@@ -276,7 +274,6 @@ class JarvisHud(QWidget):
         self.view_menu_button = Button("Menu", kind="hud_text", parent=header)
         self.view_menu_button.setObjectName("hudActionButton")
         self.view_menu_button.setFixedHeight(26)
-        self.view_menu_button.setMinimumWidth(50)
         self.view_menu_button.setToolTip("View menu")
         self.view_menu_button.setAccessibleName("View menu")
         self.view_menu_button.setCursor(Qt.PointingHandCursor)
@@ -509,7 +506,6 @@ class JarvisHud(QWidget):
         self.compact_mic_btn = Button("Mic", kind="hud_text", parent=self.compact_row)
         self.compact_mic_btn.setObjectName("hudActionButton")
         self.compact_mic_btn.setFixedHeight(30)
-        self.compact_mic_btn.setMinimumWidth(46)
         self.compact_mic_btn.setToolTip(
             "Microphone: click to start. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -520,11 +516,13 @@ class JarvisHud(QWidget):
 
         self.compact_input = HudInput(self.compact_row)
         self.compact_input.setObjectName("hudInput")
-        self.compact_input.setPlaceholderText(
-            "Ask JARVIS…  (Enter sends, Shift+Enter new line)"
+        self.compact_input.setPlaceholderText("Ask JARVIS…")
+        self.compact_input.setToolTip(
+            "Enter sends, Shift+Enter adds a new line, Ctrl+L focuses the message box"
         )
+        self.compact_input.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.compact_input.setMinimumHeight(30)
-        self.compact_input.setMaximumHeight(44)
+        self.compact_input.setMaximumHeight(48)
         self.compact_input.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Maximum
         )
@@ -580,9 +578,11 @@ class JarvisHud(QWidget):
 
         self.input_edit = HudInput(self.composer)
         self.input_edit.setObjectName("hudInput")
-        self.input_edit.setPlaceholderText(
-            "Ask JARVIS…  (Enter sends, Shift+Enter new line, Ctrl+L)"
+        self.input_edit.setPlaceholderText("Ask JARVIS…")
+        self.input_edit.setToolTip(
+            "Enter sends, Shift+Enter adds a new line, Ctrl+L focuses the message box"
         )
+        self.input_edit.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.input_edit.setMinimumHeight(32)
         self.input_edit.setMaximumHeight(72)
         self.input_edit.setSizePolicy(
@@ -597,7 +597,6 @@ class JarvisHud(QWidget):
         self.mic_btn = Button("Mic", kind="hud_text", parent=self.composer)
         self.mic_btn.setObjectName("hudActionButton")
         self.mic_btn.setFixedHeight(32)
-        self.mic_btn.setMinimumWidth(46)
         self.mic_btn.setToolTip(
             "Click to start listening. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -607,7 +606,7 @@ class JarvisHud(QWidget):
         composer_layout.addWidget(self.mic_btn)
 
         self.send_btn = Button("Send", kind="hud_primary", parent=self.composer)
-        self.send_btn.setFixedSize(62, 32)
+        self.send_btn.setMinimumHeight(32)
         self.send_btn.setCursor(Qt.PointingHandCursor)
         self.send_btn.setToolTip("Send message (Enter)")
         self.send_btn.clicked.connect(self.send_text)
@@ -623,18 +622,37 @@ class JarvisHud(QWidget):
 
         outer.addWidget(self.composer)
 
-        # Footer: model, voice, open full app.
+        # Footer: model, voice, actions. At narrow widths the row scrolls
+        # sideways instead of squeezing labels or clipping button text.
         footer = QWidget(self.canvas)
-        footer_layout = QHBoxLayout(footer)
+        footer.setObjectName("hudFooterBar")
+        footer_outer = QVBoxLayout(footer)
+        footer_outer.setContentsMargins(0, 0, 0, 0)
+        footer_outer.setSpacing(0)
+
+        self.footer_scroll = QScrollArea(footer)
+        self.footer_scroll.setObjectName("hudFooterScroll")
+        self.footer_scroll.setWidgetResizable(True)
+        self.footer_scroll.setFrameShape(QFrame.NoFrame)
+        self.footer_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.footer_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.footer_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.footer_scroll.setMinimumWidth(80)
+
+        footer_content = QWidget(self.footer_scroll)
+        footer_content.setObjectName("hudFooterContent")
+        footer_layout = QHBoxLayout(footer_content)
         footer_layout.setContentsMargins(0, 0, 0, 0)
-        footer_layout.setSpacing(6)
-        self.model_label = QLabel("", footer)
+        footer_layout.setSpacing(8)
+        self.model_label = QLabel("", footer_content)
         self.model_label.setObjectName("hudFooter")
-        footer_layout.addWidget(self.model_label, 1)
-        self.voice_label = QLabel("", footer)
+        self.model_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        footer_layout.addWidget(self.model_label)
+        self.voice_label = QLabel("", footer_content)
         self.voice_label.setObjectName("hudFooter")
+        self.voice_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         footer_layout.addWidget(self.voice_label)
-        self.copy_btn = Button("Copy reply", kind="hud_text", parent=footer)
+        self.copy_btn = Button("Copy reply", kind="hud_text", parent=footer_content)
         self.copy_btn.setCursor(Qt.PointingHandCursor)
         self.copy_btn.setToolTip(
             "Copy the latest JARVIS reply to the clipboard"
@@ -642,7 +660,7 @@ class JarvisHud(QWidget):
         self.copy_btn.clicked.connect(self.copy_last_reply)
         footer_layout.addWidget(self.copy_btn)
 
-        self.new_btn = Button("New chat", kind="hud_text", parent=footer)
+        self.new_btn = Button("New chat", kind="hud_text", parent=footer_content)
         self.new_btn.setCursor(Qt.PointingHandCursor)
         self.new_btn.setToolTip(
             "Start a new conversation (Ctrl+Shift+N). Same history as "
@@ -651,11 +669,18 @@ class JarvisHud(QWidget):
         self.new_btn.clicked.connect(self.new_conversation)
         footer_layout.addWidget(self.new_btn)
 
-        self.open_btn = Button("Open JARVIS", kind="hud_text", parent=footer)
+        self.open_btn = Button("Open JARVIS", kind="hud_text", parent=footer_content)
         self.open_btn.setCursor(Qt.PointingHandCursor)
         self.open_btn.setToolTip("Open the full JARVIS window")
         self.open_btn.clicked.connect(self.open_full)
         footer_layout.addWidget(self.open_btn)
+        footer_layout.addStretch(1)
+
+        self.footer_scroll.setWidget(footer_content)
+        self.footer_scroll.horizontalScrollBar().rangeChanged.connect(
+            self._sync_footer_height
+        )
+        footer_outer.addWidget(self.footer_scroll)
         outer.addWidget(footer)
 
         self.setLayout(QVBoxLayout(self))
@@ -664,7 +689,66 @@ class JarvisHud(QWidget):
         self.layout().addWidget(self.canvas)
 
         self._setup_shortcuts()
+        self._fit_hud_controls()
         self._apply_collapse()
+
+    def _fit_button(self, button):
+        """Give a button enough room for its full label at the current font."""
+        if button is None or button.objectName() == "hudIconButton":
+            return
+        try:
+            button.ensurePolished()
+            width = max(1, button.sizeHint().width())
+            if button.minimumWidth() != width:
+                button.setMinimumWidth(width)
+            button.setSizePolicy(
+                QSizePolicy.Minimum, button.sizePolicy().verticalPolicy()
+            )
+        except (RuntimeError, TypeError, ValueError):
+            pass
+
+    def _fit_hud_controls(self):
+        """Fit every HUD button to its text and keep rows inside the window."""
+        for name in (
+            "expand_btn", "screen_btn", "hide_btn", "close_btn",
+            "view_menu_button", "approve_btn", "reject_btn", "cancel_btn",
+            "compact_mic_btn", "compact_new_btn", "attach_btn", "mic_btn",
+            "send_btn", "stop_btn", "copy_btn", "new_btn", "open_btn",
+        ):
+            self._fit_button(getattr(self, name, None))
+        self._sync_footer_height()
+        try:
+            self.canvas.layout().invalidate()
+            required = self.canvas.layout().minimumSize().width()
+            self.setMinimumWidth(max(320, required))
+        except (RuntimeError, TypeError, AttributeError):
+            pass
+
+    def _sync_footer_height(self, *_args):
+        """Reserve the footer's real height, plus its bar only when needed."""
+        scroll = getattr(self, "footer_scroll", None)
+        if scroll is None or scroll.widget() is None:
+            return
+        heights = []
+        for name in ("model_label", "voice_label", "copy_btn", "new_btn", "open_btn"):
+            widget = getattr(self, name, None)
+            if widget is None:
+                continue
+            try:
+                widget.ensurePolished()
+                heights.append(widget.sizeHint().height())
+            except RuntimeError:
+                continue
+        item_height = max(heights or [32])
+        bar = scroll.horizontalScrollBar()
+        try:
+            extra = bar.sizeHint().height() if bar.maximum() > bar.minimum() else 0
+        except RuntimeError:
+            extra = 0
+        height = max(32, item_height + extra)
+        if scroll.height() != height:
+            scroll.setFixedHeight(height)
+            scroll.updateGeometry()
 
     # ------------------------------------------------------------------
     # preferences and lifecycle
@@ -698,6 +782,7 @@ class JarvisHud(QWidget):
             pass
         self._apply_collapse()
         self.refresh_footer()
+        self._fit_hud_controls()
         if self.isVisible():
             self._raise()
 
@@ -1232,6 +1317,7 @@ class JarvisHud(QWidget):
         self.canvas.set_colors(colors)
         self.setStyleSheet(qt_theme.stylesheet(colors))
         self.refresh_footer()
+        self._fit_hud_controls()
 
     def sync_from_main(self):
         """Rebuild the message view from the shared conversation."""
@@ -1951,6 +2037,9 @@ class JarvisHud(QWidget):
             "text_voice": "Text + voice",
         }.get(str(mode), "Text + voice")
         self.voice_label.setText(f"{voice_text} · {str(lang).upper()}")
+        for label in (self.model_label, self.voice_label):
+            label.updateGeometry()
+        self._sync_footer_height()
         self._refresh_dots()
 
     # ------------------------------------------------------------------

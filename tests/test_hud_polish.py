@@ -164,6 +164,145 @@ class PolishTests(unittest.TestCase):
             self.assertEqual((hud.width(), hud.height()), (420, 520))
         win.close()
 
+    # Phase 8 HUD text overflow and responsive footer ------------------
+    def _assert_hud_buttons_fit(self, hud):
+        for name in (
+            "expand_btn", "screen_btn", "hide_btn", "close_btn",
+            "view_menu_button", "approve_btn", "reject_btn", "cancel_btn",
+            "compact_mic_btn", "compact_new_btn", "attach_btn", "mic_btn",
+            "send_btn", "stop_btn", "copy_btn", "new_btn", "open_btn",
+        ):
+            button = getattr(hud, name, None)
+            if button is None or not button.isVisible():
+                continue
+            self.assertGreaterEqual(
+                button.width(), button.sizeHint().width(),
+                f"{name} is narrower than its label",
+            )
+            self.assertGreaterEqual(
+                button.contentsRect().width(),
+                button.fontMetrics().horizontalAdvance(button.text()),
+                f"{name} clips its text",
+            )
+
+    def test_hud_buttons_fit_labels_and_footer_scrolls(self):
+        from PySide6.QtWidgets import QPlainTextEdit
+
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        hud.resize(380, 460)
+        app.processEvents()
+        hud.refresh_footer()
+        hud._fit_hud_controls()
+        app.processEvents()
+
+        self._assert_hud_buttons_fit(hud)
+        # Every header and composer control stays inside the HUD.
+        for name in (
+            "screen_btn", "hide_btn", "view_menu_button",
+            "attach_btn", "input_edit", "mic_btn", "send_btn",
+        ):
+            widget = getattr(hud, name)
+            self.assertLessEqual(
+                widget.x() + widget.width(), hud.width(), name
+            )
+            self.assertGreaterEqual(widget.x(), 0, name)
+
+        # Footer labels keep their full width and never overlap each other.
+        footer_items = [
+            hud.model_label, hud.voice_label,
+            hud.copy_btn, hud.new_btn, hud.open_btn,
+        ]
+        for item in footer_items:
+            self.assertEqual(item.width(), item.sizeHint().width())
+        for left, right in zip(footer_items, footer_items[1:]):
+            self.assertLessEqual(
+                left.geometry().right(), right.geometry().x()
+            )
+
+        # Narrow: the footer scrolls sideways instead of clipping.
+        bar = hud.footer_scroll.horizontalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        self.assertGreaterEqual(hud.footer_scroll.height(), 42)
+        bar.setValue(bar.maximum())
+        app.processEvents()
+        # Wider: everything fits, so the horizontal bar is not needed.
+        hud.resize(980, 460)
+        app.processEvents()
+        self._assert_hud_buttons_fit(hud)
+        self.assertEqual(bar.maximum(), 0)
+        # Shrink below the content width: the HUD stops at its real minimum.
+        hud.resize(260, 460)
+        app.processEvents()
+        self.assertGreaterEqual(hud.width(), 320)
+        self.assertGreaterEqual(hud.width(), hud.minimumWidth())
+        self._assert_hud_buttons_fit(hud)
+
+        # Placeholder is short enough for the input at its narrowest size.
+        for edit in (hud.input_edit, hud.compact_input):
+            self.assertEqual(
+                edit.lineWrapMode(), QPlainTextEdit.WidgetWidth
+            )
+            needed = edit.fontMetrics().horizontalAdvance(
+                edit.placeholderText()
+            )
+            self.assertLessEqual(needed, edit.viewport().width())
+
+        # Compact mode keeps all visible buttons and labels intact.
+        hud.resize(380, 460)
+        app.processEvents()
+        hud.toggle_collapse()
+        app.processEvents()
+        self.assertTrue(hud._collapsed)
+        self.assertEqual(hud.height(), 178)
+        self._assert_hud_buttons_fit(hud)
+        for item in footer_items:
+            self.assertEqual(item.width(), item.sizeHint().width())
+        self.assertLessEqual(
+            hud.footer_scroll.geometry().bottom(), hud.height()
+        )
+        hud.toggle_collapse()
+        app.processEvents()
+        win.close()
+
+    def test_hud_buttons_refit_after_larger_text_scale(self):
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        hud.resize(380, 460)
+        app.processEvents()
+        before = {
+            "screen": hud.screen_btn.minimumWidth(),
+            "copy": hud.copy_btn.minimumWidth(),
+            "open": hud.open_btn.minimumWidth(),
+        }
+        # Simulate a larger UI font (Windows text scaling).
+        hud.setStyleSheet(
+            hud.styleSheet()
+            + " QPushButton#hudActionButton { font-size: 16px; }"
+            + " QPushButton#hudOpenButton { font-size: 18px; }"
+            + " QLabel#hudFooter { font-size: 14px; }"
+        )
+        hud.refresh_footer()
+        hud._fit_hud_controls()
+        app.processEvents()
+        self._assert_hud_buttons_fit(hud)
+        self.assertGreater(hud.screen_btn.minimumWidth(), before["screen"])
+        self.assertGreater(hud.copy_btn.minimumWidth(), before["copy"])
+        self.assertGreater(hud.open_btn.minimumWidth(), before["open"])
+        for item in (
+            hud.model_label, hud.voice_label,
+            hud.copy_btn, hud.new_btn, hud.open_btn,
+        ):
+            self.assertEqual(item.width(), item.sizeHint().width())
+        self.assertGreater(
+            hud.footer_scroll.horizontalScrollBar().maximum(), 0
+        )
+        # Restore the real theme and check the fit again.
+        hud.set_theme(hud.colors)
+        app.processEvents()
+        self._assert_hud_buttons_fit(hud)
+        win.close()
+
     # 3 keyboard -------------------------------------------------------
     def test_shortcuts_exist_once_and_focus_works(self):
         app, win, svc, voice, prefs, tmp = self._window()

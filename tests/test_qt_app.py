@@ -1154,6 +1154,207 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(spine.width(), 26)
         self.assertEqual(w._center_row.count(), 2)
 
+    def test_conversation_spine_scroll_rail_drag_wheel_click_and_resize(self):
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QScrollBar
+
+        from app.ui.conversation_spine import ConversationSpine
+
+        spine = ConversationSpine(
+            {
+                "border": "#334155",
+                "accent": "#EAB308",
+                "accent_dim": "#A16207",
+                "text": "#F8FAFC",
+                "muted": "#94A3B8",
+                "info": "#3B82F6",
+                "ai": "#A78BFA",
+                "success": "#22C55E",
+                "error": "#EF4444",
+                "warning": "#F59E0B",
+            }
+        )
+        spine.resize(26, 400)
+        spine.set_messages(
+            [
+                {"role": "user", "text": "one"},
+                {"role": "assistant", "text": "two"},
+                {"role": "user", "text": "three"},
+            ]
+        )
+        bar = QScrollBar(Qt.Vertical)
+        bar.setRange(0, 1000)
+        bar.setPageStep(200)
+        bar.setSingleStep(40)
+        spine.set_scroll_bar(bar)
+        spine.show()
+        QApplication.processEvents()
+        self.assertIs(spine.scroll_bar(), bar)
+
+        # Thumb size follows the page/content ratio: 200 / (1000 + 200).
+        track_height = 400 - 2 * spine.TRACK_INSET
+        expected_height = track_height * 200.0 / 1200.0
+        thumb = spine.thumb_rect()
+        self.assertAlmostEqual(thumb.height(), expected_height, places=2)
+        self.assertAlmostEqual(thumb.top(), spine.TRACK_INSET, places=2)
+        self.assertAlmostEqual(
+            thumb.x(), 26 - spine.THUMB_MARGIN - spine.THUMB_WIDTH, places=2
+        )
+
+        # Normal content scrolling moves the thumb.
+        bar.setValue(500)
+        QApplication.processEvents()
+        middle = spine.thumb_rect()
+        self.assertGreater(middle.top(), thumb.top())
+        travel = track_height - expected_height
+        self.assertAlmostEqual(
+            middle.top(), spine.TRACK_INSET + travel * 0.5, places=1
+        )
+
+        # Clicking the scroll track jumps to that ratio.
+        QTest.mouseClick(spine, Qt.LeftButton, Qt.NoModifier, QPoint(24, 200))
+        QApplication.processEvents()
+        self.assertAlmostEqual(bar.value(), 500, delta=10)
+
+        # The mouse wheel over the spine scrolls the same bar.
+        bar.setValue(500)
+        event = QWheelEvent(
+            QPointF(10, 200),
+            QPointF(10, 200),
+            QPoint(0, 0),
+            QPoint(0, -120),
+            Qt.NoButton,
+            Qt.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        QApplication.sendEvent(spine, event)
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), 620)
+
+        # Drag the thumb from top to bottom.
+        bar.setValue(0)
+        QApplication.processEvents()
+        thumb = spine.thumb_rect()
+        x = int(thumb.center().x())
+        QTest.mousePress(
+            spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, int(thumb.center().y()))
+        )
+        QTest.mouseMove(spine, QPoint(x, 390))
+        QTest.mouseRelease(spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, 390))
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), bar.maximum())
+
+        # Drag the thumb from bottom to top.
+        thumb = spine.thumb_rect()
+        QTest.mousePress(
+            spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, int(thumb.center().y()))
+        )
+        QTest.mouseMove(spine, QPoint(x, 13))
+        QTest.mouseRelease(spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, 13))
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), 0)
+
+        # Resizing changes the track and thumb size, and drag still works.
+        spine.resize(26, 600)
+        QApplication.processEvents()
+        taller = spine.thumb_rect()
+        self.assertGreater(taller.height(), thumb.height())
+        QTest.mousePress(
+            spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, int(taller.center().y()))
+        )
+        QTest.mouseMove(spine, QPoint(x, 590))
+        QTest.mouseRelease(spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, 590))
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), bar.maximum())
+
+    def test_chat_window_spine_scroll_rail_uses_chat_scrollbar(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+
+        w = self.window
+        for _ in range(14):
+            w.chat_view.add_assistant("Long chat content.\n" * 12)
+        QApplication.processEvents()
+        # Let queued scroll-to-bottom timers from the window finish first.
+        for _ in range(25):
+            QApplication.processEvents()
+            time.sleep(0.01)
+
+        bar = w.chat_view.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        self.assertIs(w.conversation_spine.scroll_bar(), bar)
+
+        bar.setValue(0)
+        QApplication.processEvents()
+        top_thumb = w.conversation_spine.thumb_rect()
+        self.assertFalse(top_thumb.isEmpty())
+        self.assertAlmostEqual(
+            top_thumb.top(), w.conversation_spine.TRACK_INSET, delta=1.0
+        )
+
+        # Scroll the chat normally; the thumb follows the same bar.
+        bar.setValue(bar.maximum())
+        QApplication.processEvents()
+        bottom_thumb = w.conversation_spine.thumb_rect()
+        self.assertGreater(bottom_thumb.top(), top_thumb.top())
+        self.assertAlmostEqual(
+            bottom_thumb.bottom(),
+            w.conversation_spine.height() - w.conversation_spine.TRACK_INSET,
+            delta=1.5,
+        )
+
+        # Drag the thumb in the real window from bottom to top.
+        x = int(bottom_thumb.center().x())
+        QTest.mousePress(
+            w.conversation_spine,
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(x, int(bottom_thumb.center().y())),
+        )
+        QTest.mouseMove(w.conversation_spine, QPoint(x, 13))
+        QTest.mouseRelease(
+            w.conversation_spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, 13)
+        )
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), 0)
+
+        # Resize the application window; the rail keeps working.
+        w.resize(1100, 620)
+        QApplication.processEvents()
+        w.resize(1300, 880)
+        QApplication.processEvents()
+        for _ in range(3):
+            QApplication.processEvents()
+            time.sleep(0.01)
+        self.assertGreater(bar.maximum(), 0)
+        resized = w.conversation_spine.thumb_rect()
+        self.assertFalse(resized.isEmpty())
+        self.assertLessEqual(
+            resized.bottom(), w.conversation_spine.height() - 11.0
+        )
+        x = int(resized.center().x())
+        QTest.mousePress(
+            w.conversation_spine,
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(x, int(resized.center().y())),
+        )
+        QTest.mouseMove(
+            w.conversation_spine,
+            QPoint(x, w.conversation_spine.height() - 5),
+        )
+        QTest.mouseRelease(
+            w.conversation_spine,
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(x, w.conversation_spine.height() - 5),
+        )
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), bar.maximum())
+
     def test_code_tools_bar_holds_outline_and_problems(self):
         w = self.window
         w._activate_nav("code")

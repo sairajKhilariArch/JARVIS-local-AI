@@ -703,6 +703,38 @@ QLabel#hudNotifText {
 QWidget#hudCompactRow {
     background: transparent;
 }
+QWidget#hudFooterBar, QWidget#hudFooterContent {
+    background: transparent;
+}
+QScrollArea#hudFooterScroll {
+    background: transparent;
+    border: none;
+}
+QScrollArea#hudFooterScroll > QWidget > QWidget {
+    background: transparent;
+}
+QScrollArea#hudFooterScroll QScrollBar:horizontal {
+    background: transparent;
+    height: 8px;
+    margin: 0px;
+}
+QScrollArea#hudFooterScroll QScrollBar::handle:horizontal {
+    background: $border;
+    min-width: 24px;
+    border-radius: 4px;
+}
+QScrollArea#hudFooterScroll QScrollBar::handle:horizontal:hover {
+    background: $accent_dim;
+}
+QScrollArea#hudFooterScroll QScrollBar::add-line:horizontal,
+QScrollArea#hudFooterScroll QScrollBar::sub-line:horizontal {
+    width: 0px;
+    background: transparent;
+}
+QScrollArea#hudFooterScroll QScrollBar::add-page:horizontal,
+QScrollArea#hudFooterScroll QScrollBar::sub-page:horizontal {
+    background: transparent;
+}
 QPlainTextEdit:focus {
     outline: 2px solid $accent;
     outline-offset: 1px;
