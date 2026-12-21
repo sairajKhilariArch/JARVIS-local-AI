@@ -369,6 +369,16 @@ never approves. Each confirmation ID is single use, so a repeated approval
 decision is refused without a second API call. Cancellation is reported only
 after Saarthi confirms it.
 
+Phase 6 (final validation) adds no feature. It audits the complete integration,
+reruns the 13 Saarthi test files (308 tests) and the full project suite, checks
+HTTPS, token redaction, disabled-by-default permissions and repository
+separation, and records what is verified. A live end-to-end workflow against a
+running Saarthi Studio instance was not performed: the local Saarthi Studio
+checkout has no built application, its Host API port `8766` is not listening,
+and no token or TLS material is configured. That check stays outstanding, and
+the integration is not claimed to be production ready. The audit found no
+security regression and no new functional defect.
+
 ## 8. Technology stack
 
 | Technology / package       | Purpose                                |

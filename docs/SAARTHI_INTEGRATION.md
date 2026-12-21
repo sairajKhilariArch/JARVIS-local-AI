@@ -1,4 +1,4 @@
-# Saarthi Studio Integration (Phase 3.1 through Phase 3.7)
+# Saarthi Studio Integration (Phase 3.1 through Phase 6)
 
 This document describes the JARVIS side of the Phase 3.1 connection foundation,
 Phase 3.2 project and workspace management, Phase 3.3 development task
@@ -19,12 +19,11 @@ Saarthi's existing authenticated HTTPS Host API.
 > never submits a task automatically, never activates a workspace silently, and
 > never opens or applies generated files. There are no Saarthi voice commands;
 > only important status notifications and final results are voice-eligible.
-> Phase 3.6 live integration checks were performed against the running local
-> Saarthi Studio instance. JARVIS authenticated over HTTPS, received connection
-> status, created and monitored a run, displayed approval and cancellation
-> results, and stopped monitoring when the run reached a terminal status. UI
-> checks with simulated events and fake workers remain part of the automated
-> regression suite.
+> Live integration checks against a running Saarthi Studio instance are **not
+> verified**. See "Phase 6 — Final validation" for the current state and the
+> exact blocker. All automated checks use mocked HTTP sessions, local loopback
+> HTTPS mock servers, or offscreen Qt with fake workers. No automated test
+> contacts Saarthi Studio.
 
 ## Configuration
 
@@ -843,16 +842,14 @@ Implemented and tested on the JARVIS side:
   endpoints and race handling, final result display, natural-language chat
   guidance, existing-notification integration, theme/accessibility support, and
   mocked/offscreen UI tests.
-- Mocked tests, local HTTPS mock-host tests for Phases 3.1–3.4, offscreen Qt
-  tests with fake workers, and Phase 3.6 live checks against the local Saarthi
-  Studio HTTPS Host API for connection, run creation, monitoring, approval and
-  cancellation.
+- Mocked tests, local HTTPS mock-host tests for Phases 3.1–3.4, and offscreen
+  Qt tests with fake workers. Live checks against a running Saarthi Studio Host
+  API are not verified; see "Phase 6 — Final validation".
 
-Not implemented or not verified in Phase 3.6:
+Not implemented or not verified:
 
-- Completion of a full end-to-end development task with generated files against
-  a running Saarthi Studio instance. Live checks used safe no-write tasks and
-  did not modify the user's real project.
+- Any live end-to-end development task with generated files against a running
+  Saarthi Studio instance. No live check has been performed or verified.
 - Saarthi voice commands. Only important notifications/final results are
   voice-eligible through existing JARVIS voice settings.
 - Run retry, resume, pause, restore, apply or discard controls; only approve,
@@ -1162,10 +1159,113 @@ they missed. The worker's critical-event journal still handles delivery while
 - The Phase 3.6 live development workflow check (real files created and tests
   run through JARVIS to Saarthi) is still outstanding.
 
-## Remaining work (not part of Phase 3.6)
+## Phase 6 — Final validation
 
-- Full generated-file end-to-end verification against a running Saarthi Studio
-  Host API.
-- Any future explicitly approved run-control, permission-workflow or voice
-  command scope.
-- More advanced project metadata management if Saarthi's API adds it.
+Phase 6 adds no new feature. It audits the completed integration, reruns all
+checks, and records what is verified and what is not.
+
+### What is verified by automated tests
+
+| Area | Evidence |
+| --- | --- |
+| HTTPS only, loopback only, certificate verification always on | `tests/test_saarthi.py`, `tests/test_saarthi_projects.py`, `tests/test_saarthi_submission.py` |
+| Bearer authentication and token redaction in events, errors, store and diagnostics log | `tests/test_saarthi.py`, `tests/test_saarthi_diagnostics.py`, `tests/test_saarthi_critical_events.py` |
+| Project listing, creation, explicit-confirmation workspace activation | `tests/test_saarthi_projects.py` |
+| Confirmed task submission, fixed false permissions, duplicate protection, ambiguous POST reconciliation | `tests/test_saarthi_submission.py` |
+| Run polling, progress events, final `done` output, terminal stop | `tests/test_saarthi_monitoring.py` |
+| Approval and cancellation confirmations, single-use IDs, cancellation race | `tests/test_saarthi_ui.py`, `tests/test_saarthi_progress.py` |
+| Chat and voice delegation, status answers, no confirmation bypass | `tests/test_saarthi_delegation.py`, `tests/test_saarthi_progress.py`, `tests/test_saarthi_ui.py` |
+| Critical-event journal, duplicate delivery, overflow, restart re-delivery | `tests/test_saarthi_critical_events.py` |
+| Network interruption, recovery without duplicate submission | `tests/test_saarthi_network_recovery.py` |
+| Worker shutdown during idle, polling, timeout, retry, blocked socket, restart | `tests/test_saarthi_shutdown.py`, `tests/test_saarthi_shutdown_concurrency.py`, `tests/test_saarthi_shutdown_real_server.py` |
+| Saved history after restart, corrupted history ignored | `tests/test_saarthi_progress.py` |
+| Offscreen Qt page behavior, confirmation dialogs, notifications | `tests/test_saarthi_ui.py` |
+| Real loopback HTTPS mock host (throwaway OpenSSL certificate) for connection, projects, submission and polling | `tests/test_saarthi_projects.py`, `tests/test_saarthi_submission.py`, `tests/test_saarthi_monitoring.py` |
+
+### Not verified
+
+- **Live end-to-end development workflow against a real Saarthi Studio
+  instance.** This includes JARVIS authenticating to the running Host API,
+  submitting a harmless task to a disposable project, observing real progress,
+  approving or rejecting a real approval request, letting Saarthi create a test
+  file and run a test command, reading the real result, and cancelling a real
+  run.
+- **Blocker observed in Phase 6:** the local Saarthi Studio checkout has no
+  built application (`target/` is absent), the Host API port `127.0.0.1:8766`
+  is not listening, and no `SAARTHI_HOST_TOKEN`, TLS certificate, or private key
+  is configured. Starting it needs a Saarthi Studio build and its own TLS and
+  token setup, which is outside the JARVIS-only scope and was not done.
+- **Manual visual inspection of the running JARVIS desktop window.** UI
+  behavior is covered by offscreen Qt tests with fake workers.
+- **Voice microphone end-to-end.** Voice shares the text path through
+  `SaarthiPage.chat_guidance`; this is covered by tests with a fake speech
+  input, not by a microphone session.
+
+To perform the live check when a Saarthi Studio build is available:
+
+1. Start Saarthi Studio with `FREE_AI_STUDIO_HOST_API_ENABLED=true`, its TLS
+   certificate and key, and a host token; use a disposable project only.
+2. Set the JARVIS environment variables in the table above. Set
+   `SAARTHI_CA_CERT_PATH` if the certificate is self-signed.
+3. Start JARVIS, open the Saarthi page, and press Check connection.
+4. Load or create the disposable project and confirm activation.
+5. Type a harmless task and confirm submission.
+6. Watch progress. Decide any approval request explicitly.
+7. Check the real result and the created file in the disposable workspace.
+8. Test cancellation on a second run.
+9. Remove only the disposable project and its files.
+
+### Known limitations
+
+- `stop()` cannot interrupt a blocking socket read; it returns `False` until
+  the read finishes. See "Reliable worker shutdown".
+- Chat and voice answers are rule based. Unusual questions fall back to normal
+  chat.
+- Saved history holds monitoring metadata only: no step output and no full log.
+- Session notifications are kept in memory only.
+- JARVIS cannot enable writes, commands, MCP or automatic approval; these are
+  fixed `false` in the client.
+
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Settings shows Disabled | `SAARTHI_ENABLED=true`, then restart JARVIS |
+| Configuration error | URL must be `https://127.0.0.1:<port>` or `localhost`; token must be set; `SAARTHI_VERIFY_TLS` must be `true` |
+| Authentication failed | Token value from Saarthi Studio Host API setup |
+| TLS verification failed | Set `SAARTHI_CA_CERT_PATH` to the CA that signed the Saarthi certificate |
+| Server unavailable | Start Saarthi Studio, enable its Host API, check port `8766` |
+| No workspace open | Activate the project on the Saarthi page and confirm the dialog |
+| No progress shown | Check the Saarthi page connection summary and `memory/saarthi_diagnostics.log` |
+| Recovered duplicate notification | Acknowledgement is at least once; a crash can show one event twice |
+
+### Running the tests
+
+```powershell
+python -m compileall -q app tests
+python -m unittest tests.test_saarthi tests.test_saarthi_critical_events tests.test_saarthi_delegation tests.test_saarthi_diagnostics tests.test_saarthi_monitoring tests.test_saarthi_network_recovery tests.test_saarthi_progress tests.test_saarthi_projects tests.test_saarthi_shutdown tests.test_saarthi_shutdown_concurrency tests.test_saarthi_shutdown_real_server tests.test_saarthi_submission tests.test_saarthi_ui
+python -m unittest discover -s tests -t .
+```
+
+Tests use temporary stores and isolated diagnostics logs. They do not contact
+Saarthi Studio and do not modify `memory/` user data.
+
+### Final regression baseline (Phase 6)
+
+- `python -m compileall -q app tests`: exit code 0.
+- The 13 Saarthi test files: `Ran 308 tests ... OK`.
+- Full suite `python -m unittest discover -s tests -t .`: `Ran 1627 tests`,
+  2 failures, 12 errors, 2 skipped. All 14 problems are outside the Saarthi
+  integration and match the earlier baseline: 11 errors come from the missing
+  optional package `sounddevice`; `PreferenceTests.test_defaults`
+  (`'OpenCode' != 'studio'`), one window smoke test (`KeyError: 'studio'` in
+  the theme palette), and `HudVoiceTests.test_handsfree_needs_explicit_on`
+  (`False is not true`) are pre-existing default-theme and hands-free voice
+  assertions.
+
+### Roadmap status
+
+All planned phases (1, 2, 2.5, 2.6, 3.1–3.7, 4, 5, 6) are implemented on the
+JARVIS side. The live end-to-end workflow against a real Saarthi Studio
+instance remains outstanding, so the integration is not yet fully verified for
+production use.

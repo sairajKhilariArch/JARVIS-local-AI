@@ -217,7 +217,7 @@ python -m app.text_ui
 python -m app.voice_assistant
 ```
 
-# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 4)
+# 🔗 Saarthi Studio Integration (Phase 3.1 through Phase 6)
 
 JARVIS has an opt-in connection to the Saarthi Studio authenticated HTTPS Host
 API. It is **disabled by default**. Phase 3.1 checks `GET /api/host/v1/health`
@@ -252,9 +252,13 @@ after a restart, and refuses a second approval decision for the same request.
 JARVIS does **not** approve,
 reject, cancel, submit or activate automatically, enable writes/commands/MCP,
 auto-open or apply generated files, or provide Saarthi voice commands. Only
-important notifications and final results are voice-eligible. Full setup,
-verified API contract, UI sections, security behavior, worker events, and
-limitations are in [docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
+important notifications and final results are voice-eligible. Phase 6 is the
+final validation pass: it adds no feature, reruns all checks, and records what
+is verified. A live end-to-end run against a real Saarthi Studio instance is
+still outstanding, so the integration is not fully verified for production.
+Full setup, verified API contract, UI sections, security behavior, worker
+events, troubleshooting, and limitations are in
+[docs/SAARTHI_INTEGRATION.md](docs/SAARTHI_INTEGRATION.md).
 
 Set configuration through environment variables. Keep the bearer token out of
 configuration files, logs, screenshots, and source control:
