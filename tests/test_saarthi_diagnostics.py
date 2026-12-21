@@ -1,138 +1,146 @@
-"""Diagnostics independent of UI tests for Issue 4.
+"""Diagnostics tests: rotating log, redaction, failure safety, UI independence."""
 
-Tests verify that diagnostic information is logged independently of UI events.
-"""
-import queue
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from app.saarthi.store import RunMonitorStore
+from app.saarthi.worker import SaarthiConnectionWorker
 from tests.test_saarthi_monitoring import (
+    RUN_ID,
+    TEST_TOKEN,
+    FakeMonitorClient,
     MonitorWorkerTestCase,
     enabled_config,
-    SaarthiConnectionWorker,
-    queue as test_queue,
-    RUN_ID,
-    FakeMonitorClient,
     make_detail,
-    TEST_TOKEN,
+    queue as test_queue,
 )
-from app.saarthi.store import RunMonitorStore
+
+
+class ExplodingClient:
+    def __init__(self, message=None):
+        self.message = message or "Unexpected error for diagnostics test"
+
+    def check_connection(self):
+        raise ValueError(self.message)
+
+    def get_run(self, run_id):
+        return make_detail("running")
+
+    def close(self):
+        pass
 
 
 class DiagnosticsTests(MonitorWorkerTestCase):
-    """Test diagnostics independent of UI availability."""
+    def setUp(self):
+        super().setUp()
+        self.log_path = Path(self.temp.name) / "logs" / "saarthi_diagnostics.log"
 
-    def get_new_store(self):
-        store_path = Path(tempfile.mkdtemp()) / "saarthi_runs.json"
-        return RunMonitorStore(path=store_path)
-
-    def test_worker_logs_diagnostics_to_file(self):
-        """Worker logs diagnostic information to a file."""
-        store = self.get_new_store()
-
-        class ErrorClient:
-            def check_connection(self):
-                raise ValueError("Unexpected error for diagnostics test")
-
-            def get_run(self, run_id):
-                return make_detail("running")
-
-            def close(self):
-                pass
-
+    def make_worker(self, client=None, events=None, store=None):
         worker = SaarthiConnectionWorker(
-            enabled_config(), client=ErrorClient(), events=test_queue.Queue(),
-            run_store=store,
+            enabled_config(poll_interval=0.2),
+            client=client if client is not None else ExplodingClient(),
+            events=events if events is not None else test_queue.Queue(),
+            run_store=store if store is not None else self._fresh_store(),
+            diag_log_path=self.log_path,
         )
         self.addCleanup(lambda: worker.stop(timeout=3.0))
-        self.assertTrue(worker.start())
-        # Wait for the worker to process the error.
-        import time as time_mod
-        time_mod.sleep(0.3)
-        self.assertTrue(worker.stop(timeout=3.0))
+        return worker
 
-        # Verify the diagnostic log file exists.
-        from config.settings import PROJECT_ROOT
-        log_path = PROJECT_ROOT / "memory" / "saarthi_diagnostics.log"
-        # The log file may or may not exist depending on the environment,
-        # but the worker should not crash.
-        self.assertFalse(worker.running)
+    def wait_for_text(self, text, timeout=3.0):
+        deadline = time.monotonic() + timeout
+        content = ""
+        while time.monotonic() < deadline:
+            if self.log_path.exists():
+                content = self.log_path.read_text(encoding="utf-8")
+                if text in content:
+                    return content
+            time.sleep(0.05)
+        return content
+
+    def test_worker_writes_redacted_diagnostics(self):
+        worker = self.make_worker(
+            client=ExplodingClient(f"boom Bearer {TEST_TOKEN} in message")
+        )
+        self.assertTrue(worker.start())
+        content = self.wait_for_text("connection check raised")
+        self.assertIn("connection check raised ValueError", content)
+        self.assertTrue(worker.stop(timeout=3.0))
+        self.assertNotIn(TEST_TOKEN, self.log_path.read_text(encoding="utf-8"))
+
+    def test_rotating_handler_limits(self):
+        worker = self.make_worker()
+        handler = worker._diag_handler
+        self.assertIsNotNone(handler)
+        self.assertEqual(handler.maxBytes, 1_048_576)
+        self.assertEqual(handler.backupCount, 3)
+        self.assertEqual(Path(handler.baseFilename), self.log_path)
 
     def test_logging_failure_does_not_crash_worker(self):
-        """Logging failures do not crash the worker."""
-        store = self.get_new_store()
+        """A broken logger must not raise into the worker."""
+        worker = self.make_worker()
+        broken = mock.Mock()
+        broken.info.side_effect = RuntimeError("disk full")
+        worker._diag_log = broken
+        # Must not raise.
+        worker._log_diagnostic("message")
+        self.assertTrue(worker._diag_log is broken)
 
-        class ErrorClient:
-            def check_connection(self):
-                raise ValueError("Unexpected error")
-
-            def get_run(self, run_id):
-                return make_detail("running")
-
-            def close(self):
-                pass
-
-        worker = SaarthiConnectionWorker(
-            enabled_config(), client=ErrorClient(), events=test_queue.Queue(),
-            run_store=store,
-        )
-        self.addCleanup(lambda: worker.stop(timeout=3.0))
-        self.assertTrue(worker.start())
-        # Worker should not crash even if logging fails.
-        import time as time_mod
-        time_mod.sleep(0.3)
-        self.assertTrue(worker.stop(timeout=3.0))
-
-    def test_token_not_logged_in_diagnostics(self):
-        """Bearer token is never logged in diagnostic output."""
-        store = self.get_new_store()
-
-        class TokenErrorClient:
-            def check_connection(self):
-                raise ValueError(
-                    f"Error with token {TEST_TOKEN} in message"
-                )
-
-            def get_run(self, run_id):
-                return make_detail("running")
-
-            def close(self):
-                pass
-
-        worker = SaarthiConnectionWorker(
-            enabled_config(), client=TokenErrorClient(), events=test_queue.Queue(),
-            run_store=store,
-        )
-        self.addCleanup(lambda: worker.stop(timeout=3.0))
-        self.assertTrue(worker.start())
-        import time as time_mod
-        time_mod.sleep(0.3)
-        self.assertTrue(worker.stop(timeout=3.0))
-
-        # Check diagnostic log doesn't contain token.
-        from config.settings import PROJECT_ROOT
-        log_path = PROJECT_ROOT / "memory" / "saarthi_diagnostics.log"
-        if log_path.exists():
-            content = log_path.read_text(encoding="utf-8")
-            self.assertNotIn(TEST_TOKEN, content)
-
-    def test_diagnostics_work_without_ui_events(self):
-        """Diagnostics work even when no UI event queue is available."""
-        store = self.get_new_store()
-
-        # Use a very small queue to simulate UI unavailability.
-        worker = SaarthiConnectionWorker(
+        # And a log path that cannot be opened must not stop the worker.
+        blocker = Path(self.temp.name) / "not_a_file"
+        blocker.mkdir(parents=True, exist_ok=True)
+        bad = SaarthiConnectionWorker(
             enabled_config(),
-            client=FakeMonitorClient({RUN_ID: [make_detail("running")]}),
-            events=test_queue.Queue(maxsize=1),
-            run_store=store,
+            client=ExplodingClient(),
+            events=test_queue.Queue(),
+            run_store=self._fresh_store(),
+            diag_log_path=blocker,  # a directory, so the handler fails
         )
-        self.addCleanup(lambda: worker.stop(timeout=3.0))
+        self.addCleanup(lambda: bad.stop(timeout=3.0))
+        self.assertTrue(bad.start())
+        time.sleep(0.2)
+        self.assertTrue(bad.stop(timeout=3.0))
+
+    def test_logging_continues_without_ui_events(self):
+        """The log works when no UI consumes events."""
+        tiny = test_queue.Queue(maxsize=1)
+        worker = self.make_worker(
+            client=FakeMonitorClient({RUN_ID: [make_detail("running")]}),
+            events=tiny,
+        )
         self.assertTrue(worker.start())
-        # Worker should still function even with tiny queue.
+        content = self.wait_for_text("connection check reachable")
+        self.assertIn("connection check reachable", content)
         self.assertTrue(worker.stop(timeout=3.0))
+
+    def test_log_continues_after_ui_closes(self):
+        """Closing the UI (no more polls) does not stop the log."""
+        events = test_queue.Queue(maxsize=1)
+        worker = self.make_worker(
+            client=FakeMonitorClient({}), events=events
+        )
+        self.assertTrue(worker.start())
+        # The UI never polls; the queue fills and events are dropped.
+        content = self.wait_for_text("connection check reachable")
+        self.assertNotEqual(content, "")
+        self.assertTrue(worker.stop(timeout=3.0))
+        # A log written after the "UI closed" is still on disk.
+        content = self.log_path.read_text(encoding="utf-8")
+        self.assertIn("stop finished=True", content)
+
+    def test_stopping_one_worker_keeps_another_workers_log(self):
+        first = self.make_worker()
+        second = self.make_worker()
+        self.assertTrue(first.start())
+        self.assertTrue(second.start())
+        self.wait_for_text("connection check reachable", timeout=3.0)
+        self.assertTrue(first.stop(timeout=3.0))
+        second._log_diagnostic("second worker still logging")
+        content = self.wait_for_text("second worker still logging")
+        self.assertIn("second worker still logging", content)
+        self.assertTrue(second.stop(timeout=3.0))
 
 
 if __name__ == "__main__":

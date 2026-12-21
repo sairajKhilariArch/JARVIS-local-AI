@@ -865,35 +865,85 @@ Not implemented or not verified in Phase 3.6:
 
 ## Phase 3.7 remediation (reliability improvements)
 
+### Critical event delivery and recovery
+
+Event delivery and state recovery are two separate mechanisms.
+
+Delivery:
+
+- Event types are classified as critical or non-critical. Critical event
+  types are approval requests and results, cancellation requests and results,
+  submission results, run success, run failure, run cancellation, run
+  interruption, final output, monitoring errors, and worker errors. Progress
+  and status updates are not critical.
+- Every critical event gets an `event_id` (UUID hex) before it is delivered.
+- A critical event is written to a durable journal first, then put on the
+  bounded `critical_events` queue (`maxsize=64`) and on the normal `events`
+  queue (`maxsize=256`). Both copies have the same `event_id`.
+- The UI poll loop drains `critical_events` first, then `events`. It keeps a
+  bounded set of the 512 most recent `event_id` values and drops a duplicate.
+  So a user sees one notification even when the event is in both queues or
+  arrives again after recovery.
+- All queue puts are non-blocking. Non-critical events may be dropped when
+  the normal queue is full. A critical event makes room by dropping one
+  non-critical event first, and never drops another critical event to make
+  room for progress.
+
+Journal (`app/saarthi/event_log.py`, `memory/saarthi_critical_events.jsonl`):
+
+- Append-only JSON lines. Each record has `event_id`, `delivered: false` and
+  a timestamp. The UI acknowledges a record with `mark_delivered`, which
+  appends a small `ack` line.
+- Hard caps: 1 MiB and 512 records. The oldest records are evicted first and
+  counted. When eviction happens the file is compacted so disk and memory stay
+  inside the caps.
+- On start the worker re-delivers every unread record with its original
+  `event_id` and `recovered: true`. The UI deduplicates on the id, so a
+  recovered event is shown once, and the record is acknowledged normally.
+
+Recovery guarantees and limits:
+
+- Guarantee: a critical event that the worker emitted is not lost while the
+  UI is not reading, because it is on disk before delivery is attempted.
+- Guarantee: after a restart, an unacknowledged critical event is delivered
+  again.
+- Guarantee: the journal and both queues have fixed size limits.
+- Limit: the journal is not transactional. A process crash between the write
+  and the flush of one line loses at most that one line; `fsync` runs on each
+  append, so a completed append is durable.
+- Limit: a delivered event can be shown twice if the process crashes after the
+  UI showed it but before `mark_delivered` reached disk. Acknowledgement is at
+  least once, not exactly once.
+- Limit: if the critical queue is full, the oldest queued event is evicted from
+  the queue (it stays in the journal). The worker then emits
+  `saarthi_event_gap` with the drop count. The page marks the gap and refreshes
+  run state from the run store. That refresh is state recovery; it does not
+  replay the missing notification.
+
 ### Reliable worker shutdown
 
-- `stop()` now closes the HTTP client session before joining the worker
-  thread, so in-flight network requests are interrupted rather than waiting
-  for the full read timeout.
-- The worker loop checks `_stop.is_set()` after each operation, after each
-  poll, and after each connection check.
-- `_poll_run` checks `_stop.is_set()` before and after the `get_run` call.
-- `stop()` returns `False` if the thread is still alive after the timeout,
-  so callers are not told that shutdown completed when it did not.
-- Diagnostic logger handlers are closed on stop to avoid resource leaks.
-- Shutdown while idle, during polling, during network timeout, during
+- `stop()` sets the stop flag and wakes the worker before it closes the HTTP
+  client, so the worker starts no new request after shutdown begins.
+- The worker checks `_stop` after each operation, after each poll, and after
+  each connection check, and `_poll_run` checks it before and after
+  `get_run`.
+- `stop()` joins the thread with the caller's timeout and returns `False`
+  when the thread is still alive. It never claims a clean shutdown it did not
+  get. Repeated calls are safe and return the same answer.
+- Measured limitation: `stop()` cannot interrupt a request that is already
+  blocked. `requests.Session.close()` clears the connection pool, but a socket
+  that a worker thread is blocked on is checked out of that pool, so the
+  blocked `recv` continues until the read timeout, the server response, or a
+  TCP reset. `stop()` reports `False` in that window. This is verified with a
+  real HTTPS server whose handler blocks (`tests/test_saarthi_shutdown_real_server.py`).
+- Concurrency protection is the stop flag plus single-owner access: only the
+  caller's thread calls `close()`, the worker thread owns the client for the
+  whole request, and `join(timeout)` bounds the wait. Closing a shared session
+  is not treated as thread-safe by itself.
+- The critical journal is flushed and closed after the join.
+- Shutdown while idle, during polling, during a blocked request, during
   retry/backoff, repeated stop requests, and restart-after-shutdown are
-  covered by automated tests.
-
-### Critical event delivery reliability
-
-- Event types are classified as critical (approval requests, results,
-  cancellation results, final task results, terminal status changes) or
-  non-critical (progress events).
-- When the event queue is full, the `_emit` method prefers dropping
-  non-critical events to make room for critical events. Critical events are
-  never dropped to make room for non-critical events.
-- The drop strategy inspects the queue's internal buffer to find and remove
-  one non-critical event before adding a critical event.
-- Event delivery remains non-blocking for the UI thread (uses `put` with
-  `block=False`).
-- Memory usage remains bounded by the queue's `maxsize`.
-- Critical events are covered by automated queue-pressure tests.
+  covered by tests.
 
 ### Network interruption and recovery
 
@@ -908,12 +958,30 @@ Not implemented or not verified in Phase 3.6:
 
 ### Diagnostics independent of UI availability
 
-- A bounded, privacy-safe diagnostic logger writes to
-  `memory/saarthi_diagnostics.log` independently of the UI event system.
-- The logger never records bearer tokens, private keys, or sensitive task
-  content. Token values are redacted from all diagnostic messages.
-- Logging failures never crash the worker.
+- Each worker owns one `RotatingFileHandler` on
+  `memory/saarthi_diagnostics.log`: 1 MiB maximum, three backups, UTF-8.
+- The worker writes a line for every connection check result, every critical
+  event, every connection-check exception (class name only), and every stop.
+- Lines carry a short per-worker tag. Messages are cut to 500 characters and
+  the host token is replaced with `[REDACTED]` before writing.
+- The handler belongs to the worker, not to a shared logger, so stopping one
+  worker does not close another worker's log.
+- The file handler has no dependency on the UI. It keeps writing when the UI
+  queue is full, when nothing polls it, and after the UI closes.
+- A logging failure is caught and never reaches the worker loop.
 - User-facing messages remain simple and safe.
+
+### Test results (Phase 3.7 final)
+
+Commands and results are listed in the Phase 3.7 report. Summary:
+
+- Each of the 11 Saarthi test files passes on its own: 250 tests in total.
+- The 11 files together pass: `Ran 250 tests ... OK`.
+- Full project suite: `Ran 1569 tests`, 2 failures and 12 errors, all outside
+  the Saarthi integration. They reproduce on a clean checkout of the previous
+  commit: 12 module import errors for the missing optional package
+  `sounddevice`, one `Preferences` default-theme assertion, and one hands-free
+  voice assertion.
 
 ## Remaining work (not part of Phase 3.6)
 

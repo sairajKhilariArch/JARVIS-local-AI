@@ -80,6 +80,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.saarthi.event_log import EventDeduplicator
 from app.ui import qt_theme, qt_render
 from app.ui.design_system import (
     NAV_ICONS, Button, Card, IconButton, SegmentedControl, Switch,
@@ -3790,6 +3791,8 @@ class QtJarvisWindow(QMainWindow):
             )
 
     def _handle_event(self, event):
+        if self._is_duplicate_event(event):
+            return
         if getattr(self, "hud", None) is not None:
             try:
                 self.hud.on_main_event(event)
@@ -4162,6 +4165,30 @@ class QtJarvisWindow(QMainWindow):
                 else self.colors["muted"],
             )
             self._update_voice_controls()
+
+    def _is_duplicate_event(self, event):
+        """True when this event id was already handled in this session.
+
+        A recovered critical event keeps its original id, so the UI drops it
+        instead of showing the same notification twice. Accepting the event
+        also tells the worker's journal that delivery is complete.
+        """
+
+        event_id = event.get("event_id") if isinstance(event, dict) else None
+        if not isinstance(event_id, str) or not event_id:
+            return False
+        seen = getattr(self, "_seen_event_ids", None)
+        if seen is None:
+            seen = self._seen_event_ids = EventDeduplicator()
+        if seen.is_duplicate(event_id):
+            return True
+        saarthi = getattr(getattr(self, "service", None), "saarthi", None)
+        if saarthi is not None:
+            try:
+                saarthi.acknowledge_event(event_id)
+            except Exception:
+                pass
+        return False
 
     def _handle_saarthi_event(self, event):
         """Route one background Saarthi event to the page and chat."""

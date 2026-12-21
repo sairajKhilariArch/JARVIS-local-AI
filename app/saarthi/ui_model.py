@@ -248,6 +248,18 @@ class SaarthiUiModel:
             return out
         kind = event.get("type")
 
+        if kind == "saarthi_event_gap":
+            # Event delivery was incomplete. State recovery is separate from
+            # delivery: the page refreshes run state from the run store, which
+            # the worker keeps up to date. Nothing is guessed from the gap.
+            self.gap_detected = getattr(self, "gap_detected", 0) + 1
+            self.task_message = (
+                "Some Saarthi notifications were not delivered. "
+                "Run state was refreshed from Saarthi."
+            )
+            out["changed"] = True
+            return out
+
         if kind == "saarthi_status":
             self._handle_status(event, out)
         elif kind == "saarthi_projects":

@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.saarthi.store import RunMonitorStore  # noqa: E402
+
 from app.saarthi import (
     EVENT_SUBMISSION_CANCELLED,
     EVENT_SUBMISSION_CONFIRMATION,
@@ -1239,11 +1241,19 @@ class FakeSubmissionClient:
 
 
 class WorkerSubmissionTests(unittest.TestCase):
+    def setUp(self):
+        # Isolated store and journal: tests must not read or write the user's
+        # real runtime records in memory/.
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store_path = Path(self.temp.name) / "saarthi_runs.json"
+
     def start_worker(self, client, poll_interval=1.0):
         worker = SaarthiConnectionWorker(
             enabled_config(poll_interval=poll_interval),
             events=queue.Queue(),
             client=client,
+            run_store=RunMonitorStore(path=self.store_path),
         )
         self.addCleanup(lambda: worker.stop(timeout=2.0))
         self.assertTrue(worker.start())

@@ -14,6 +14,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+from app.saarthi.event_log import EventDeduplicator
 from app.ui import theme
 from app.ui.prefs import VOICE_MODES, Preferences
 from app.ui.render import MarkdownRenderer
@@ -80,6 +81,8 @@ class JarvisWindow:
             service if service is not None
             else DesktopService(events=self.events)
         )
+        if getattr(self.service, "critical_events", None) is not None:
+            self.critical_events = self.service.critical_events
         self.voice = (
             voice if voice is not None
             else VoiceService(events=self.events)
@@ -1558,7 +1561,28 @@ class JarvisWindow:
 
         self.root.after(80, self._poll)
 
+    def _is_duplicate_event(self, event):
+        """True when this event id was already handled in this session."""
+
+        event_id = event.get("event_id") if isinstance(event, dict) else None
+        if not isinstance(event_id, str) or not event_id:
+            return False
+        seen = getattr(self, "_seen_event_ids", None)
+        if seen is None:
+            seen = self._seen_event_ids = EventDeduplicator()
+        if seen.is_duplicate(event_id):
+            return True
+        saarthi = getattr(getattr(self, "service", None), "saarthi", None)
+        if saarthi is not None:
+            try:
+                saarthi.acknowledge_event(event_id)
+            except Exception:
+                pass
+        return False
+
     def _handle_event(self, event):
+        if self._is_duplicate_event(event):
+            return
         kind = event.get("type")
 
         if kind == "reply":

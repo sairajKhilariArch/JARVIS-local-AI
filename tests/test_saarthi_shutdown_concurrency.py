@@ -76,11 +76,11 @@ class ShutdownConcurrencyTests(MonitorWorkerTestCase):
                 self.close()
 
         client = BlockingClient()
-        store = None  # Not needed for this test since we don't start monitoring
         worker = SaarthiConnectionWorker(
             enabled_config(),
             client=client,
             events=test_queue.Queue(),
+            run_store=self._fresh_store(),
         )
         self.addCleanup(lambda: worker.stop(timeout=3.0))
         self.assertTrue(worker.start())
@@ -145,7 +145,9 @@ class ShutdownConcurrencyTests(MonitorWorkerTestCase):
                 # Calling close multiple times is safe.
 
         client = SafeCloseClient()
-        worker = SaarthiConnectionWorker(enabled_config(), client=client)
+        worker = SaarthiConnectionWorker(
+            enabled_config(), client=client, run_store=self._fresh_store()
+        )
         self.addCleanup(lambda: worker.stop(timeout=3.0))
         self.assertTrue(worker.start())
         # Call stop twice.

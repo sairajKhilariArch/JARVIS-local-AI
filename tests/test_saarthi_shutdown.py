@@ -81,7 +81,11 @@ class ShutdownTests(MonitorWorkerTestCase):
             host_id = "00000000-0000-4000-8000-000000000000"
             product = "Saarthi Studio"
 
-        worker = SaarthiConnectionWorker(enabled_config(), client=TimeoutClient())
+        worker = SaarthiConnectionWorker(
+            enabled_config(),
+            client=TimeoutClient(),
+            run_store=self._fresh_store(),
+        )
         self.addCleanup(lambda: worker.stop(timeout=3.0))
         self.assertTrue(worker.start())
         # Shutdown should complete without hanging.
@@ -111,7 +115,9 @@ class ShutdownTests(MonitorWorkerTestCase):
             product = "Saarthi Studio"
 
         worker = SaarthiConnectionWorker(
-            enabled_config(), client=RetryClient()
+            enabled_config(),
+            client=RetryClient(),
+            run_store=self._fresh_store(),
         )
         self.addCleanup(lambda: worker.stop(timeout=3.0))
         self.assertTrue(worker.start())

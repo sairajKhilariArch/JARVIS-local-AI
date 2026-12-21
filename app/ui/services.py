@@ -94,6 +94,9 @@ class DesktopService:
         )
         self.store = store if store is not None else ConversationStore()
         self.events = events if events is not None else queue.Queue()
+        # Critical Saarthi events use their own bounded channel. An event is
+        # put on exactly one channel, so a UI poll loop cannot see it twice.
+        self.critical_events = queue.Queue(maxsize=64)
 
         self._lock = threading.RLock()
         self._busy = False
@@ -556,8 +559,6 @@ class DesktopService:
         if not config.enabled:
             return
 
-        if not hasattr(self, "critical_events"):
-            self.critical_events = queue.Queue(maxsize=64)
         self.saarthi = SaarthiConnectionWorker(
             config, events=self.events, critical_events=self.critical_events
         )

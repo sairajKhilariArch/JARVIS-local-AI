@@ -52,6 +52,7 @@ from app.saarthi import (
     SaarthiTimeoutError,
     redact_token,
 )
+from app.saarthi.store import RunMonitorStore
 from app.ui.services import DesktopService
 from app.ui.store import ConversationStore
 
@@ -858,6 +859,17 @@ class ClientTests(unittest.TestCase):
 
 
 class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        # Every worker gets its own run store. The default store path holds
+        # real runtime records, and a leftover "watching" record would make
+        # the worker auto-start a monitor in these tests.
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store_path = Path(self.temp.name) / "saarthi_runs.json"
+
+    def fresh_store(self):
+        return RunMonitorStore(path=self.store_path)
+
     def enabled_config(self, poll_interval=1.0):
         return SaarthiConfig(
             enabled=True,
@@ -869,7 +881,10 @@ class WorkerTests(unittest.TestCase):
     def test_start_is_non_blocking_and_event_is_emitted(self):
         client = FakeWorkerClient(delay=0.25)
         worker = SaarthiConnectionWorker(
-            self.enabled_config(), events=queue.Queue(), client=client
+            self.enabled_config(),
+            events=queue.Queue(),
+            client=client,
+            run_store=self.fresh_store(),
         )
         started = time.monotonic()
         self.assertTrue(worker.start())
@@ -888,7 +903,10 @@ class WorkerTests(unittest.TestCase):
         release = threading.Event()
         client = FakeWorkerClient(started=started, release=release)
         worker = SaarthiConnectionWorker(
-            self.enabled_config(), events=queue.Queue(), client=client
+            self.enabled_config(),
+            events=queue.Queue(),
+            client=client,
+            run_store=self.fresh_store(),
         )
         self.assertTrue(worker.start())
         self.assertFalse(worker.start())
@@ -905,7 +923,10 @@ class WorkerTests(unittest.TestCase):
         started = threading.Event()
         client = FakeWorkerClient(started=started, release=release)
         worker = SaarthiConnectionWorker(
-            self.enabled_config(), events=queue.Queue(), client=client
+            self.enabled_config(),
+            events=queue.Queue(),
+            client=client,
+            run_store=self.fresh_store(),
         )
         self.assertTrue(worker.start())
         self.assertTrue(started.wait(timeout=2.0))
@@ -927,7 +948,10 @@ class WorkerTests(unittest.TestCase):
                 pass
 
         worker = SaarthiConnectionWorker(
-            self.enabled_config(), events=queue.Queue(), client=ExplodingClient()
+            self.enabled_config(),
+            events=queue.Queue(),
+            client=ExplodingClient(),
+            run_store=self.fresh_store(),
         )
         self.assertTrue(worker.start())
         event = worker.events.get(timeout=2.0)
@@ -949,6 +973,7 @@ class WorkerTests(unittest.TestCase):
             self.enabled_config(poll_interval=1.0),
             events=queue.Queue(),
             client=client,
+            run_store=self.fresh_store(),
         )
         fired = []
         self.assertTrue(worker.start())
@@ -990,7 +1015,10 @@ class WorkerTests(unittest.TestCase):
             root = Path(temp)
             events = queue.Queue()
             worker = SaarthiConnectionWorker(
-                self.enabled_config(), events=events, client=OfflineClient()
+                self.enabled_config(),
+                events=events,
+                client=OfflineClient(),
+                run_store=self.fresh_store(),
             )
             store = ConversationStore(path=root / "conversations.json")
             assistant = FakeAssistant()

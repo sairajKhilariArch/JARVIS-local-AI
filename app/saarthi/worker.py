@@ -5,10 +5,14 @@ modules and never touches widgets. Results are posted as safe dictionaries to
 the shared event queue consumed by the UI poll loop.
 """
 
+import logging
+import logging.handlers
 import queue
 import threading
 import time
+import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional
 
 from app.saarthi.client import (
@@ -30,6 +34,7 @@ from app.saarthi.client import (
     validate_run_id,
 )
 from app.saarthi.config import SaarthiConfig
+from app.saarthi.event_log import CriticalEventLog
 from app.saarthi.store import RunMonitorStore
 
 
@@ -43,14 +48,6 @@ EVENT_ERROR = "saarthi_error"
 EVENT_SUBMISSION_CONFIRMATION = "saarthi_submission_confirmation_required"
 EVENT_SUBMISSION_STARTED = "saarthi_submission_started"
 EVENT_SUBMISSION_SUCCEEDED = "saarthi_submission_succeeded"
-CRITICAL_EVENT_TYPES = frozenset({
-    EVENT_ACTIVATION_CONFIRMATION,
-    EVENT_ACTIVATION_CANCELLED,
-    EVENT_ACTIVATION,
-    EVENT_SUBMISSION_SUCCEEDED,
-    EVENT_SUBMISSION_STARTED,
-    EVENT_ERROR,
-})
 EVENT_SUBMISSION_FAILED = "saarthi_submission_failed"
 EVENT_SUBMISSION_UNKNOWN = "saarthi_submission_outcome_unknown"
 EVENT_SUBMISSION_CANCELLED = "saarthi_submission_cancelled"
@@ -65,11 +62,43 @@ EVENT_RUN_INTERRUPTED = "saarthi_run_interrupted"
 EVENT_RUN_FINAL_OUTPUT = "saarthi_run_final_output"
 EVENT_RUN_MONITORING_ERROR = "saarthi_run_monitoring_error"
 EVENT_RUN_MONITORING_STOPPED = "saarthi_run_monitoring_stopped"
+EVENT_EVENT_GAP = "saarthi_event_gap"
 EVENT_APPROVAL_CONFIRMATION = "saarthi_approval_confirmation_required"
 EVENT_APPROVAL_RESULT = "saarthi_approval_result"
 EVENT_CANCELLATION_CONFIRMATION = "saarthi_cancellation_confirmation_required"
 EVENT_CANCELLATION_RESULT = "saarthi_cancellation_result"
 EVENT_CANCELLATION_RACE = "saarthi_cancellation_race"
+
+# Critical events are journalled and delivered on their own bounded channel.
+# They cover user decisions, task results and failures: the events a user
+# must not miss. Progress and status updates are not in this set.
+CRITICAL_EVENT_TYPES = frozenset(
+    {
+        EVENT_ACTIVATION_CONFIRMATION,
+        EVENT_ACTIVATION_CANCELLED,
+        EVENT_ACTIVATION,
+        EVENT_SUBMISSION_CONFIRMATION,
+        EVENT_SUBMISSION_STARTED,
+        EVENT_SUBMISSION_SUCCEEDED,
+        EVENT_SUBMISSION_FAILED,
+        EVENT_SUBMISSION_UNKNOWN,
+        EVENT_SUBMISSION_CANCELLED,
+        EVENT_ERROR,
+        EVENT_RUN_APPROVAL_REQUIRED,
+        EVENT_RUN_SUCCEEDED,
+        EVENT_RUN_FAILED,
+        EVENT_RUN_CANCELLED,
+        EVENT_RUN_INTERRUPTED,
+        EVENT_RUN_FINAL_OUTPUT,
+        EVENT_RUN_MONITORING_ERROR,
+        EVENT_RUN_MONITORING_STOPPED,
+        EVENT_APPROVAL_CONFIRMATION,
+        EVENT_APPROVAL_RESULT,
+        EVENT_CANCELLATION_CONFIRMATION,
+        EVENT_CANCELLATION_RESULT,
+        EVENT_CANCELLATION_RACE,
+    }
+)
 
 TERMINAL_RUN_STATUSES = frozenset(
     {"succeeded", "failed", "cancelled", "interrupted"}
@@ -113,6 +142,8 @@ class SaarthiConnectionWorker:
         client: Optional[SaarthiClient] = None,
         event_type: str = EVENT_STATUS,
         run_store=None,
+        critical_log=None,
+        diag_log_path=None,
     ):
         if not isinstance(config, SaarthiConfig):
             raise TypeError("A SaarthiConfig instance is required.")
@@ -126,6 +157,22 @@ class SaarthiConnectionWorker:
         self.event_type = event_type
         self.client = client if client is not None else SaarthiClient(config)
         self.run_store = run_store if run_store is not None else RunMonitorStore()
+        # Durable journal for critical events. It lives next to the run store,
+        # so an isolated store path in a test gives an isolated journal too.
+        if critical_log is not None:
+            self.critical_log = critical_log
+        else:
+            try:
+                self.critical_log = CriticalEventLog(
+                    Path(self.run_store.path).with_name(
+                        "saarthi_critical_events.jsonl"
+                    )
+                )
+            except Exception:
+                self.critical_log = None
+        self._critical_gap = 0
+        self._critical_gap_reported = 0
+        self._recovered_events = 0
         self._monitors = {}
         self._recovery_loaded = False
         self._lock = threading.Lock()
@@ -144,14 +191,25 @@ class SaarthiConnectionWorker:
         self._pending_approvals = {}
         self._pending_cancellations = {}
         self._diag_log = None
+        self._diag_handler = None
+        self._diag_tag = uuid.uuid4().hex[:8]
+        self.diag_log_path = diag_log_path
         self._init_diag_logger()
 
     def _init_diag_logger(self):
+        """Attach this worker's own rotating file handler.
+
+        The handler is private to the worker, so stopping one worker never
+        closes another worker's log, and the file keeps working when the UI
+        has closed. Rotation: 1 MiB maximum, three backups.
+        """
         try:
-            from config.settings import PROJECT_ROOT
-            log_dir = PROJECT_ROOT / "memory"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            log_path = log_dir / "saarthi_diagnostics.log"
+            if self.diag_log_path is not None:
+                log_path = Path(self.diag_log_path)
+            else:
+                from config.settings import PROJECT_ROOT
+                log_path = Path(PROJECT_ROOT) / "memory" / "saarthi_diagnostics.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
             handler = logging.handlers.RotatingFileHandler(
                 str(log_path),
                 maxBytes=1_048_576,
@@ -161,28 +219,29 @@ class SaarthiConnectionWorker:
             handler.setFormatter(
                 logging.Formatter("%(asctime)s %(levelname)s %(message)s")
             )
-            logger = logging.getLogger("jarvis.saarthi.diag")
+            logger = logging.getLogger(
+                f"jarvis.saarthi.diag.{uuid.uuid4().hex}"
+            )
             logger.setLevel(logging.INFO)
-            if not any(
-                isinstance(h, logging.handlers.RotatingFileHandler)
-                and getattr(h, "baseFilename", None) == str(log_path)
-                for h in logger.handlers
-            ):
-                logger.addHandler(handler)
-            else:
-                handler.close()
+            logger.propagate = False
+            logger.addHandler(handler)
             self._diag_log = logger
+            self._diag_handler = handler
+            self._diag_path = log_path
         except Exception:
             self._diag_log = None
+            self._diag_handler = None
 
     def _log_diagnostic(self, message: str):
+        """Write one short, redacted line. Never raises."""
         try:
-            if self._diag_log is not None:
-                # Redact token and sensitive data.
-                redacted = message
-                if self.config.host_token:
-                    redacted = redacted.replace(self.config.host_token, "[REDACTED]")
-                self._diag_log.info(redacted)
+            logger = self._diag_log
+            if logger is None:
+                return
+            redacted = redact_token(str(message or ""), self.config.host_token)
+            if self.config.host_token:
+                redacted = redacted.replace(self.config.host_token, "[REDACTED]")
+            logger.info("[%s] %s", self._diag_tag, redacted[:500])
         except Exception:
             pass
 
@@ -403,18 +462,27 @@ class SaarthiConnectionWorker:
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, float(timeout)))
         stopped = thread is None or not thread.is_alive()
+        self._log_diagnostic(f"stop finished={stopped}")
         with self._lock:
             if stopped:
                 self._running = False
                 self._checking = False
                 self._thread = None
-        # Clean up diagnostic logger.
+        # Flush the critical-event journal, then clean up.
         try:
-            if self._diag_log is not None:
-                for handler in self._diag_log.handlers[:]:
-                    handler.close()
-                    self._diag_log.removeHandler(handler)
-                self._diag_log = None
+            if self.critical_log is not None:
+                self.critical_log.flush(timeout=max(0.0, float(timeout)))
+                self.critical_log.close()
+        except Exception:
+            pass
+        # Clean up this worker's own diagnostic handler only. Other workers
+        # keep their handlers, and the log file stays usable without a UI.
+        try:
+            if self._diag_log is not None and self._diag_handler is not None:
+                self._diag_log.removeHandler(self._diag_handler)
+                self._diag_handler.close()
+            self._diag_handler = None
+            self._diag_log = None
         except Exception:
             pass
         return stopped
@@ -441,6 +509,9 @@ class SaarthiConnectionWorker:
         try:
             status = self.client.check_connection()
         except Exception as error:
+            self._log_diagnostic(
+                f"connection check raised {type(error).__name__}"
+            )
             status = self._safe_error_status(error)
         if not isinstance(status, ConnectionStatus):
             status = ConnectionStatus(
@@ -449,61 +520,149 @@ class SaarthiConnectionWorker:
             )
         return status
 
+    @staticmethod
+    def _put_event(target, payload) -> bool:
+        try:
+            target.put(payload, block=False)
+            return True
+        except queue.Full:
+            return False
+        except Exception:
+            return False
+
     def _emit(self, event: dict):
+        """Deliver one event to exactly one queue.
+
+        A critical event is written to the durable journal first, then put on
+        the critical channel only. A non-critical event goes to the normal
+        channel only. Both UI poll loops drain both channels, so an event is
+        never delivered twice.
+        """
         # Do not emit after shutdown.
         if self._stop.is_set():
             return
         payload = _redact_value(event, self.config.host_token)
-        is_critical = self._is_critical_event(event)
-
-        # Critical events are always stored in the separate critical_events
-        # channel. This channel is bounded but critical events are never
-        # dropped to make room for non-critical events. If this channel is
-        # full, the oldest critical event is dropped (documented limitation).
-        if is_critical:
-            try:
-                self.critical_events.put(payload, block=False)
-            except queue.Full:
+        if not self._is_critical_event(payload):
+            if not self._put_event(self.events, payload):
+                # Non-critical events may be dropped when the queue is full.
                 try:
-                    self.critical_events.get_nowait()
+                    self.events.get_nowait()
                 except queue.Empty:
                     pass
+                self._put_event(self.events, payload)
+            return
+
+        payload = dict(payload)
+        payload.setdefault("event_id", uuid.uuid4().hex)
+        self._journal_event(payload)
+        self._log_diagnostic(
+            f"critical event {payload.get('type')} id={payload['event_id']}"
+        )
+
+        # Channel 1: the bounded critical queue, drained first by the UI.
+        if not self._put_event(self.critical_events, payload):
+            # Full: drop its oldest item, keep the event in the journal, and
+            # tell the UI that it must reconcile its state with the run store.
+            try:
+                self.critical_events.get_nowait()
+                self._critical_gap += 1
+            except queue.Empty:
+                pass
+            if not self._put_event(self.critical_events, payload):
+                self._critical_gap += 1
+            self._report_gap()
+
+        # Channel 2: the normal queue, so a consumer that reads only that
+        # queue still sees the event. Both copies carry the same event_id,
+        # and the UI drops the second copy on that id, so a user sees one
+        # notification.
+        if not self._put_event(self.events, payload):
+            improved = False
+            while not improved:
                 try:
-                    self.critical_events.put(payload, block=False)
-                except queue.Full:
-                    pass
+                    stale = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                if self._is_critical_event(stale):
+                    # Put the critical event back and stop looking.
+                    self._put_event(self.events, stale)
+                    break
+                improved = self._put_event(self.events, payload)
+            if not improved:
+                self._critical_gap += 1
+                self._report_gap()
 
-        # All events go to the main events queue. Non-critical events may be
-        # dropped when the queue is full. Critical events try to make room by
-        # dropping a non-critical event first (using safe queue operations).
+    def _journal_event(self, payload):
+        if self.critical_log is None:
+            return
         try:
-            self.events.put(payload, block=False)
-            return
-        except queue.Full:
-            pass
+            before = self.critical_log.dropped_records()
+            self.critical_log.append(payload)
+            after = self.critical_log.dropped_records()
+            if after > before:
+                self._critical_gap += after - before
+                self._report_gap()
         except Exception:
-            return
+            pass
 
-        if is_critical:
-            # Critical event: try to drop one non-critical event.
-            try:
-                self.events.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.events.put(payload, block=False)
-            except queue.Full:
-                pass
-        else:
-            # Non-critical event: drop oldest to make room.
-            try:
-                self.events.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.events.put(payload, block=False)
-            except queue.Full:
-                pass
+    def _report_gap(self):
+        """Tell the UI that delivery was incomplete, so it must reconcile."""
+        if self._critical_gap <= self._critical_gap_reported:
+            return
+        gap = self._critical_gap - self._critical_gap_reported
+        self._critical_gap_reported = self._critical_gap
+        self._put_event(
+            self.events,
+            {
+                "type": EVENT_EVENT_GAP,
+                "ok": True,
+                "dropped_events": gap,
+                "reconcile": True,
+                "message": (
+                    "Some Saarthi notifications could not be delivered. "
+                    "Refreshing run state from Saarthi."
+                ),
+            },
+        )
+
+    def acknowledge_event(self, event_id) -> bool:
+        """Mark one critical event as shown by the UI. Stops re-delivery."""
+        if self.critical_log is None or not isinstance(event_id, str):
+            return False
+        try:
+            return bool(self.critical_log.mark_delivered(event_id))
+        except Exception:
+            return False
+
+    def event_gap(self) -> int:
+        with self._lock:
+            return self._critical_gap
+
+    def pending_critical_events(self):
+        if self.critical_log is None:
+            return []
+        try:
+            return self.critical_log.pending()
+        except Exception:
+            return []
+
+    def _redeliver_critical_events(self):
+        """Re-deliver journal records the UI never acknowledged.
+
+        The same ``event_id`` is reused, so the UI can drop an event it has
+        already shown. Delivery stops at the queue cap; the rest stay in the
+        journal for the next start.
+        """
+        for record in self.pending_critical_events():
+            if self._stop.is_set():
+                return
+            if record.get("type") not in CRITICAL_EVENT_TYPES:
+                continue
+            record = dict(record)
+            record["recovered"] = True
+            if not self._put_event(self.critical_events, record):
+                return
+            self._recovered_events += 1
 
     def _is_critical_event(self, event) -> bool:
         return (
@@ -1921,6 +2080,7 @@ class SaarthiConnectionWorker:
         next_check = time.monotonic()
         try:
             self._recover_monitors()
+            self._redeliver_critical_events()
             while not self._stop.is_set():
                 self._wake.clear()
                 item = self._pop_operation()
@@ -1950,6 +2110,14 @@ class SaarthiConnectionWorker:
                     next_check = time.monotonic() + interval
                     if self._stop.is_set():
                         break
+                    self._log_diagnostic(
+                        "connection check reachable=%s authenticated=%s error=%s"
+                        % (
+                            bool(status.reachable),
+                            bool(status.authenticated),
+                            status.error_category or "none",
+                        )
+                    )
                     status_dict = status.to_dict()
                     safe_dict = _redact_value(status_dict, self.config.host_token)
                     with self._lock:
