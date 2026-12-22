@@ -1409,6 +1409,9 @@ class QtJarvisWindow(QMainWindow):
         self._terminal_procs = []
         self._context_tabs = {}
         self._run_started = None
+        self._body_syncing = False
+        self._code_bottom_syncing = False
+        self._code_bottom_last_panel = "Terminal"
         # The last plan from the assistant, shown in the Task tab.
         self._plan_state = {}
         self._last_metrics = {}
@@ -1528,7 +1531,11 @@ class QtJarvisWindow(QMainWindow):
         body = QSplitter(Qt.Horizontal)
         body.setObjectName("studioBody")
         body.setChildrenCollapsible(False)
+        body.setHandleWidth(6)
+        body.setOpaqueResize(True)
+        body.splitterMoved.connect(self._on_body_splitter_moved)
         root.addWidget(body, 1)
+        self._body_splitter = body
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
@@ -1538,6 +1545,10 @@ class QtJarvisWindow(QMainWindow):
 
         self.center = QFrame()
         self.center.setObjectName("center")
+        # Let the center pane shrink between the side panels. Its pages contain
+        # wide input rows whose minimum width must not block splitter dragging.
+        self.center.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.center.setMinimumWidth(360)
         body.addWidget(self.center)
 
         self.activity_panel = QFrame()
@@ -1551,8 +1562,7 @@ class QtJarvisWindow(QMainWindow):
         body.setStretchFactor(2, 0)
         right_width = int(self.prefs.get("right_panel_width", 256) or 256)
         right_width = max(220, min(300, right_width))
-        body.setSizes([240, 760, right_width])
-        self._body_splitter = body
+        self._set_body_splitter_sizes([240, 760, right_width])
 
         self._right_panel_visible = bool(self.prefs.get("right_panel", True))
 
@@ -4773,7 +4783,7 @@ class QtJarvisWindow(QMainWindow):
             sizes = splitter.sizes()
             if len(sizes) >= 1:
                 sizes[0] = width
-                splitter.setSizes(sizes)
+                self._set_body_splitter_sizes(sizes)
 
         self._move_spine_for_sidebar(collapsed)
         QTimer.singleShot(0, self._place_spine_on_rail)
@@ -5018,7 +5028,37 @@ class QtJarvisWindow(QMainWindow):
         sizes = splitter.sizes()
         if len(sizes) >= 3:
             sizes[2] = width
-            splitter.setSizes(sizes)
+            self._set_body_splitter_sizes(sizes)
+
+    def _set_body_splitter_sizes(self, sizes):
+        """Set the studio splitter sizes without saving them as a drag."""
+        splitter = getattr(self, "_body_splitter", None)
+        if splitter is None:
+            return
+        self._body_syncing = True
+        try:
+            splitter.setSizes(list(sizes))
+        finally:
+            self._body_syncing = False
+
+    def _on_body_splitter_moved(self, _pos, index):
+        if getattr(self, "_body_syncing", False):
+            return
+        splitter = getattr(self, "_body_splitter", None)
+        if splitter is None:
+            return
+        sizes = splitter.sizes()
+        if index == 1 and len(sizes) >= 2 and not getattr(
+            self, "_sidebar_collapsed", False
+        ):
+            width = max(200, min(260, int(sizes[0])))
+            self.prefs.set("sidebar_width", width)
+        elif index == 2 and len(sizes) >= 3:
+            panel = getattr(self, "activity_panel", None)
+            if panel is None or not panel.isVisible():
+                return
+            width = max(220, min(300, int(sizes[2])))
+            self.prefs.set("right_panel_width", width)
 
     def set_theme(self, name):
         if name not in qt_theme.PALETTES:
@@ -5334,7 +5374,7 @@ class QtJarvisWindow(QMainWindow):
         central = self.centralWidget()
         central.layout().addWidget(bar)
 
-        self.terminal_line.connect(lambda view, text: view.appendPlainText(text) if view else None)
+        self.terminal_line.connect(self._append_terminal_text)
         self._metrics_timer = QTimer(self)
         self.metrics_ready.connect(self._update_metrics_label)
         self._metrics_timer.timeout.connect(self._refresh_metrics)
@@ -5661,6 +5701,9 @@ class QtJarvisWindow(QMainWindow):
     # Studio: Code Studio (real files, real terminal, real git)
     # ==================================================================
 
+    CODE_BOTTOM_MIN_HEIGHT = 140
+    CODE_BOTTOM_MAX_HEIGHT = 360
+
     TEXT_EXTENSIONS = {
         ".py", ".txt", ".md", ".json", ".csv", ".html", ".css", ".js",
         ".ts", ".tsx", ".jsx", ".xml", ".yaml", ".yml", ".toml", ".ini",
@@ -5756,6 +5799,8 @@ class QtJarvisWindow(QMainWindow):
         self.code_splitter = QSplitter(Qt.Horizontal)
         self.code_splitter.setObjectName("codeSplitter")
         self.code_splitter.setChildrenCollapsible(False)
+        self.code_splitter.setHandleWidth(6)
+        self.code_splitter.setOpaqueResize(True)
         root.addWidget(self.code_splitter, 1)
         # The one file tree lives in the left bar (Code workspace). It is
         # created here because the editor needs it, then added to the
@@ -5776,7 +5821,12 @@ class QtJarvisWindow(QMainWindow):
             self._code_tree_holder_layout.addWidget(self.file_tree)
 
         right = QWidget()
-        right_layout = QVBoxLayout(right)
+        outer_right_layout = QVBoxLayout(right)
+        outer_right_layout.setContentsMargins(0, 0, 0, 0)
+        outer_right_layout.setSpacing(6)
+        editor_pane = QWidget()
+        self.code_editor_pane = editor_pane
+        right_layout = QVBoxLayout(editor_pane)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(6)
 
@@ -5874,7 +5924,7 @@ class QtJarvisWindow(QMainWindow):
 
         self.terminal_tabs = QTabWidget()
         self.terminal_tabs.setObjectName("terminalTabs")
-        self.terminal_tabs.setMinimumHeight(90)
+        self.terminal_tabs.setMinimumHeight(50)
         self.terminal_tabs.setTabsClosable(True)
         self.terminal_tabs.tabCloseRequested.connect(self._terminal_close_tab)
         _term_box_layout.addWidget(self.terminal_tabs, 2)
@@ -5949,6 +5999,12 @@ class QtJarvisWindow(QMainWindow):
         )
         tools_row_layout.addWidget(self._code_problems_btn)
         tools_row_layout.addStretch(1)
+        self.code_bottom_btn = Button(
+            "Show", tool_tip="Expand the bottom panel"
+        )
+        self.code_bottom_btn.setAccessibleName("Expand bottom panel")
+        self.code_bottom_btn.clicked.connect(self.toggle_code_bottom_panel)
+        tools_row_layout.addWidget(self.code_bottom_btn)
         self._code_settings_btn = Button(
             "", kind="tertiary", icon_name="settings", colors=self.colors,
             tool_tip="Editor settings (font, tab size, wrap, auto save)",
@@ -6055,6 +6111,7 @@ class QtJarvisWindow(QMainWindow):
         self.code_bottom_tabs.setObjectName("codeBottomTabs")
         self.code_bottom_tabs.tabBar().setVisible(False)
         self.code_bottom_tabs.addTab(self._code_terminal_box, "Terminal")
+        self._code_bottom_last_panel = "Terminal"
         self.code_outline = QTreeWidget()
         self.code_outline.setObjectName("codeOutline")
         self.code_outline.setHeaderHidden(True)
@@ -6069,10 +6126,30 @@ class QtJarvisWindow(QMainWindow):
         # Legacy name kept for older callers.
         self.code_rightbar_tabs = self.code_bottom_tabs
         self.code_rightbar = None
-        right_layout.addWidget(self.code_bottom_tabs)
+        self.code_bottom_panel = QWidget()
+        self.code_bottom_panel.setObjectName("codeBottomPanel")
+        bottom_panel_layout = QVBoxLayout(self.code_bottom_panel)
+        bottom_panel_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_panel_layout.setSpacing(0)
+        bottom_panel_layout.addWidget(self.code_bottom_tabs)
+        self.code_bottom_splitter = QSplitter(Qt.Vertical)
+        self.code_bottom_splitter.setObjectName("codeBottomSplitter")
+        self.code_bottom_splitter.setChildrenCollapsible(False)
+        self.code_bottom_splitter.setHandleWidth(8)
+        self.code_bottom_splitter.setOpaqueResize(True)
+        self.code_bottom_splitter.addWidget(editor_pane)
+        self.code_bottom_splitter.addWidget(self.code_bottom_panel)
+        self.code_bottom_splitter.setStretchFactor(0, 1)
+        self.code_bottom_splitter.setStretchFactor(1, 0)
+        self.code_bottom_splitter.splitterMoved.connect(
+            self._on_code_bottom_splitter_moved
+        )
+        outer_right_layout.addWidget(self.code_bottom_splitter, 1)
         self.code_bottom_tabs.setVisible(False)
+        self.code_bottom_panel.setVisible(False)
         self._apply_code_tools_height()
         self._apply_code_tools_bar()
+        self._sync_code_bottom_button()
 
         self._code_autosave_timer = QTimer(self)
         self._code_autosave_timer.setSingleShot(True)
@@ -6358,17 +6435,14 @@ class QtJarvisWindow(QMainWindow):
                 return index
         return -1
 
-    def _code_show_panel(self, title):
+    def _code_bottom_is_visible(self):
+        panel = getattr(self, "code_bottom_panel", None)
+        if panel is not None:
+            return panel.isVisible()
         tabs = getattr(self, "code_bottom_tabs", None)
-        index = self._code_panel_index(title)
-        if tabs is None or index < 0:
-            return
-        tabs.setCurrentIndex(index)
-        self._apply_code_tools_height()
-        tabs.setVisible(True)
-        self._code_panel_name = title
-        for name, button in getattr(self, "_code_panel_buttons", {}).items():
-            button.setChecked(name == title)
+        return bool(tabs is not None and tabs.isVisible())
+
+    def _focus_code_panel(self, title):
         focus = {
             "Terminal": getattr(self, "terminal_input", None),
             "Outline": getattr(self, "code_outline", None),
@@ -6376,17 +6450,104 @@ class QtJarvisWindow(QMainWindow):
             "Tools": getattr(self, "code_ai_input", None),
         }.get(title)
         if focus is not None:
-            focus.setFocus()
+            try:
+                focus.setFocus()
+            except RuntimeError:
+                pass
+
+    def _sync_code_bottom_button(self):
+        button = getattr(self, "code_bottom_btn", None)
+        if button is None:
+            return
+        visible = self._code_bottom_is_visible()
+        button.setText("Hide" if visible else "Show")
+        button.setToolTip(
+            "Collapse the bottom panel" if visible else "Expand the bottom panel"
+        )
+        button.setAccessibleName(
+            "Collapse bottom panel" if visible else "Expand bottom panel"
+        )
+
+    def _code_show_panel(self, title):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        index = self._code_panel_index(title)
+        if tabs is None or index < 0:
+            return
+        was_visible = self._code_bottom_is_visible()
+        tabs.setCurrentIndex(index)
+        panel = getattr(self, "code_bottom_panel", None)
+        if panel is not None:
+            panel.setVisible(True)
+        tabs.setVisible(True)
+        self._code_panel_name = title
+        self._code_bottom_last_panel = title
+        for name, button in getattr(self, "_code_panel_buttons", {}).items():
+            button.setChecked(name == title)
+        self._apply_code_tools_height()
+        if not was_visible:
+            QTimer.singleShot(0, self._apply_code_tools_height)
+        self._sync_code_bottom_button()
+        self._focus_code_panel(title)
+
+    def _collapse_code_bottom_panel(self):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        panel = getattr(self, "code_bottom_panel", None)
+        if tabs is None or not self._code_bottom_is_visible():
+            return False
+        if self._code_panel_name:
+            self._code_bottom_last_panel = self._code_panel_name
+        if panel is not None and panel.height() >= self.CODE_BOTTOM_MIN_HEIGHT:
+            height = max(
+                self.CODE_BOTTOM_MIN_HEIGHT,
+                min(self.CODE_BOTTOM_MAX_HEIGHT, int(panel.height())),
+            )
+            self.prefs.set("code_tools_height", height)
+        if panel is not None:
+            panel.setVisible(False)
+        tabs.setVisible(False)
+        self._code_panel_name = ""
+        for button in getattr(self, "_code_panel_buttons", {}).values():
+            button.setChecked(False)
+        self._sync_code_bottom_button()
+        return True
+
+    def _expand_code_bottom_panel(self, title=None):
+        tabs = getattr(self, "code_bottom_tabs", None)
+        if tabs is None:
+            return False
+        title = title or getattr(self, "_code_bottom_last_panel", "Terminal")
+        if self._code_panel_index(title) < 0:
+            title = "Terminal"
+        index = self._code_panel_index(title)
+        if index < 0:
+            return False
+        tabs.setCurrentIndex(index)
+        panel = getattr(self, "code_bottom_panel", None)
+        if panel is not None:
+            panel.setVisible(True)
+        tabs.setVisible(True)
+        self._code_panel_name = title
+        self._code_bottom_last_panel = title
+        for name, button in getattr(self, "_code_panel_buttons", {}).items():
+            button.setChecked(name == title)
+        self._apply_code_tools_height()
+        QTimer.singleShot(0, self._apply_code_tools_height)
+        self._sync_code_bottom_button()
+        self._focus_code_panel(title)
+        return True
+
+    def toggle_code_bottom_panel(self):
+        if self._code_bottom_is_visible():
+            self._collapse_code_bottom_panel()
+        else:
+            self._expand_code_bottom_panel()
 
     def _toggle_code_panel(self, title):
         tabs = getattr(self, "code_bottom_tabs", None)
         if tabs is None:
             return
         if tabs.isVisible() and self._code_panel_name == title:
-            tabs.setVisible(False)
-            self._code_panel_name = ""
-            for button in getattr(self, "_code_panel_buttons", {}).values():
-                button.setChecked(False)
+            self._collapse_code_bottom_panel()
             return
         self._code_show_panel(title)
 
@@ -6400,9 +6561,52 @@ class QtJarvisWindow(QMainWindow):
         if tabs is None:
             return
         height = int(self.prefs.get("code_tools_height", 190) or 190)
-        height = max(140, min(360, height))
-        tabs.setMinimumHeight(height)
+        height = max(
+            self.CODE_BOTTOM_MIN_HEIGHT,
+            min(self.CODE_BOTTOM_MAX_HEIGHT, height),
+        )
+        tabs.setMinimumHeight(0)
         tabs.setMaximumHeight(height)
+        panel = getattr(self, "code_bottom_panel", None)
+        if panel is not None:
+            panel.setMinimumHeight(self.CODE_BOTTOM_MIN_HEIGHT)
+            panel.setMaximumHeight(self.CODE_BOTTOM_MAX_HEIGHT)
+        splitter = getattr(self, "code_bottom_splitter", None)
+        if splitter is None or panel is None or not self._code_bottom_is_visible():
+            return
+        total = splitter.height()
+        if total <= 0:
+            return
+        handle = splitter.handleWidth()
+        max_bottom = max(
+            self.CODE_BOTTOM_MIN_HEIGHT,
+            total - handle - 120,
+        )
+        target = max(
+            self.CODE_BOTTOM_MIN_HEIGHT,
+            min(self.CODE_BOTTOM_MAX_HEIGHT, height, max_bottom),
+        )
+        top = max(120, total - handle - target)
+        self._code_bottom_syncing = True
+        try:
+            splitter.setSizes([top, target])
+        finally:
+            self._code_bottom_syncing = False
+
+    def _on_code_bottom_splitter_moved(self, _pos, _index):
+        if getattr(self, "_code_bottom_syncing", False):
+            return
+        panel = getattr(self, "code_bottom_panel", None)
+        if panel is None or not panel.isVisible():
+            return
+        height = max(
+            self.CODE_BOTTOM_MIN_HEIGHT,
+            min(self.CODE_BOTTOM_MAX_HEIGHT, int(panel.height())),
+        )
+        self.prefs.set("code_tools_height", height)
+        tabs = getattr(self, "code_bottom_tabs", None)
+        if tabs is not None:
+            tabs.setMaximumHeight(height)
 
     def _toggle_code_terminal(self):
         self._toggle_code_panel("Terminal")
@@ -7042,17 +7246,36 @@ class QtJarvisWindow(QMainWindow):
 
     # ---------- terminal ----------
 
+    def _append_terminal_text(self, view, text):
+        """Append terminal output and follow the tail only if already there."""
+        if view is None:
+            return
+        try:
+            bar = view.verticalScrollBar()
+            old_value = bar.value()
+            at_bottom = old_value >= bar.maximum() - 4
+            view.appendPlainText(str(text))
+            bar = view.verticalScrollBar()
+            if at_bottom:
+                bar.setValue(bar.maximum())
+            else:
+                bar.setValue(min(old_value, bar.maximum()))
+        except RuntimeError:
+            pass
+
     def _terminal_new_tab(self):
         self._terminal_seq = getattr(self, "_terminal_seq", 0) + 1
         view = QPlainTextEdit()
         view.setObjectName("terminalView")
         view.setReadOnly(True)
+        view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         view.setProperty("history", [])
         view.setProperty("proc", None)
         index = self.terminal_tabs.addTab(view, f"Terminal {self._terminal_seq}")
         self.terminal_tabs.setCurrentIndex(index)
-        view.appendPlainText(
-            f"Terminal {self._terminal_seq} ready. Type a command below and press Enter."
+        self._append_terminal_text(
+            view,
+            f"Terminal {self._terminal_seq} ready. Type a command below and press Enter.",
         )
         return view
 
@@ -7085,7 +7308,7 @@ class QtJarvisWindow(QMainWindow):
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
-                view.appendPlainText("[stopped]")
+                self._append_terminal_text(view, "[stopped]")
             except Exception:
                 pass
 
@@ -7105,7 +7328,7 @@ class QtJarvisWindow(QMainWindow):
         history = list(view.property("history") or [])
         history.append(command)
         view.setProperty("history", history)
-        view.appendPlainText(f"$ {command}")
+        self._append_terminal_text(view, f"$ {command}")
         self._terminal_run(view, command)
 
     def _terminal_run(self, view, command):
@@ -7123,7 +7346,7 @@ class QtJarvisWindow(QMainWindow):
                 bufsize=1,
             )
         except OSError as error:
-            view.appendPlainText(f"Could not start the shell: {error}")
+            self._append_terminal_text(view, f"Could not start the shell: {error}")
             return
         view.setProperty("proc", proc)
         self._terminal_procs.append(proc)

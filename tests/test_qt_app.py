@@ -178,6 +178,65 @@ def pump(window=None, timeout=4.0):
     return False
 
 
+def drag_handle(widget, start, dx, dy, steps=5):
+    """Send a real mouse drag to a splitter handle using global points."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    base = widget.mapToGlobal(start)
+    QApplication.sendEvent(
+        widget,
+        QMouseEvent(
+            QEvent.MouseButtonPress,
+            QPointF(start),
+            QPointF(base),
+            Qt.LeftButton,
+            Qt.LeftButton,
+            Qt.NoModifier,
+        ),
+    )
+    QApplication.processEvents()
+    final = QPointF(base)
+    for step in range(1, steps + 1):
+        gp = QPointF(
+            base.x() + dx * step / steps,
+            base.y() + dy * step / steps,
+        )
+        final = gp
+        local = widget.mapFromGlobal(gp.toPoint())
+        QApplication.sendEvent(
+            widget,
+            QMouseEvent(
+                QEvent.MouseMove,
+                QPointF(local),
+                gp,
+                Qt.NoButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            ),
+        )
+        QApplication.processEvents()
+    local = widget.mapFromGlobal(final.toPoint())
+    QApplication.sendEvent(
+        widget,
+        QMouseEvent(
+            QEvent.MouseButtonRelease,
+            QPointF(local),
+            final,
+            Qt.LeftButton,
+            Qt.NoButton,
+            Qt.NoModifier,
+        ),
+    )
+    QApplication.processEvents()
+
+
+def settle_events(rounds=4):
+    for _ in range(rounds):
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
 class QtWindowTests(unittest.TestCase):
     def setUp(self):
         # Window construction applies saved language prefs to global
@@ -1480,6 +1539,209 @@ class QtWindowTests(unittest.TestCase):
         )
         QApplication.processEvents()
         self.assertEqual(bar.value(), bar.maximum())
+
+    def test_vertical_splitters_drag_smoothly_and_stay_inside_window(self):
+        from PySide6.QtCore import Qt
+
+        w = self.window
+        w.resize(1440, 900)
+        w._status_timer.stop()
+        w._activate_nav("code")
+        settle_events(6)
+        from app.ui import qt_theme
+
+        body = w._body_splitter
+        self.assertEqual(body.objectName(), "studioBody")
+        self.assertFalse(body.childrenCollapsible())
+        self.assertTrue(body.opaqueResize())
+        self.assertGreater(body.handleWidth(), 0)
+        self.assertEqual(body.handleWidth(), w.code_splitter.handleWidth())
+        self.assertEqual(w.code_bottom_splitter.objectName(), "codeBottomSplitter")
+        self.assertEqual(w.code_bottom_splitter.orientation(), Qt.Vertical)
+        self.assertFalse(w.code_bottom_splitter.childrenCollapsible())
+        self.assertTrue(w.code_bottom_splitter.opaqueResize())
+        self.assertGreater(w.code_bottom_splitter.handleWidth(), 0)
+        css = qt_theme.stylesheet(w.colors)
+        self.assertIn("QSplitter#studioBody::handle:hover", css)
+        self.assertIn("QSplitter#codeBottomSplitter::handle:hover", css)
+
+        def assert_panels_fit():
+            sizes = body.sizes()
+            self.assertEqual(len(sizes), 3)
+            self.assertAlmostEqual(
+                sum(sizes) + body.handleWidth() * 2,
+                body.width(),
+                delta=2,
+            )
+            right_edge = 0
+            for widget in (w.sidebar, w.center, w.activity_panel):
+                geom = widget.geometry()
+                self.assertGreaterEqual(geom.left(), right_edge - 1)
+                self.assertLessEqual(geom.right(), body.width() + 1)
+                self.assertGreater(geom.width(), 0)
+                right_edge = geom.right() + 1
+
+        assert_panels_fit()
+        sidebar_handle = body.handle(1)
+        right_handle = body.handle(2)
+        start = sidebar_handle.rect().center()
+
+        # Slow and fast drags in both directions follow the pointer.
+        left = w.sidebar.width()
+        drag_handle(sidebar_handle, start, 20, 0, steps=10)
+        self.assertEqual(w.sidebar.width(), left + 20)
+        self.assertEqual(self.prefs.get("sidebar_width"), left + 20)
+        drag_handle(sidebar_handle, start, -15, 0, steps=1)
+        self.assertEqual(w.sidebar.width(), left + 5)
+        assert_panels_fit()
+
+        right = w.activity_panel.width()
+        right_start = right_handle.rect().center()
+        drag_handle(right_handle, right_start, -30, 0, steps=10)
+        self.assertEqual(w.activity_panel.width(), right + 30)
+        self.assertEqual(self.prefs.get("right_panel_width"), right + 30)
+        drag_handle(right_handle, right_start, 15, 0, steps=1)
+        self.assertEqual(w.activity_panel.width(), right + 15)
+        assert_panels_fit()
+
+        # Minimum and maximum widths stay enforced.
+        drag_handle(sidebar_handle, start, 500, 0, steps=5)
+        self.assertEqual(w.sidebar.width(), w.sidebar.maximumWidth())
+        drag_handle(sidebar_handle, start, -500, 0, steps=5)
+        self.assertEqual(w.sidebar.width(), w.sidebar.minimumWidth())
+        drag_handle(right_handle, right_start, -500, 0, steps=5)
+        self.assertEqual(w.activity_panel.width(), w.activity_panel.maximumWidth())
+        drag_handle(right_handle, right_start, 500, 0, steps=5)
+        self.assertEqual(w.activity_panel.width(), w.activity_panel.minimumWidth())
+        self.assertGreaterEqual(w.center.width(), w.center.minimumWidth())
+        assert_panels_fit()
+
+        # Smaller windows keep all panes inside the splitter without overlap.
+        for width, height in ((1100, 700), (900, 600), (1440, 900)):
+            w.resize(width, height)
+            settle_events(4)
+            assert_panels_fit()
+            self.assertGreaterEqual(w.center.width(), w.center.minimumWidth())
+            self.assertTrue(w.code_editor.isVisible() or w._workspace_mode == "Chat")
+
+        # The other workspace still works after resizing.
+        w._activate_nav("chat")
+        settle_events(2)
+        self.assertTrue(w.input.isVisibleTo(w.chat_view) or w.input.isVisible())
+        self.assertEqual(w._workspace_mode, "Chat")
+
+    def test_bottom_panel_resize_collapse_and_restore(self):
+        w = self.window
+        w.resize(1440, 900)
+        w._status_timer.stop()
+        w._activate_nav("code")
+        settle_events(6)
+        splitter = w.code_bottom_splitter
+        self.assertFalse(w.code_bottom_panel.isVisible())
+        self.assertEqual(w.code_bottom_btn.text(), "Show")
+
+        w.code_bottom_btn.click()
+        settle_events(4)
+        self.assertTrue(w.code_bottom_panel.isVisible())
+        self.assertEqual(w.code_bottom_btn.text(), "Hide")
+        self.assertEqual(w.code_bottom_tabs.currentIndex(), 0)
+        self.assertTrue(w.terminal_input.isVisible())
+        initial = w.code_bottom_panel.height()
+        self.assertGreaterEqual(initial, w.CODE_BOTTOM_MIN_HEIGHT)
+        self.assertLessEqual(initial, w.CODE_BOTTOM_MAX_HEIGHT)
+
+        handle = splitter.handle(1)
+        start = handle.rect().center()
+        drag_handle(handle, start, 0, -60, steps=10)
+        self.assertEqual(w.code_bottom_panel.height(), initial + 60)
+        self.assertEqual(self.prefs.get("code_tools_height"), initial + 60)
+        self.assertEqual(w.code_bottom_tabs.maximumHeight(), initial + 60)
+        drag_handle(handle, start, 0, 20, steps=1)
+        self.assertEqual(w.code_bottom_panel.height(), initial + 40)
+        self.assertEqual(self.prefs.get("code_tools_height"), initial + 40)
+        self.assertEqual(
+            splitter.sizes()[0] + splitter.sizes()[1] + splitter.handleWidth(),
+            splitter.height(),
+        )
+
+        # Clamp at maximum and minimum heights; input stays visible.
+        drag_handle(handle, start, 0, -800, steps=5)
+        self.assertEqual(w.code_bottom_panel.height(), w.CODE_BOTTOM_MAX_HEIGHT)
+        self.assertTrue(w.terminal_input.isVisible())
+        drag_handle(handle, start, 0, 800, steps=5)
+        self.assertEqual(w.code_bottom_panel.height(), w.CODE_BOTTOM_MIN_HEIGHT)
+        self.assertTrue(w.terminal_input.isVisible())
+        drag_handle(handle, start, 0, -110, steps=5)
+        chosen = w.code_bottom_panel.height()
+        self.assertEqual(chosen, w.CODE_BOTTOM_MIN_HEIGHT + 110)
+
+        # Collapse hides the panel; expand restores the last height and page.
+        w.code_bottom_btn.click()
+        settle_events(2)
+        self.assertFalse(w.code_bottom_panel.isVisible())
+        self.assertEqual(w.code_bottom_btn.text(), "Show")
+        w.code_bottom_btn.click()
+        settle_events(4)
+        self.assertTrue(w.code_bottom_panel.isVisible())
+        self.assertEqual(w.code_bottom_panel.height(), chosen)
+        self.assertEqual(w.code_bottom_btn.text(), "Hide")
+
+        w._code_show_panel("Outline")
+        settle_events(2)
+        w.code_bottom_btn.click()
+        settle_events(2)
+        w.code_bottom_btn.click()
+        settle_events(4)
+        self.assertEqual(w.code_bottom_tabs.currentIndex(), 1)
+        self.assertEqual(w.code_bottom_panel.height(), chosen)
+        w._toggle_code_panel("Outline")
+        settle_events(2)
+        self.assertFalse(w.code_bottom_panel.isVisible())
+        w._toggle_code_panel("Terminal")
+        settle_events(4)
+        self.assertTrue(w.code_bottom_panel.isVisible())
+        self.assertEqual(w.code_bottom_tabs.currentIndex(), 0)
+
+        # A smaller window keeps the bottom panel within its limits.
+        w.resize(900, 600)
+        settle_events(4)
+        self.assertGreaterEqual(w.code_bottom_panel.height(), w.CODE_BOTTOM_MIN_HEIGHT)
+        self.assertLessEqual(w.code_bottom_panel.height(), w.CODE_BOTTOM_MAX_HEIGHT)
+        self.assertGreaterEqual(w.code_editor_pane.height(), 120)
+
+    def test_terminal_scroll_follows_bottom_without_moving_older_output(self):
+        w = self.window
+        w.resize(1440, 900)
+        w._status_timer.stop()
+        w._activate_nav("code")
+        settle_events(4)
+        w._code_show_panel("Terminal")
+        settle_events(4)
+        view = w._terminal_current_view()
+        bar = view.verticalScrollBar()
+        self.assertTrue(w.terminal_input.isVisible())
+
+        for i in range(250):
+            w._append_terminal_text(view, f"output line {i} " + "x" * 40)
+        settle_events(2)
+        self.assertGreater(bar.maximum(), 0)
+        self.assertEqual(bar.value(), bar.maximum())
+
+        # Reading older output must not be interrupted by new lines.
+        bar.setValue(12)
+        w._append_terminal_text(view, "new line while reading older output")
+        settle_events(1)
+        self.assertEqual(bar.value(), 12)
+        self.assertGreater(bar.maximum(), 12)
+
+        # When at the bottom, new output follows the latest line.
+        bar.setValue(bar.maximum())
+        old_max = bar.maximum()
+        w._append_terminal_text(view, "new line at the bottom")
+        settle_events(1)
+        self.assertGreater(bar.maximum(), old_max)
+        self.assertEqual(bar.value(), bar.maximum())
+        self.assertTrue(w.terminal_input.isEnabled())
 
     def test_code_tools_bar_holds_outline_and_problems(self):
         w = self.window

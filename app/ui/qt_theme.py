@@ -434,6 +434,26 @@ QSplitter#codeSplitter::handle {
 QSplitter#codeSplitter::handle:hover {
     background: $accent;
 }
+QSplitter#studioBody {
+    background: transparent;
+}
+QSplitter#studioBody::handle {
+    background: transparent;
+    width: 6px;
+}
+QSplitter#studioBody::handle:hover, QSplitter#studioBody::handle:pressed {
+    background: $accent;
+}
+QSplitter#codeBottomSplitter {
+    background: transparent;
+}
+QSplitter#codeBottomSplitter::handle {
+    background: transparent;
+    height: 8px;
+}
+QSplitter#codeBottomSplitter::handle:hover, QSplitter#codeBottomSplitter::handle:pressed {
+    background: $accent;
+}
 QWidget#codeExplorer {
     background: $panel;
     border: none;
