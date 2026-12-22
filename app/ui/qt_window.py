@@ -4820,7 +4820,7 @@ class QtJarvisWindow(QMainWindow):
             if spine.parentWidget() is not self.sidebar:
                 row.removeWidget(spine)
                 spine.setParent(self.sidebar)
-            spine.setMinimumHeight(20)
+            spine.setMinimumHeight(0)
             spine.show()
             spine.raise_()
             self._place_spine_on_rail()
@@ -4830,11 +4830,16 @@ class QtJarvisWindow(QMainWindow):
             spine.setParent(self.center)
         if row.indexOf(spine) < 0:
             row.insertWidget(0, spine)
-        spine.setMinimumHeight(80)
+        spine.setMinimumHeight(0)
         spine.show()
 
     def _place_spine_on_rail(self):
-        """Keep the trace on the right edge, clear of the rail buttons."""
+        """Keep the trace on the right edge, clear of the rail buttons.
+
+        The height comes from the actual space between the header button
+        and the Settings button, so it adapts to the window height, display
+        scaling and font size without a fixed screen height.
+        """
         spine = getattr(self, "conversation_spine", None)
         if (
             spine is None
@@ -4842,14 +4847,32 @@ class QtJarvisWindow(QMainWindow):
             or spine.parentWidget() is not self.sidebar
         ):
             return
-        top = 44  # below the logo and collapse button
-        bottom = 52  # above Settings
-        height = max(20, self.sidebar.height() - top - bottom)
+        sidebar_height = float(self.sidebar.height())
+        top = 44.0  # fallback: below the logo and collapse button
+        bottom = max(0.0, sidebar_height - 52.0)  # fallback: above Settings
+        collapse = getattr(self, "sidebar_collapse_btn", None)
+        if collapse is not None and collapse.isVisible():
+            try:
+                header_bottom = collapse.mapTo(
+                    self.sidebar, QPoint(0, collapse.height())
+                ).y()
+                top = max(8.0, min(sidebar_height, float(header_bottom) + 8.0))
+            except Exception:
+                pass
+        settings = getattr(self, "sidebar_settings_btn", None)
+        if settings is not None and settings.isVisible():
+            try:
+                settings_top = settings.mapTo(self.sidebar, QPoint(0, 0)).y()
+                bottom = max(0.0, min(sidebar_height, float(settings_top) - 8.0))
+            except Exception:
+                pass
+        if bottom < top:
+            bottom = top
         spine.setGeometry(
             max(0, self.sidebar.width() - spine.width()),
-            top,
+            int(round(top)),
             spine.width(),
-            height,
+            int(round(bottom - top)),
         )
         spine.raise_()
 

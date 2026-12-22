@@ -1455,6 +1455,337 @@ class QtWindowTests(unittest.TestCase):
         QApplication.processEvents()
         self.assertEqual(bar.value(), bar.maximum())
 
+    def test_conversation_spine_keeps_fixed_icon_size_and_spacing(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QScrollBar
+
+        from app.ui.conversation_spine import ConversationSpine
+
+        colors = {
+            "border": "#334155",
+            "accent": "#FB7185",
+            "accent_dim": "#A16207",
+            "text": "#F8FAFC",
+            "muted": "#94A3B8",
+            "info": "#3B82F6",
+            "ai": "#F59E0B",
+            "success": "#22C55E",
+            "error": "#EF4444",
+            "warning": "#F59E0B",
+        }
+        spine = ConversationSpine(colors)
+        spine.resize(26, 520)
+        spine.set_messages(
+            [
+                {"role": "user", "text": "one"},
+                {"role": "assistant", "text": "two"},
+                {"role": "user", "text": "three"},
+                {"role": "assistant", "text": "four"},
+                {"role": "user", "text": "five"},
+                {"role": "assistant", "text": "six"},
+            ]
+        )
+        spine.show()
+        QApplication.processEvents()
+
+        # Icons keep one size and one pitch; rings and halos fit the slot.
+        self.assertEqual(spine.ICON_SIZE, 9.0)
+        self.assertEqual(spine.ICON_PITCH, 24.0)
+        self.assertLess(spine.ICON_SIZE + 6.0, spine.ICON_PITCH)
+        for height in (300, 520, 900):
+            spine.resize(26, height)
+            QApplication.processEvents()
+            points = spine.connection_points()
+            ys = [point[2] for point in points]
+            self.assertEqual({point[1] for point in points}, {spine.ICON_X})
+            for index in range(len(ys) - 1):
+                self.assertAlmostEqual(
+                    ys[index + 1] - ys[index], spine.ICON_PITCH, places=4
+                )
+            # A short column sits centered in the track, not spread out.
+            self.assertAlmostEqual(
+                (ys[0] - spine.ICON_PITCH / 2.0)
+                + (ys[-1] + spine.ICON_PITCH / 2.0),
+                height,
+                places=3,
+            )
+
+        # Many messages: fixed pitch, clipped viewport, scroll offset.
+        spine.set_messages(
+            [
+                {
+                    "role": "user" if index % 2 == 0 else "assistant",
+                    "text": "message {}".format(index),
+                }
+                for index in range(40)
+            ]
+        )
+        bar = QScrollBar(Qt.Vertical)
+        bar.setRange(0, 1000)
+        bar.setPageStep(120)
+        bar.setSingleStep(40)
+        spine.set_scroll_bar(bar)
+        spine.resize(26, 320)
+        bar.setValue(0)
+        QApplication.processEvents()
+        track_top, track_height = spine._track_bounds()
+        track_bottom = track_top + track_height
+        self.assertGreater(spine._content_height(), track_height)
+
+        top_points = spine.connection_points()
+        self.assertEqual(len(top_points), 40)
+        for index in range(39):
+            self.assertAlmostEqual(
+                top_points[index + 1][2] - top_points[index][2],
+                spine.ICON_PITCH,
+                places=4,
+            )
+        bar.setValue(bar.maximum())
+        QApplication.processEvents()
+        bottom_points = spine.connection_points()
+        shift = top_points[0][2] - bottom_points[0][2]
+        self.assertAlmostEqual(
+            shift, spine._content_height() - track_height, places=2
+        )
+        bar.setValue(500)
+        QApplication.processEvents()
+        mid_points = spine.connection_points()
+        self.assertAlmostEqual(
+            top_points[0][2] - mid_points[0][2], shift * 0.5, places=2
+        )
+
+        # Only whole icons inside the content area can be hovered or clicked.
+        spine.grab()
+        hits = list(spine._hits)
+        self.assertTrue(hits)
+        for center_y, size, _index, _message in hits:
+            self.assertEqual(size, spine.ICON_SIZE)
+            self.assertGreaterEqual(
+                center_y - size / 2.0 - 4.0, track_top - 0.01
+            )
+            self.assertLessEqual(
+                center_y + size / 2.0 + 4.0, track_bottom + 0.01
+            )
+        indexes = [hit[2] for hit in hits]
+        self.assertEqual(indexes, sorted(indexes))
+        called = []
+        spine.set_on_point_clicked(called.append)
+        target = hits[0]
+        QTest.mouseClick(
+            spine, Qt.LeftButton, Qt.NoModifier, QPoint(13, int(target[0]))
+        )
+        QApplication.processEvents()
+        self.assertEqual(called, [target[2]])
+
+        # Both ends of the content are reachable by scrolling.
+        bar.setValue(0)
+        QApplication.processEvents()
+        spine.grab()
+        self.assertIn(0, [hit[2] for hit in spine._hits])
+        bar.setValue(bar.maximum())
+        QApplication.processEvents()
+        spine.grab()
+        self.assertIn(39, [hit[2] for hit in spine._hits])
+
+        # On a very short widget the thumb never becomes taller than track.
+        spine.resize(26, 40)
+        QApplication.processEvents()
+        short_top, short_height = spine._track_bounds()
+        self.assertGreater(short_height, 0)
+        thumb = spine.thumb_rect()
+        self.assertFalse(thumb.isEmpty())
+        self.assertLessEqual(thumb.height(), short_height + 0.01)
+        self.assertGreaterEqual(thumb.top(), short_top - 0.01)
+        self.assertLessEqual(thumb.bottom(), short_top + short_height + 0.01)
+        spine.close()
+
+    def test_conversation_spine_full_height_scrolling_and_window_resize(self):
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QScrollBar
+
+        w = self.window
+        w.resize(1100, 620)
+        settle_events(4)
+        for _ in range(14):
+            w.chat_view.add_assistant("Long chat content.\n" * 12)
+        # Let queued scroll-to-bottom timers from the window finish first.
+        settle_events(25)
+
+        spine = w.conversation_spine
+        bar = w.chat_view.verticalScrollBar()
+        self.assertIs(spine.scroll_bar(), bar)
+        self.assertGreater(bar.maximum(), 0)
+        spine.set_messages(
+            [
+                {
+                    "role": "user" if index % 2 == 0 else "assistant",
+                    "text": "message {}".format(index),
+                }
+                for index in range(40)
+            ]
+        )
+        QApplication.processEvents()
+
+        # The strip fills the whole vertical content area inside its parent.
+        self.assertIs(spine.parentWidget(), w.center)
+        self.assertEqual(spine.height(), w.center.height())
+        self.assertGreater(spine.height(), 200)
+        self.assertEqual(spine.width(), 26)
+        self.assertEqual((spine.x(), spine.y()), (0, 0))
+        points = spine.connection_points()
+        for index in range(len(points) - 1):
+            self.assertAlmostEqual(
+                points[index + 1][2] - points[index][2],
+                spine.ICON_PITCH,
+                places=4,
+            )
+
+        # Wheel over the strip scrolls only the chat; icons move with it.
+        other_bars = [b for b in w.findChildren(QScrollBar) if b is not bar]
+        before_others = [b.value() for b in other_bars]
+        bar.setValue(0)
+        QApplication.processEvents()
+        top_y = spine.connection_points()[0][2]
+        QApplication.sendEvent(
+            spine,
+            QWheelEvent(
+                QPointF(8, 80),
+                QPointF(8, 80),
+                QPoint(0, 0),
+                QPoint(0, -120),
+                Qt.NoButton,
+                Qt.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            ),
+        )
+        QApplication.processEvents()
+        self.assertGreater(bar.value(), 0)
+        self.assertEqual([b.value() for b in other_bars], before_others)
+        moved_y = spine.connection_points()[0][2]
+        self.assertLess(moved_y, top_y)
+        track_top, track_height = spine._track_bounds()
+        expected_shift = (
+            bar.value() / float(bar.maximum())
+        ) * (spine._content_height() - track_height)
+        self.assertAlmostEqual(top_y - moved_y, expected_shift, places=2)
+
+        def assert_spine_matches_bar():
+            self.assertIs(spine.scroll_bar(), bar)
+            self.assertGreater(bar.maximum(), 0)
+            top, viewport_height = spine._track_bounds()
+            thumb = spine.thumb_rect()
+            self.assertFalse(thumb.isEmpty())
+            ratio = bar.value() / float(bar.maximum())
+            travel = viewport_height - thumb.height()
+            self.assertAlmostEqual(
+                thumb.top(), top + ratio * travel, places=1
+            )
+            self.assertLessEqual(thumb.bottom(), top + viewport_height + 0.01)
+            spine.grab()
+            hits = list(spine._hits)
+            self.assertTrue(hits)
+            for center_y, size, _index, _message in hits:
+                self.assertEqual(size, spine.ICON_SIZE)
+                self.assertGreaterEqual(
+                    center_y - size / 2.0 - 4.0, top - 0.01
+                )
+                self.assertLessEqual(
+                    center_y + size / 2.0 + 4.0,
+                    top + viewport_height + 0.01,
+                )
+            current = spine.connection_points()
+            for index in range(len(current) - 1):
+                self.assertAlmostEqual(
+                    current[index + 1][2] - current[index][2],
+                    spine.ICON_PITCH,
+                    places=4,
+                )
+
+        # Drag the thumb to the bottom: last message is reachable.
+        thumb = spine.thumb_rect()
+        x = int(thumb.center().x())
+        QTest.mousePress(
+            spine,
+            Qt.LeftButton,
+            Qt.NoModifier,
+            QPoint(x, int(thumb.center().y())),
+        )
+        QTest.mouseMove(spine, QPoint(x, spine.height() - 4))
+        QTest.mouseRelease(
+            spine, Qt.LeftButton, Qt.NoModifier, QPoint(x, spine.height() - 4)
+        )
+        QApplication.processEvents()
+        self.assertEqual(bar.value(), bar.maximum())
+        spine.grab()
+        self.assertIn(39, [hit[2] for hit in spine._hits])
+        assert_spine_matches_bar()
+
+        # Resize narrow, wide and maximized; the strip stays full-height,
+        # unclipped, evenly spaced and synchronized with the chat bar.
+        bar.setValue(bar.maximum() // 2)
+        QApplication.processEvents()
+        for width, height in ((980, 640), (1500, 980), (1100, 620)):
+            w.resize(width, height)
+            settle_events(6)
+            self.assertIs(spine.parentWidget(), w.center)
+            self.assertEqual(spine.height(), w.center.height())
+            self.assertEqual(spine.width(), 26)
+            self.assertTrue(w.center.rect().contains(spine.geometry()))
+            assert_spine_matches_bar()
+
+        w.showMaximized()
+        settle_events(8)
+        self.assertIs(spine.parentWidget(), w.center)
+        self.assertEqual(spine.height(), w.center.height())
+        self.assertEqual(spine.width(), 26)
+        self.assertTrue(w.center.rect().contains(spine.geometry()))
+        assert_spine_matches_bar()
+        w.showNormal()
+        w.resize(1100, 620)
+        settle_events(8)
+
+        # Collapsed sidebar: the strip stays inside the rail between the
+        # header button and Settings at every window height.
+        w.toggle_sidebar()
+        settle_events(6)
+        self.assertTrue(w._sidebar_collapsed)
+        self.assertIs(spine.parentWidget(), w.sidebar)
+
+        def assert_rail_placement():
+            self.assertIs(spine.parentWidget(), w.sidebar)
+            self.assertEqual(spine.x() + spine.width(), w.sidebar.width())
+            self.assertGreaterEqual(spine.x(), 0)
+            self.assertGreaterEqual(spine.y(), 0)
+            self.assertLessEqual(spine.y() + spine.height(), w.sidebar.height())
+            collapse = w.sidebar_collapse_btn
+            settings = w.sidebar_settings_btn
+            collapse_bottom = collapse.mapTo(
+                w.sidebar, QPoint(0, collapse.height())
+            ).y()
+            settings_top = settings.mapTo(w.sidebar, QPoint(0, 0)).y()
+            self.assertGreaterEqual(spine.y(), collapse_bottom)
+            self.assertLessEqual(spine.y() + spine.height(), settings_top)
+            self.assertGreater(spine.height(), 100)
+
+        assert_rail_placement()
+        for width, height in ((980, 640), (1500, 980), (1100, 620)):
+            w.resize(width, height)
+            settle_events(6)
+            assert_rail_placement()
+            self.assertGreater(spine.height(), 0)
+            assert_spine_matches_bar()
+
+        w.toggle_sidebar()
+        settle_events(4)
+        self.assertFalse(w._sidebar_collapsed)
+        self.assertIs(spine.parentWidget(), w.center)
+        self.assertEqual(spine.height(), w.center.height())
+        self.assertEqual(spine.width(), 26)
+
     def test_chat_window_spine_scroll_rail_uses_chat_scrollbar(self):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest

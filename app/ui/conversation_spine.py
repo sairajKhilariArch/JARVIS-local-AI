@@ -8,14 +8,18 @@ the role: you, JARVIS, a tool, or an error. Lots of color is used on
 purpose, like the map markers in other AI apps. Hover a block to read
 the message. Click a block to jump the chat to that place. The strip
 does not make up activity: an empty conversation has no blocks.
+
+Blocks keep one fixed size and one fixed gap. When the conversation is
+longer than the strip, the strip clips to its content area and scrolls
+with the chat scroll bar. The slim rail on the right edge is the drag
+control for that same scroll position.
 """
 
 import json
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtGui import QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 
 class ConversationSpine(QWidget):
@@ -23,7 +27,9 @@ class ConversationSpine(QWidget):
 
     The right edge also holds a slim scroll rail for the chat. The rail uses
     the chat's own QScrollBar, so dragging, clicking, the wheel and normal
-    scrolling all move exactly the same scroll position.
+    scrolling all move exactly the same scroll position. Blocks stay at a
+    fixed size and a fixed pitch; when they do not fit, the column scrolls
+    through the visible content area instead of compressing.
     """
 
     WIDTH = 26
@@ -32,6 +38,9 @@ class ConversationSpine(QWidget):
     THUMB_WIDTH = 7.0
     THUMB_MARGIN = 2.5
     BAR_ZONE = 10.0
+    ICON_SIZE = 9.0
+    ICON_PITCH = 24.0
+    ICON_X = 8.0
     BASE_TIP = (
         "Conversation line. One colored block per message, joined "
         "top to bottom. Hover to read. Click to jump to that message. "
@@ -57,7 +66,10 @@ class ConversationSpine(QWidget):
         self._drag_offset = 0.0
         self.setObjectName("conversationSpine")
         self.setFixedWidth(self.WIDTH)
-        self.setMinimumHeight(80)
+        # Fill the available height of the parent row, but never force a
+        # minimum height that would overflow a short parent.
+        self.setMinimumHeight(0)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.setMouseTracking(True)
         self.setToolTip(self.BASE_TIP)
 
@@ -112,14 +124,15 @@ class ConversationSpine(QWidget):
                 self._scroll_value = 0
                 self._scroll_maximum = 0
                 self._scroll_page = 0
-        thumb = self._thumb_geometry()
-        if thumb != self._thumb:
-            self._thumb = thumb
-            self.update()
+        self._thumb = self._thumb_geometry()
+        # The scroll value also moves the visible icon window, so repaint
+        # even when the thumb rectangle stays the same.
+        self.update()
 
-    def _track_bounds(self):
+    def _track_bounds(self, height=None):
+        height = self.height() if height is None else height
         top = self.TRACK_INSET
-        bottom = float(self.height()) - self.TRACK_INSET
+        bottom = float(height) - self.TRACK_INSET
         if bottom <= top:
             return 0.0, 0.0
         return top, bottom - top
@@ -134,7 +147,9 @@ class ConversationSpine(QWidget):
         if self._scroll_page <= 0 or total <= 0:
             return QRectF()
         length = track_height * (self._scroll_page / float(total))
-        length = max(self.MIN_THUMB_HEIGHT, min(track_height, length))
+        length = max(self.MIN_THUMB_HEIGHT, length)
+        # Never let the thumb become taller than its track (short window).
+        length = min(track_height, length)
         travel = track_height - length
         ratio = 0.0 if travel <= 0 else self._scroll_value / float(
             self._scroll_maximum
@@ -152,6 +167,20 @@ class ConversationSpine(QWidget):
         except (RuntimeError, TypeError, ValueError):
             return False
         return True
+
+    def _scroll_ratio(self):
+        if self._scroll_maximum <= 0:
+            return 0.0
+        return max(
+            0.0,
+            min(1.0, self._scroll_value / float(self._scroll_maximum)),
+        )
+
+    def _content_height(self, count=None):
+        count = len(self._messages) if count is None else count
+        if count <= 0:
+            return 0.0
+        return count * self.ICON_PITCH
 
     def _bar_zone(self, pos):
         return (
@@ -179,18 +208,15 @@ class ConversationSpine(QWidget):
             return False
         length = self._thumb.height()
         self._drag_offset = length / 2.0
-        track_top, _track_height = self._track_bounds()
+        track_top, track_height = self._track_bounds()
         top = pos.y() - self._drag_offset
-        top = max(track_top, min(track_top + self._track_bounds()[1] - length, top))
+        top = max(track_top, min(track_top + track_height - length, top))
         self._set_value(self._value_for_thumb_top(top))
         return True
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        thumb = self._thumb_geometry()
-        if thumb != self._thumb:
-            self._thumb = thumb
-        self.update()
+        self._sync_scroll_state()
 
     def set_active(self, index):
         """Mark the block for the message now at the top of the chat."""
@@ -244,22 +270,36 @@ class ConversationSpine(QWidget):
         )
 
     def _centers(self, count=None, height=None):
+        """Fixed-pitch y centers for every message, in virtual content space.
+
+        Icons do not stretch or shrink. When all icons fit, the column is
+        centered in the content area. When they do not fit, the column is
+        clipped and moved by the chat scroll ratio, so the top and bottom of
+        the content are both reachable.
+        """
+
         count = len(self._messages) if count is None else count
         height = self.height() if height is None else height
         if count <= 0 or height <= 0:
             return []
-        top = 12.0
-        bottom = max(top, height - 12.0)
-        if count == 1:
-            return [(top + bottom) / 2.0]
-        step = (bottom - top) / (count - 1)
-        return [top + step * index for index in range(count)]
+        top, viewport_height = self._track_bounds(height)
+        if viewport_height <= 0:
+            return []
+        content_height = self._content_height(count)
+        if content_height <= viewport_height:
+            start = top + (viewport_height - content_height) / 2.0
+        else:
+            overflow = content_height - viewport_height
+            start = top - self._scroll_ratio() * overflow
+        return [
+            start + (index + 0.5) * self.ICON_PITCH
+            for index in range(count)
+        ]
 
     def connection_points(self):
         """(index, x, y, color) for each block, top to bottom."""
-        middle = self.width() / 2.0
         return [
-            (index, middle, center_y, self._color_for(message).name())
+            (index, self.ICON_X, center_y, self._color_for(message).name())
             for index, (center_y, message) in enumerate(
                 zip(self._centers(), self._messages)
             )
@@ -341,7 +381,7 @@ class ConversationSpine(QWidget):
         painter.setPen(Qt.NoPen)
 
         # Scroll rail: a slim track and thumb on the right edge. It is drawn
-        # first so the message dots and arms stay readable on top of it.
+        # first so it stays readable beside the icon column.
         if not self._thumb.isEmpty():
             track_top, track_height = self._track_bounds()
             rail = QRectF(
@@ -368,97 +408,129 @@ class ConversationSpine(QWidget):
             painter.drawRoundedRect(self._thumb, 3.5, 3.5)
             painter.setPen(Qt.NoPen)
 
-        middle = width / 2.0
-        right = float(width) - 1.0
-        count = len(self._messages)
-        centers = self._centers(count, height)
-        colors = [self._color_for(message) for message in self._messages]
+        viewport_top, viewport_height = self._track_bounds()
         self._hits = []
+        if viewport_height <= 0:
+            painter.end()
+            return
+        viewport_bottom = viewport_top + viewport_height
 
-        top = centers[0] if centers else 12.0
-        bottom = centers[-1] if centers else max(top, height - 12.0)
+        middle = self.ICON_X
+        count = len(self._messages)
+        colors = [self._color_for(message) for message in self._messages]
+
+        # Keep every painted mark inside the available vertical content
+        # area. Nothing can spill over the header, input or parent edge.
+        painter.save()
+        painter.setClipRect(
+            QRectF(0.0, viewport_top, float(width), viewport_height)
+        )
 
         # Faint dotted guide when the conversation is empty.
         if not count:
             guide = QColor(self.colors.get("muted", "#94A3B8"))
             guide.setAlpha(65)
             painter.setBrush(guide)
-            y = top
-            while y <= bottom:
+            y = viewport_top + 0.8
+            while y <= viewport_bottom - 0.8:
                 painter.drawEllipse(QRectF(middle - 0.8, y, 1.6, 1.6))
                 y += 6.0
+            painter.restore()
             painter.end()
             return
 
-        # Lots of color: a soft halo of the full line colour.
+        centers = self._centers(count, height)
+
+        # Lots of color: a soft halo behind the full line colour.
         if count > 1:
             halo = QColor(self.colors.get("info", "#3B82F6"))
             halo.setAlpha(38)
             painter.setBrush(halo)
-            painter.drawRoundedRect(
-                QRectF(middle - 4.5, top - 4.5, 9, bottom - top + 9), 4.5, 4.5
-            )
+            halo_top = max(viewport_top, centers[0] - 4.5)
+            halo_bottom = min(viewport_bottom, centers[-1] + 4.5)
+            if halo_bottom > halo_top:
+                painter.drawRoundedRect(
+                    QRectF(middle - 4.5, halo_top, 9.0, halo_bottom - halo_top),
+                    4.5,
+                    4.5,
+                )
 
         # Join each block to the next block with a dotted colored link.
-        # The link color blends the two blocks it joins.
+        # The link color blends the two blocks it joins. The dot pitch and
+        # thickness are fixed, so every link looks the same at any height.
         painter.setPen(Qt.NoPen)
         for index in range(count - 1):
+            next_center = centers[index + 1]
+            if next_center < viewport_top - 8.0:
+                continue
+            if centers[index] > viewport_bottom + 8.0:
+                break
             link = self._blend(colors[index], colors[index + 1])
             link.setAlpha(245)
             painter.setBrush(link)
-            start = centers[index]
-            end = centers[index + 1]
-            # Clear dots, with a gap between them. These dots are the
-            # "......" line the user asked for.
-            y = start + 6.0
-            while y < end - 5.0:
-                dot = 2.6
+            y = centers[index] + self.ICON_SIZE / 2.0 + 2.0
+            stop = next_center - self.ICON_SIZE / 2.0 - 2.0
+            while y <= stop + 0.01:
                 painter.drawRoundedRect(
-                    QRectF(middle - dot / 2, y, dot, dot + 2.0), 1.3, 1.3
+                    QRectF(middle - 1.1, y, 2.2, 2.8), 1.1, 1.1
                 )
-                y += 6.4
+                y += 4.4
 
-        if count == 1:
-            step = 0.0
-        else:
-            step = centers[1] - centers[0]
-        # Blocks stay easy to see, even in a long conversation.
-        size = 9.0 if count == 1 else max(4.0, min(9.0, step * 0.62))
-        size = min(size, width - 8.0)
+        size = self.ICON_SIZE
+        half = size / 2.0
+        rail_left = float(width) - self.THUMB_MARGIN - self.THUMB_WIDTH
+        arm_right = max(middle + half, rail_left - 1.0)
 
         for index, message in enumerate(self._messages):
             center_y = centers[index]
-            half = size / 2.0
+            if center_y < viewport_top - 10.0:
+                continue
+            if center_y > viewport_bottom + 10.0:
+                break
+            # Draw only whole icons. A partially visible icon is left out
+            # instead of showing a clipped block at the content edge.
+            visible = (
+                center_y - half - 4.0 >= viewport_top - 0.01
+                and center_y + half + 4.0 <= viewport_bottom + 0.01
+            )
+            if not visible:
+                continue
             row = QRectF(middle - half, center_y - half, size, size)
             color = colors[index]
 
-            # Small arm that points from the block to the chat. This
-            # arm is the "..>>>>>>" link to the message itself.
+            # Small arm that points from the block toward the chat.
             arm = QColor(color)
             arm.setAlpha(200 if index in (self._hover, self._active) else 130)
             painter.setBrush(arm)
             painter.setPen(Qt.NoPen)
+            arm_start = middle + half - 1.0
+            arm_line_end = max(arm_start, arm_right - 2.6)
             painter.drawRoundedRect(
-                QRectF(middle + half - 1.0, center_y - 1.1, right - middle - half + 1.0, 2.2),
-                1.1,
-                1.1,
+                QRectF(arm_start, center_y - 1.0, arm_line_end - arm_start, 2.0),
+                1.0,
+                1.0,
             )
-            # Arrow head at the chat side, so the link reads as >>>>.
-            painter.setBrush(arm)
             painter.drawPolygon(
                 [
-                    QPointF(right - 4.0, center_y - 2.6),
-                    QPointF(right, center_y),
-                    QPointF(right - 4.0, center_y + 2.6),
+                    QPointF(arm_right - 3.0, center_y - 2.1),
+                    QPointF(arm_right, center_y),
+                    QPointF(arm_right - 3.0, center_y + 2.1),
                 ]
             )
+
+            # Halo: fixed size, always inside its own slot.
+            halo = QColor(color)
+            halo.setAlpha(70)
+            painter.setBrush(halo)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(row.adjusted(-2.0, -2.0, 2.0, 2.0), 2.8, 2.8)
 
             if index == self._hover:
                 ring = QColor(self.colors.get("text", "#F8FAFC"))
                 ring.setAlpha(230)
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(QPen(ring, 1.4))
-                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
+                painter.setPen(QPen(ring, 1.2))
+                painter.drawRoundedRect(row.adjusted(-2.0, -2.0, 2.0, 2.0), 3.0, 3.0)
                 painter.setPen(Qt.NoPen)
 
             if index == self._active:
@@ -466,28 +538,24 @@ class ConversationSpine(QWidget):
                 ring = QColor(self.colors.get("text", "#F8FAFC"))
                 ring.setAlpha(255)
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(QPen(ring, 1.8))
-                painter.drawRoundedRect(row.adjusted(-3.5, -3.5, 3.5, 3.5), 4, 4)
+                painter.setPen(QPen(ring, 1.6))
+                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3.6, 3.6)
                 painter.setPen(Qt.NoPen)
-            if size >= 4.0:
-                halo = QColor(color)
-                halo.setAlpha(85)
-                painter.setBrush(halo)
-                painter.drawRoundedRect(row.adjusted(-2.5, -2.5, 2.5, 2.5), 3, 3)
 
             painter.setBrush(color)
-            painter.drawRoundedRect(row, max(1.0, size / 3.0), max(1.0, size / 3.0))
+            painter.drawRoundedRect(row, 2.6, 2.6)
 
             if index == count - 1:
                 newest = QColor(self.colors.get("text", "#F8FAFC"))
                 newest.setAlpha(170)
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(newest, 1.2))
-                painter.drawRoundedRect(row.adjusted(-3, -3, 3, 3), 3.5, 3.5)
+                painter.drawRoundedRect(row.adjusted(-2.0, -2.0, 2.0, 2.0), 3.0, 3.0)
                 painter.setPen(Qt.NoPen)
 
             self._hits.append((center_y, size, index, message))
 
+        painter.restore()
         painter.end()
 
     # ------------------------------------------------------------------
@@ -580,7 +648,8 @@ class ConversationSpine(QWidget):
     def wheelEvent(self, event):
         bar = self._bar
         if bar is None or self._scroll_maximum <= 0:
-            super().wheelEvent(event)
+            # Never let a wheel over the strip scroll an unrelated panel.
+            event.accept()
             return
         pixel = event.pixelDelta().y()
         if pixel:
@@ -590,7 +659,7 @@ class ConversationSpine(QWidget):
             if not steps:
                 steps = event.angleDelta().x() / 120.0
             if not steps:
-                super().wheelEvent(event)
+                event.accept()
                 return
             amount = steps * max(1, bar.singleStep()) * 3
         self._set_value(bar.value() - amount)
