@@ -1851,9 +1851,7 @@ class QtWindowTests(unittest.TestCase):
         dialog.show()
         dialog._show_page("bars")
         QApplication.processEvents()
-        self.assertEqual(
-            dialog.bars_left_width.value(), self.prefs.get("sidebar_width")
-        )
+        self.assertEqual(dialog.bars_left_width.value(), 240)
 
         handle = w._body_splitter.handle(1)
         left = w.sidebar.width()

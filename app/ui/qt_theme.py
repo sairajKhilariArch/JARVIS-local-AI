@@ -440,12 +440,9 @@ QSplitter#studioBody {
 QSplitter#studioBody::handle {
     background: $border_soft;
     width: 6px;
-    margin: 4px 2px;
-    border-radius: 1px;
 }
 QSplitter#studioBody::handle:hover, QSplitter#studioBody::handle:pressed {
     background: $accent;
-    margin: 0px;
 }
 QSplitter#codeBottomSplitter {
     background: transparent;
@@ -453,12 +450,9 @@ QSplitter#codeBottomSplitter {
 QSplitter#codeBottomSplitter::handle {
     background: $border_soft;
     height: 8px;
-    margin: 2px 6px;
-    border-radius: 1px;
 }
 QSplitter#codeBottomSplitter::handle:hover, QSplitter#codeBottomSplitter::handle:pressed {
     background: $accent;
-    margin: 0px;
 }
 QWidget#codeExplorer {
     background: $panel;
