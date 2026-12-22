@@ -1584,6 +1584,14 @@ class QtWindowTests(unittest.TestCase):
         assert_panels_fit()
         sidebar_handle = body.handle(1)
         right_handle = body.handle(2)
+        self.assertEqual(sidebar_handle.cursor().shape(), Qt.SplitHCursor)
+        self.assertEqual(right_handle.cursor().shape(), Qt.SplitHCursor)
+        self.assertIn("resize", sidebar_handle.toolTip().lower())
+        self.assertIn("resize", right_handle.toolTip().lower())
+        bottom_handle = w.code_bottom_splitter.handle(1)
+        self.assertEqual(bottom_handle.cursor().shape(), Qt.SplitVCursor)
+        self.assertIn("resize", bottom_handle.toolTip().lower())
+        self.assertGreater(body.handleWidth(), 0)
         start = sidebar_handle.rect().center()
 
         # Slow and fast drags in both directions follow the pointer.
@@ -1817,13 +1825,46 @@ class QtWindowTests(unittest.TestCase):
         dialog.bars_left_width.setValue(220)
         QApplication.processEvents()
         self.assertEqual(self.prefs.get("sidebar_width"), 220)
-        self.assertEqual(self.window.sidebar.maximumWidth(), 260)
+        self.assertEqual(
+            self.window.sidebar.maximumWidth(),
+            self.window.SIDEBAR_MAX_WIDTH,
+        )
 
         dialog.bars_right_width.setValue(280)
         QApplication.processEvents()
         self.assertEqual(self.prefs.get("right_panel_width"), 280)
-        self.assertEqual(self.window.activity_panel.maximumWidth(), 300)
+        self.assertEqual(
+            self.window.activity_panel.maximumWidth(),
+            self.window.RIGHT_PANEL_MAX_WIDTH,
+        )
 
+        dialog.close()
+        dialog.deleteLater()
+        QApplication.processEvents()
+
+    def test_bars_settings_refreshes_widths_after_mouse_drag(self):
+        w = self.window
+        w.resize(1440, 900)
+        w._status_timer.stop()
+        settle_events(6)
+        dialog = QtSettingsDialog(w, page="bars")
+        dialog.show()
+        dialog._show_page("bars")
+        QApplication.processEvents()
+        self.assertEqual(
+            dialog.bars_left_width.value(), self.prefs.get("sidebar_width")
+        )
+
+        handle = w._body_splitter.handle(1)
+        left = w.sidebar.width()
+        drag_handle(handle, handle.rect().center(), 80, 0, steps=8)
+        dragged = w.sidebar.width()
+        self.assertGreater(dragged, left + 40)
+        self.assertEqual(self.prefs.get("sidebar_width"), dragged)
+
+        dialog._show_page("bars")
+        QApplication.processEvents()
+        self.assertEqual(dialog.bars_left_width.value(), dragged)
         dialog.close()
         dialog.deleteLater()
         QApplication.processEvents()

@@ -118,6 +118,22 @@ STATUS_OK = "ok"
 STATUS_BAD = "bad"
 
 WORKSPACE_MODES = ("Code", "Chat")
+
+
+class ResizeSplitter(QSplitter):
+    """Splitter with resize cursors on its divider handles."""
+
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        self._handle_cursor = (
+            Qt.SplitHCursor if orientation == Qt.Horizontal else Qt.SplitVCursor
+        )
+
+    def createHandle(self):
+        handle = super().createHandle()
+        handle.setCursor(self._handle_cursor)
+        handle.setAttribute(Qt.WA_Hover, True)
+        return handle
 NAV_SECTIONS = (
     ("home", "\u2302", "Home"),
     ("chat", "\u25c8", "Chat"),
@@ -1461,7 +1477,7 @@ class QtJarvisWindow(QMainWindow):
         self._tick_session()
 
         self.input.setFocus()
-        self._setup_hud()
+        self._setup_hud(launch_on_start=True)
 
     # ------------------------------------------------------------------
     # startup settings
@@ -1528,7 +1544,7 @@ class QtJarvisWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        body = QSplitter(Qt.Horizontal)
+        body = ResizeSplitter(Qt.Horizontal)
         body.setObjectName("studioBody")
         body.setChildrenCollapsible(False)
         body.setHandleWidth(6)
@@ -1539,8 +1555,8 @@ class QtJarvisWindow(QMainWindow):
 
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setMinimumWidth(64)
-        self.sidebar.setMaximumWidth(260)
+        self.sidebar.setMinimumWidth(self.SIDEBAR_MIN_WIDTH)
+        self.sidebar.setMaximumWidth(self.SIDEBAR_MAX_WIDTH)
         body.addWidget(self.sidebar)
 
         self.center = QFrame()
@@ -1553,15 +1569,20 @@ class QtJarvisWindow(QMainWindow):
 
         self.activity_panel = QFrame()
         self.activity_panel.setObjectName("activityPanel")
-        self.activity_panel.setMinimumWidth(220)
-        self.activity_panel.setMaximumWidth(300)
+        self.activity_panel.setMinimumWidth(self.RIGHT_PANEL_MIN_WIDTH)
+        self.activity_panel.setMaximumWidth(self.RIGHT_PANEL_MAX_WIDTH)
         body.addWidget(self.activity_panel)
+        self._mark_resize_handle(body, 1, "Drag to resize the left bar")
+        self._mark_resize_handle(body, 2, "Drag to resize the right bar")
 
         body.setStretchFactor(0, 0)
         body.setStretchFactor(1, 1)
         body.setStretchFactor(2, 0)
         right_width = int(self.prefs.get("right_panel_width", 256) or 256)
-        right_width = max(220, min(300, right_width))
+        right_width = max(
+            self.RIGHT_PANEL_MIN_WIDTH,
+            min(self.RIGHT_PANEL_MAX_WIDTH, right_width),
+        )
         self._set_body_splitter_sizes([240, 760, right_width])
 
         self._right_panel_visible = bool(self.prefs.get("right_panel", True))
@@ -4744,10 +4765,10 @@ class QtJarvisWindow(QMainWindow):
                 self.sidebar_collapse_btn.setText("›")
                 self.sidebar_collapse_btn.setToolTip("Expand sidebar")
         else:
-            self.sidebar.setMinimumWidth(200)
-            self.sidebar.setMaximumWidth(260)
+            self.sidebar.setMinimumWidth(self.SIDEBAR_MIN_WIDTH)
+            self.sidebar.setMaximumWidth(self.SIDEBAR_MAX_WIDTH)
             width = int(self.prefs.get("sidebar_width", 240) or 240)
-            width = max(200, min(260, width))
+            width = max(self.SIDEBAR_MIN_WIDTH, min(self.SIDEBAR_MAX_WIDTH, width))
             if hasattr(self, "sidebar_collapse_btn"):
                 self.sidebar_collapse_btn.setText("‹")
                 self.sidebar_collapse_btn.setToolTip("Collapse sidebar")
@@ -5022,13 +5043,25 @@ class QtJarvisWindow(QMainWindow):
         if splitter is None or panel is None:
             return
         width = int(self.prefs.get("right_panel_width", 256) or 256)
-        width = max(220, min(300, width))
+        width = max(
+            self.RIGHT_PANEL_MIN_WIDTH,
+            min(self.RIGHT_PANEL_MAX_WIDTH, width),
+        )
         if not getattr(self, "_right_panel_visible", True):
             return
         sizes = splitter.sizes()
         if len(sizes) >= 3:
             sizes[2] = width
             self._set_body_splitter_sizes(sizes)
+
+    @staticmethod
+    def _mark_resize_handle(splitter, index, label):
+        """Give a divider a clear tooltip and screen-reader name."""
+        handle = splitter.handle(index)
+        if handle is None:
+            return
+        handle.setToolTip(label)
+        handle.setAccessibleName(label)
 
     def _set_body_splitter_sizes(self, sizes):
         """Set the studio splitter sizes without saving them as a drag."""
@@ -5051,13 +5084,19 @@ class QtJarvisWindow(QMainWindow):
         if index == 1 and len(sizes) >= 2 and not getattr(
             self, "_sidebar_collapsed", False
         ):
-            width = max(200, min(260, int(sizes[0])))
+            width = max(
+                self.SIDEBAR_MIN_WIDTH,
+                min(self.SIDEBAR_MAX_WIDTH, int(sizes[0])),
+            )
             self.prefs.set("sidebar_width", width)
         elif index == 2 and len(sizes) >= 3:
             panel = getattr(self, "activity_panel", None)
             if panel is None or not panel.isVisible():
                 return
-            width = max(220, min(300, int(sizes[2])))
+            width = max(
+                self.RIGHT_PANEL_MIN_WIDTH,
+                min(self.RIGHT_PANEL_MAX_WIDTH, int(sizes[2])),
+            )
             self.prefs.set("right_panel_width", width)
 
     def set_theme(self, name):
@@ -5701,8 +5740,12 @@ class QtJarvisWindow(QMainWindow):
     # Studio: Code Studio (real files, real terminal, real git)
     # ==================================================================
 
+    SIDEBAR_MIN_WIDTH = 200
+    SIDEBAR_MAX_WIDTH = 480
+    RIGHT_PANEL_MIN_WIDTH = 220
+    RIGHT_PANEL_MAX_WIDTH = 480
     CODE_BOTTOM_MIN_HEIGHT = 140
-    CODE_BOTTOM_MAX_HEIGHT = 360
+    CODE_BOTTOM_MAX_HEIGHT = 520
 
     TEXT_EXTENSIONS = {
         ".py", ".txt", ".md", ".json", ".csv", ".html", ".css", ".js",
@@ -6132,7 +6175,7 @@ class QtJarvisWindow(QMainWindow):
         bottom_panel_layout.setContentsMargins(0, 0, 0, 0)
         bottom_panel_layout.setSpacing(0)
         bottom_panel_layout.addWidget(self.code_bottom_tabs)
-        self.code_bottom_splitter = QSplitter(Qt.Vertical)
+        self.code_bottom_splitter = ResizeSplitter(Qt.Vertical)
         self.code_bottom_splitter.setObjectName("codeBottomSplitter")
         self.code_bottom_splitter.setChildrenCollapsible(False)
         self.code_bottom_splitter.setHandleWidth(8)
@@ -6141,6 +6184,9 @@ class QtJarvisWindow(QMainWindow):
         self.code_bottom_splitter.addWidget(self.code_bottom_panel)
         self.code_bottom_splitter.setStretchFactor(0, 1)
         self.code_bottom_splitter.setStretchFactor(1, 0)
+        self._mark_resize_handle(
+            self.code_bottom_splitter, 1, "Drag to resize the bottom bar"
+        )
         self.code_bottom_splitter.splitterMoved.connect(
             self._on_code_bottom_splitter_moved
         )
@@ -7883,13 +7929,12 @@ class QtJarvisWindow(QMainWindow):
         self._remove_fallback_shortcut()
         self._hud_hotkey_error = ""
 
-    def _setup_hud(self):
+    def _setup_hud(self, *, launch_on_start=False):
         """Create the one HUD instance and its global shortcut.
 
-        ``hud_launch_on_start`` opens the HUD only once per setup
-        call chain. ``show_hud`` below calls ``_setup_hud`` again, so
-        without a guard those two methods call each other forever
-        (RecursionError) whenever the preference is on.
+        Only the startup call may open the HUD for ``hud_launch_on_start``.
+        Other callers toggle or show it explicitly; auto-showing there
+        makes ``toggle_hud`` hide the HUD right after opening it.
         """
         if getattr(self, "_closed", False):
             return
@@ -7897,11 +7942,11 @@ class QtJarvisWindow(QMainWindow):
             return
         self._hud_setting_up = True
         try:
-            self._setup_hud_inner()
+            self._setup_hud_inner(launch_on_start=launch_on_start)
         finally:
             self._hud_setting_up = False
 
-    def _setup_hud_inner(self):
+    def _setup_hud_inner(self, *, launch_on_start=False):
 
         if not self.prefs.get("hud_enabled", True):
             if getattr(self, "hud", None) is not None:
@@ -7924,7 +7969,7 @@ class QtJarvisWindow(QMainWindow):
         # shows the window then calls again via showEvent path below.
         self._register_hud_hotkey(sequence)
 
-        if self.prefs.get("hud_launch_on_start", False):
+        if launch_on_start and self.prefs.get("hud_launch_on_start", False):
             # Call the HUD directly. show_hud() would call _setup_hud()
             # again and loop.
             self.hud.show_hud()

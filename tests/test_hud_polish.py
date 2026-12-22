@@ -58,7 +58,7 @@ class FakeSpeaker:
 
 
 class PolishTests(unittest.TestCase):
-    def _window(self):
+    def _window(self, prefs_overrides=None, open_hud=True):
         from PySide6.QtWidgets import QApplication
 
         app = QApplication.instance() or QApplication([])
@@ -68,6 +68,8 @@ class PolishTests(unittest.TestCase):
         from app.ui.store import ConversationStore
 
         prefs = Preferences(path=tmp / "p.json")
+        for key, value in (prefs_overrides or {}).items():
+            prefs.set(key, value, save=False)
         events = queue.Queue()
         svc = DesktopService(
             events=events, store=ConversationStore(path=tmp / "chat.json")
@@ -82,7 +84,8 @@ class PolishTests(unittest.TestCase):
         win = QtJarvisWindow(service=svc, voice=voice, prefs=prefs)
         svc.events = win.events
         voice.events = win.events
-        win.show_hud()
+        if open_hud:
+            win.show_hud()
         app.processEvents()
         return app, win, svc, voice, prefs, tmp
 
@@ -434,6 +437,28 @@ class PolishTests(unittest.TestCase):
         hud.show_hud()
         app.processEvents()
         self.assertIn("still here", hud.messages_label.text())
+        win.close()
+
+    def test_view_menu_hud_action_works_with_launch_on_start(self):
+        app, win, svc, voice, prefs, tmp = self._window(
+            {"hud_launch_on_start": True, "hud_collapsed": True}
+        )
+        hud = win.hud
+        win.show()
+        app.processEvents()
+        self.assertFalse(hud.isVisible())
+        win.view_menu_hud_action.trigger()
+        app.processEvents()
+        self.assertTrue(hud.isVisible())
+        self.assertFalse(win.isVisible())
+        win.close()
+
+    def test_hud_launch_on_start_shows_hud_on_init(self):
+        app, win, svc, voice, prefs, tmp = self._window(
+            {"hud_launch_on_start": True}, open_hud=False
+        )
+        self.assertTrue(win.hud.isVisible())
+        self.assertFalse(win.isVisible())
         win.close()
 
     def test_hud_and_main_take_turns(self):

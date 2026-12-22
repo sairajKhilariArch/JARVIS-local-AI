@@ -632,7 +632,8 @@ class QtSettingsDialog(QDialog):
             layout,
             "Bars",
             "The left, right and bottom bars keep their own settings. "
-            "Changes apply at once.",
+            "Changes apply at once. Drag the divider in the main window "
+            "to resize a bar with the mouse.",
         )
 
         left = self._section(
@@ -650,10 +651,10 @@ class QtSettingsDialog(QDialog):
             self.bars_left_var,
         )
         self.bars_left_width = QSpinBox()
-        self.bars_left_width.setRange(200, 260)
+        self.bars_left_width.setRange(200, 480)
         self.bars_left_width.setSuffix(" px")
         self.bars_left_width.setValue(
-            max(200, min(260, int(prefs.get("sidebar_width", 240) or 240)))
+            max(200, min(480, int(prefs.get("sidebar_width", 240) or 240)))
         )
         self.bars_left_width.valueChanged.connect(
             self._bars_left_width_changed
@@ -680,10 +681,10 @@ class QtSettingsDialog(QDialog):
             self.bars_right_var,
         )
         self.bars_right_width = QSpinBox()
-        self.bars_right_width.setRange(220, 300)
+        self.bars_right_width.setRange(220, 480)
         self.bars_right_width.setSuffix(" px")
         self.bars_right_width.setValue(
-            max(220, min(300, int(prefs.get("right_panel_width", 256) or 256)))
+            max(220, min(480, int(prefs.get("right_panel_width", 256) or 256)))
         )
         self.bars_right_width.valueChanged.connect(
             self._bars_right_width_changed
@@ -711,10 +712,10 @@ class QtSettingsDialog(QDialog):
             self.bars_bottom_var,
         )
         self.bars_bottom_height = QSpinBox()
-        self.bars_bottom_height.setRange(140, 360)
+        self.bars_bottom_height.setRange(140, 520)
         self.bars_bottom_height.setSuffix(" px")
         self.bars_bottom_height.setValue(
-            max(140, min(360, int(prefs.get("code_tools_height", 190) or 190)))
+            max(140, min(520, int(prefs.get("code_tools_height", 190) or 190)))
         )
         self.bars_bottom_height.valueChanged.connect(
             self._bars_bottom_height_changed
@@ -1970,6 +1971,35 @@ class QtSettingsDialog(QDialog):
                 pos_text = f"{pos[0]}, {pos[1]}" if isinstance(pos, (list, tuple)) else "default"
                 size_text = f"{size[0]} x {size[1]}" if isinstance(size, (list, tuple)) else "default"
                 label.setText(f"Position: {pos_text}   Size: {size_text}")
+
+        elif key == "bars":
+            self._set_checked(
+                getattr(self, "bars_left_var", None),
+                prefs.get("sidebar", True),
+            )
+            self._set_checked(
+                getattr(self, "bars_right_var", None),
+                prefs.get("right_panel", True),
+            )
+            self._set_checked(
+                getattr(self, "bars_bottom_var", None),
+                prefs.get("code_tools_bar", True),
+            )
+            for name, key_name, default, low, high in (
+                ("bars_left_width", "sidebar_width", 240, 200, 480),
+                ("bars_right_width", "right_panel_width", 256, 220, 480),
+                ("bars_bottom_height", "code_tools_height", 190, 140, 520),
+            ):
+                spin = getattr(self, name, None)
+                if spin is None:
+                    continue
+                try:
+                    value = int(prefs.get(key_name, default) or default)
+                except (TypeError, ValueError):
+                    value = default
+                spin.blockSignals(True)
+                spin.setValue(max(low, min(high, value)))
+                spin.blockSignals(False)
 
         elif key == "computer":
             control = prefs.get("computer_control")
