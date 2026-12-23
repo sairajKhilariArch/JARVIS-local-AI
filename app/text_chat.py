@@ -36,6 +36,7 @@ def connection_error(error):
 
     return (
         "cannot connect to lm studio" in details
+        or "cannot connect to freellmapi" in details
         or "connection refused" in details
         or "timed out" in details
         or "timeout" in details
@@ -63,7 +64,36 @@ def missing_model_error(error):
 def friendly_error(error):
     """A short, useful message for a failed answer."""
 
+    from app.llm_providers import active_connection, normalize_provider
+
     details = " ".join(str(error or "").split())
+    provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", "lmstudio"))
+
+    if provider == "freellmapi":
+        connection = active_connection()
+        lowered = details.lower()
+        if "authentication failed" in lowered or "http error 401" in lowered or "http error 403" in lowered:
+            return (
+                "FreeLLMAPI rejected the API key. Add or replace the "
+                "unified API key in Settings > AI."
+            )
+        if missing_model_error(error):
+            return (
+                f"The selected model '{connection.model}' is not available from "
+                "FreeLLMAPI. Refresh models and choose a listed model or "
+                "'auto' in Settings > AI."
+            )
+        if connection_error(error):
+            return (
+                f"I cannot reach FreeLLMAPI at {connection.base_url}. "
+                "Start the FreeLLMAPI desktop app or check the base URL in "
+                "Settings > AI, then send the message again."
+            )
+        if len(details) > MAX_ERROR_DETAILS:
+            details = details[:MAX_ERROR_DETAILS].rstrip() + "..."
+        if details:
+            return f"I could not answer that. {details}"
+        return "I could not answer that. Please try again."
 
     if missing_model_error(error):
         return (

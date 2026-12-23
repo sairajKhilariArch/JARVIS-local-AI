@@ -45,8 +45,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.ui import qt_theme
-from app.ui.design_system import Button, Switch, icon as ds_icon
+from app.ui import design_tokens, qt_theme
+from app.ui.design_system import Button, Switch, apply_icon, refresh_icons, icon as ds_icon
 
 
 def _escape(text):
@@ -239,7 +239,7 @@ class JarvisHud(QWidget):
         # confused with the Main and Menu buttons.
         self.expand_btn = Button("Collapse", kind="hud_text", parent=header)
         self.expand_btn.setObjectName("hudActionButton")
-        self.expand_btn.setFixedHeight(26)
+        self.expand_btn.setFixedHeight(design_tokens.HUD_HEADER_BUTTON_HEIGHT)
         self.expand_btn.setToolTip("Expand or collapse the HUD body")
         self.expand_btn.setCursor(Qt.PointingHandCursor)
         self.expand_btn.clicked.connect(self.toggle_collapse)
@@ -247,7 +247,7 @@ class JarvisHud(QWidget):
 
         self.screen_btn = Button("Screen", kind="hud_text", parent=header)
         self.screen_btn.setObjectName("hudActionButton")
-        self.screen_btn.setFixedHeight(26)
+        self.screen_btn.setFixedHeight(design_tokens.HUD_HEADER_BUTTON_HEIGHT)
         self.screen_btn.setToolTip("Look at the screen: menu, preview, then analyse")
         self.screen_btn.setCursor(Qt.PointingHandCursor)
         self.screen_btn.clicked.connect(self.screen_action)
@@ -255,7 +255,7 @@ class JarvisHud(QWidget):
 
         self.hide_btn = Button("Main", kind="hud_text", parent=header)
         self.hide_btn.setObjectName("hudActionButton")
-        self.hide_btn.setFixedHeight(26)
+        self.hide_btn.setFixedHeight(design_tokens.HUD_HEADER_BUTTON_HEIGHT)
         self.hide_btn.setToolTip("Hide the HUD and show the main window")
         self.hide_btn.setCursor(Qt.PointingHandCursor)
         self.hide_btn.clicked.connect(self.hide_hud)
@@ -263,7 +263,7 @@ class JarvisHud(QWidget):
 
         self.close_btn = Button("Close", kind="hud_text", parent=header)
         self.close_btn.setObjectName("hudActionButton")
-        self.close_btn.setFixedHeight(26)
+        self.close_btn.setFixedHeight(design_tokens.HUD_HEADER_BUTTON_HEIGHT)
         self.close_btn.setToolTip("Close the HUD and show the main window")
         self.close_btn.setCursor(Qt.PointingHandCursor)
         self.close_btn.clicked.connect(self.close_hud)
@@ -273,7 +273,7 @@ class JarvisHud(QWidget):
         # main window and reach the same view actions.
         self.view_menu_button = Button("Menu", kind="hud_text", parent=header)
         self.view_menu_button.setObjectName("hudActionButton")
-        self.view_menu_button.setFixedHeight(26)
+        self.view_menu_button.setFixedHeight(design_tokens.HUD_HEADER_BUTTON_HEIGHT)
         self.view_menu_button.setToolTip("View menu")
         self.view_menu_button.setAccessibleName("View menu")
         self.view_menu_button.setCursor(Qt.PointingHandCursor)
@@ -505,7 +505,7 @@ class JarvisHud(QWidget):
 
         self.compact_mic_btn = Button("Mic", kind="hud_text", parent=self.compact_row)
         self.compact_mic_btn.setObjectName("hudActionButton")
-        self.compact_mic_btn.setFixedHeight(30)
+        self.compact_mic_btn.setFixedHeight(design_tokens.HUD_COMPACT_HEIGHT)
         self.compact_mic_btn.setToolTip(
             "Microphone: click to start. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -530,7 +530,7 @@ class JarvisHud(QWidget):
         compact_layout.addWidget(self.compact_input, 1)
 
         self.compact_new_btn = Button("New", kind="hud_text", parent=self.compact_row)
-        self.compact_new_btn.setFixedHeight(30)
+        self.compact_new_btn.setFixedHeight(design_tokens.HUD_COMPACT_HEIGHT)
         self.compact_new_btn.setToolTip(
             "Start a new conversation (same history as the main window)"
         )
@@ -567,7 +567,7 @@ class JarvisHud(QWidget):
         composer_layout.setContentsMargins(0, 0, 0, 0)
 
         self.attach_btn = Button("Attach", kind="hud_attach", parent=self.composer)
-        self.attach_btn.setFixedHeight(32)
+        self.attach_btn.setFixedHeight(design_tokens.HUD_COMPOSER_HEIGHT)
         self.attach_btn.setToolTip(
             "Attach text, code or picture files. Pictures need a local "
             "vision model in LM Studio."
@@ -596,7 +596,7 @@ class JarvisHud(QWidget):
 
         self.mic_btn = Button("Mic", kind="hud_text", parent=self.composer)
         self.mic_btn.setObjectName("hudActionButton")
-        self.mic_btn.setFixedHeight(32)
+        self.mic_btn.setFixedHeight(design_tokens.HUD_COMPOSER_HEIGHT)
         self.mic_btn.setToolTip(
             "Click to start listening. Click again to stop and send. "
             "(Ctrl+Shift+M)"
@@ -606,14 +606,14 @@ class JarvisHud(QWidget):
         composer_layout.addWidget(self.mic_btn)
 
         self.send_btn = Button("Send", kind="hud_primary", parent=self.composer)
-        self.send_btn.setMinimumHeight(32)
+        self.send_btn.setMinimumHeight(design_tokens.HUD_COMPOSER_HEIGHT)
         self.send_btn.setCursor(Qt.PointingHandCursor)
         self.send_btn.setToolTip("Send message (Enter)")
         self.send_btn.clicked.connect(self.send_text)
         composer_layout.addWidget(self.send_btn)
 
         self.stop_btn = Button("Stop", kind="hud_text", parent=self.composer)
-        self.stop_btn.setFixedHeight(32)
+        self.stop_btn.setFixedHeight(design_tokens.HUD_COMPOSER_HEIGHT)
         self.stop_btn.setToolTip("Stop the current answer")
         self.stop_btn.setCursor(Qt.PointingHandCursor)
         self.stop_btn.clicked.connect(self.stop_generation)
@@ -1127,8 +1127,21 @@ class JarvisHud(QWidget):
         # Compact mode (collapsed) still shows identity (header),
         # status (header), mic + mini input (compact row) and the
         # footer. The full composer, voice row and panels expand.
+        # In expanded mode the compact row folds to zero height so there
+        # is one input area instead of two duplicate input rows.
         self.composer.setVisible(not collapsed)
         self.voice_row.setVisible(not collapsed)
+        if collapsed:
+            self.compact_row.setMinimumHeight(0)
+            self.compact_row.setMaximumHeight(16777215)
+            self.compact_row.setVisible(True)
+            self.compact_mic_btn.setVisible(True)
+            self.compact_new_btn.setVisible(True)
+        else:
+            self.compact_row.setFixedHeight(0)
+            self.compact_row.setVisible(True)
+            self.compact_mic_btn.setVisible(False)
+            self.compact_new_btn.setVisible(False)
         self.attach_chips_box.setVisible(
             not collapsed and self.attach_chips_box.isVisible()
         )
@@ -1178,6 +1191,15 @@ class JarvisHud(QWidget):
         self.body.setVisible(not self._collapsed)
         self.composer.setVisible(not self._collapsed)
         self.voice_row.setVisible(not self._collapsed)
+        if self._collapsed:
+            self.compact_row.setMinimumHeight(0)
+            self.compact_row.setMaximumHeight(16777215)
+            self.compact_mic_btn.setVisible(True)
+            self.compact_new_btn.setVisible(True)
+        else:
+            self.compact_row.setFixedHeight(0)
+            self.compact_mic_btn.setVisible(False)
+            self.compact_new_btn.setVisible(False)
         if self._collapsed:
             self._expanded_size = self.size()
             self.canvas._compact_hint = True
@@ -1316,6 +1338,7 @@ class JarvisHud(QWidget):
         self.colors = colors
         self.canvas.set_colors(colors)
         self.setStyleSheet(qt_theme.stylesheet(colors))
+        refresh_icons(self, colors)
         self.refresh_footer()
         self._fit_hud_controls()
 
@@ -2387,7 +2410,7 @@ class JarvisHud(QWidget):
         try:
             self.mic_btn.setChecked(False)
             self.mic_btn.setText("")
-            self.mic_btn.setIcon(ds_icon("mic", self.colors, 16))
+            apply_icon(self.mic_btn, "mic", self.colors, 16)
         except Exception:
             pass
         try:

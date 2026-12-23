@@ -54,7 +54,7 @@ class QuickPickDialog(QDialog):
 
         heading = QLabel(title.upper())
         heading.setFont(fonts["tiny"])
-        heading.setStyleSheet(f"color:{colors['subtle']};")
+        heading.setProperty("role", "subtle")
         layout.addWidget(heading)
 
         self.search = QLineEdit()
@@ -72,7 +72,7 @@ class QuickPickDialog(QDialog):
 
         hint = QLabel("Enter or click to open  ·  Esc to close")
         hint.setFont(fonts["tiny"])
-        hint.setStyleSheet(f"color:{colors['subtle']};")
+        hint.setProperty("role", "subtle")
         layout.addWidget(hint)
 
         self.search.textChanged.connect(self._filter)
@@ -161,7 +161,7 @@ class CodeSettingsDialog(QDialog):
 
         heading = QLabel("EDITOR SETTINGS")
         heading.setFont(fonts["tiny"])
-        heading.setStyleSheet(f"color:{colors['subtle']};")
+        heading.setProperty("role", "subtle")
         layout.addWidget(heading)
 
         self.font_size = QSpinBox()
@@ -219,7 +219,7 @@ class CodeSettingsDialog(QDialog):
         note = QLabel(hint)
         note.setFont(self.fonts["tiny"])
         note.setWordWrap(True)
-        note.setStyleSheet(f"color:{self.colors['subtle']};")
+        note.setProperty("role", "subtle")
         text.addWidget(note)
         row_layout.addLayout(text, 1)
         row_layout.addWidget(control, 0, Qt.AlignVCenter)

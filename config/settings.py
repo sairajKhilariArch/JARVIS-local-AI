@@ -17,6 +17,23 @@ class Settings:
     LLM_MODEL = "granite-4.2-8b"
     LLM_TIMEOUT = 180
 
+    # Active provider: "lmstudio" (default) or "freellmapi".
+    # LM Studio stays configured independently from FreeLLMAPI.
+    LLM_PROVIDER = "lmstudio"
+    LM_STUDIO_MODEL = "granite-4.2-8b"
+
+    # FreeLLMAPI (Microsoft Store desktop app or self-hosted gateway).
+    # Empty FREELLMAPI_BASE_URL means: discover the desktop config port, or
+    # use documented defaults (desktop 31415, self-hosted 3001). Users can
+    # override it with the environment variable or Settings > AI.
+    FREELLMAPI_BASE_URL = os.environ.get("FREELLMAPI_BASE_URL", "").strip()
+    FREELLMAPI_MODEL = "auto"
+    FREELLMAPI_ACTIVE_BASE_URL = ""
+    FREELLMAPI_BASE_URL_SOURCE = ""
+    FREELLMAPI_STATUS_TIMEOUT = 2
+    # Full connection test sends one minimal inference request (max_tokens=1).
+    FREELLMAPI_TEST_TIMEOUT = 30
+
     # Answer style. 0.0 is focused; 1.0 is more creative.
     LLM_TEMPERATURE = 0.7
 

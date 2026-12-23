@@ -18,6 +18,11 @@ DEFAULTS = {
     "model": None,
     "temperature": None,
     "max_tokens": None,
+    # AI provider selection and FreeLLMAPI settings. The API key is never
+    # stored here; it lives in the OS credential store.
+    "llm_provider": "lmstudio",
+    "freellmapi_base_url": "",
+    "freellmapi_model": "auto",
     "voice_mode": "text_voice",
     "voice_choices": {},
     "wake_word": False,
@@ -152,6 +157,25 @@ class Preferences:
             "Build", "Plan", "Mission", "Skills",
         ):
             self.values["prompt_mode"] = DEFAULTS["prompt_mode"]
+
+        if self.values.get("llm_provider") not in ("lmstudio", "freellmapi"):
+            self.values["llm_provider"] = DEFAULTS["llm_provider"]
+
+        base_url = self.values.get("freellmapi_base_url")
+        if not isinstance(base_url, str):
+            self.values["freellmapi_base_url"] = ""
+        else:
+            self.values["freellmapi_base_url"] = base_url.strip()
+
+        free_model = self.values.get("freellmapi_model")
+        if not isinstance(free_model, str) or not free_model.strip():
+            self.values["freellmapi_model"] = DEFAULTS["freellmapi_model"]
+        else:
+            self.values["freellmapi_model"] = free_model.strip()
+
+        model = self.values.get("model")
+        if model is not None and (not isinstance(model, str) or not model.strip()):
+            self.values["model"] = None
 
         temperature = self.values.get("temperature")
         if temperature is not None and not isinstance(

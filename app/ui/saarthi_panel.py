@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -37,7 +38,8 @@ from app.saarthi.ui_model import (
     run_status_label,
     run_status_symbol,
 )
-from app.ui.design_system import Badge, Button, Card, heading_label, icon
+from app.ui import design_tokens
+from app.ui.design_system import Badge, Button, Card, FlowWidget, heading_label, icon
 
 
 def _short_time(stamp):
@@ -122,7 +124,7 @@ class RunDetailsDialog(QDialog):
         if record.get("error"):
             error = QLabel(f"Error: {record['error']}")
             error.setWordWrap(True)
-            error.setStyleSheet(f"color:{colors['error_text']};")
+            error.setProperty("role", "error")
             layout.addWidget(error)
 
         close = Button("Close", kind="secondary", colors=colors)
@@ -147,6 +149,7 @@ class SaarthiPage(QWidget):
         self._cancel_intent = set()
         self._project_signature = None
         self._runs_signature = None
+        self._header_compact = None
 
         worker = getattr(getattr(app, "service", None), "saarthi", None)
         info = self._config_info(worker)
@@ -234,7 +237,6 @@ class SaarthiPage(QWidget):
         scroll.setWidget(inner)
         outer.addWidget(scroll)
 
-        head = QHBoxLayout()
         self.back_button = Button(
             "Back",
             kind="secondary",
@@ -245,41 +247,44 @@ class SaarthiPage(QWidget):
         self.back_button.setToolTip("Return to the previous JARVIS section")
         self.back_button.clicked.connect(self._request_back)
         self.back_button.setVisible(False)
-        head.addWidget(self.back_button, 0, Qt.AlignTop)
-        titles = QVBoxLayout()
-        titles.setSpacing(2)
-        title = heading_label("Saarthi Studio", 1)
-        title.setFont(fonts["title"])
-        subtitle = QLabel(
+        self._header_title = heading_label("Saarthi Studio", 1)
+        self._header_title.setObjectName("saarthiTitle")
+        self._header_title.setFont(fonts["title"])
+        self._header_title.setMinimumWidth(0)
+        self._header_subtitle = QLabel(
             "Development tasks handled by Saarthi Studio. Saarthi projects "
             "are separate from JARVIS Code Studio workspaces."
         )
-        subtitle.setWordWrap(True)
-        subtitle.setFont(fonts["small"])
-        subtitle.setStyleSheet(f"color:{colors['muted']};")
-        titles.addWidget(title)
-        titles.addWidget(subtitle)
-        head.addLayout(titles, 1)
+        self._header_subtitle.setObjectName("saarthiSubtitle")
+        self._header_subtitle.setWordWrap(True)
+        self._header_subtitle.setFont(fonts["small"])
+        self._header_subtitle.setMinimumWidth(0)
+        self._header_subtitle.setProperty("role", "muted")
         self.connection_badge = Badge("Disabled", "muted")
-        head.addWidget(self.connection_badge, 0, Qt.AlignTop)
         self.check_button = Button(
             "Reconnect", kind="secondary", icon_name="refresh", colors=colors
         )
         self.check_button.setToolTip("Check the Saarthi Studio connection in the background")
         self.check_button.clicked.connect(self.request_check)
-        head.addWidget(self.check_button, 0, Qt.AlignTop)
-        layout.addLayout(head)
+        self._header = QWidget(inner)
+        self._header.setObjectName("saarthiHeader")
+        self._header_grid = QGridLayout(self._header)
+        self._header_grid.setContentsMargins(0, 0, 0, 0)
+        self._header_grid.setHorizontalSpacing(8)
+        self._header_grid.setVerticalSpacing(4)
+        self._arrange_header(True)
+        layout.addWidget(self._header)
 
         self.setup_hint = QLabel("")
         self.setup_hint.setWordWrap(True)
         self.setup_hint.setFont(fonts["small"])
-        self.setup_hint.setStyleSheet(f"color:{colors['muted']};")
+        self.setup_hint.setProperty("role", "muted")
         layout.addWidget(self.setup_hint)
 
         self.page_error = QLabel("")
         self.page_error.setWordWrap(True)
         self.page_error.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.page_error.setStyleSheet(f"color:{colors['error_text']};")
+        self.page_error.setProperty("role", "error")
         self.page_error.setVisible(False)
         layout.addWidget(self.page_error)
 
@@ -288,6 +293,50 @@ class SaarthiPage(QWidget):
         self._build_task(layout)
         self._build_runs(layout)
         layout.addStretch(1)
+
+    def _arrange_header(self, compact):
+        """Place header controls in one row or two rows for narrow pages."""
+        compact = bool(compact)
+        grid = self._header_grid
+        widgets = (
+            self.back_button,
+            self._header_title,
+            self._header_subtitle,
+            self.connection_badge,
+            self.check_button,
+        )
+        while grid.count():
+            item = grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(self._header)
+        for column in range(4):
+            grid.setColumnStretch(column, 0)
+        if compact:
+            # Top row: Back (when shown) | badge | Reconnect.
+            # Title and subtitle get full width below, so neither is squeezed.
+            grid.addWidget(self.back_button, 0, 0, Qt.AlignTop)
+            grid.setColumnStretch(1, 1)
+            grid.addWidget(self.connection_badge, 0, 2, Qt.AlignTop | Qt.AlignRight)
+            grid.addWidget(self.check_button, 0, 3, Qt.AlignTop)
+            grid.addWidget(self._header_title, 1, 0, 1, 4)
+            grid.addWidget(self._header_subtitle, 2, 0, 1, 4)
+        else:
+            grid.addWidget(self.back_button, 0, 0, Qt.AlignTop)
+            grid.addWidget(self._header_title, 0, 1)
+            grid.addWidget(self._header_subtitle, 1, 1)
+            grid.addWidget(self.connection_badge, 0, 2, Qt.AlignTop)
+            grid.addWidget(self.check_button, 0, 3, Qt.AlignTop)
+            grid.setColumnStretch(1, 1)
+        self._header_compact = compact
+        grid.invalidate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_header_grid"):
+            compact = event.size().width() < design_tokens.BREAKPOINT_CONTENT_COMPACT
+            if compact != self._header_compact:
+                self._arrange_header(compact)
 
     def _build_connection(self, parent_layout):
         colors = self.colors
@@ -311,12 +360,12 @@ class SaarthiPage(QWidget):
         box.addWidget(self.last_connected_label)
         self.connection_error_label = QLabel("")
         self.connection_error_label.setWordWrap(True)
-        self.connection_error_label.setStyleSheet(f"color:{colors['error_text']};")
+        self.connection_error_label.setProperty("role", "error")
         box.addWidget(self.connection_error_label)
         self.connection_note = QLabel("")
         self.connection_note.setWordWrap(True)
         self.connection_note.setFont(self.fonts["small"])
-        self.connection_note.setStyleSheet(f"color:{colors['muted']};")
+        self.connection_note.setProperty("role", "muted")
         box.addWidget(self.connection_note)
         parent_layout.addWidget(card)
 
@@ -331,16 +380,15 @@ class SaarthiPage(QWidget):
         self.active_workspace_label.setWordWrap(True)
         box.addWidget(self.active_workspace_label)
 
-        row = QHBoxLayout()
-        row.setSpacing(8)
         self.project_list = QListWidget()
         self.project_list.setObjectName("saarthiProjectList")
         self.project_list.setMaximumHeight(120)
+        self.project_list.setTextElideMode(Qt.ElideRight)
         self.project_list.currentItemChanged.connect(self._project_row_changed)
         self.project_list.itemActivated.connect(self._project_row_activated)
-        row.addWidget(self.project_list, 1)
-        side = QVBoxLayout()
-        side.setSpacing(6)
+        box.addWidget(self.project_list)
+        side_host = FlowWidget(spacing=6, row_spacing=6)
+        side = side_host.flow
         self.refresh_projects_button = Button(
             "Load projects", kind="secondary", icon_name="refresh", colors=colors
         )
@@ -354,34 +402,40 @@ class SaarthiPage(QWidget):
         )
         self.activate_button.clicked.connect(self.request_activation)
         side.addWidget(self.activate_button)
-        side.addStretch(1)
-        row.addLayout(side)
-        box.addLayout(row)
+        box.addWidget(side_host)
 
         self.projects_empty = QLabel(
             "No Saarthi projects loaded yet. Use Load projects after connecting."
         )
         self.projects_empty.setWordWrap(True)
         self.projects_empty.setFont(self.fonts["small"])
-        self.projects_empty.setStyleSheet(f"color:{colors['muted']};")
+        self.projects_empty.setProperty("role", "muted")
         box.addWidget(self.projects_empty)
 
-        create_row = QHBoxLayout()
-        create_row.setSpacing(6)
+        create_fields = QHBoxLayout()
+        create_fields.setSpacing(6)
         self.new_project_name = QLineEdit()
         self.new_project_name.setPlaceholderText("New project name")
         self.new_project_name.setAccessibleName("New Saarthi project name")
-        create_row.addWidget(self.new_project_name, 1)
+        self.new_project_name.setMinimumWidth(80)
+        self.new_project_name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        create_fields.addWidget(self.new_project_name, 1)
         self.new_project_folder = QLineEdit()
         self.new_project_folder.setPlaceholderText("Folder (optional)")
         self.new_project_folder.setAccessibleName("New Saarthi project folder")
-        create_row.addWidget(self.new_project_folder, 2)
+        self.new_project_folder.setMinimumWidth(80)
+        self.new_project_folder.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        create_fields.addWidget(self.new_project_folder, 1)
+        box.addLayout(create_fields)
+        create_actions = QHBoxLayout()
+        create_actions.setContentsMargins(0, 0, 0, 0)
+        create_actions.addStretch(1)
         self.create_button = Button(
             "Create project", kind="secondary", icon_name="plus", colors=colors
         )
         self.create_button.clicked.connect(self.request_create_project)
-        create_row.addWidget(self.create_button)
-        box.addLayout(create_row)
+        create_actions.addWidget(self.create_button)
+        box.addLayout(create_actions)
 
         self.project_message = QLabel("")
         self.project_message.setWordWrap(True)
@@ -390,7 +444,7 @@ class SaarthiPage(QWidget):
         self.project_error = QLabel("")
         self.project_error.setWordWrap(True)
         self.project_error.setFont(self.fonts["small"])
-        self.project_error.setStyleSheet(f"color:{colors['error_text']};")
+        self.project_error.setProperty("role", "error")
         box.addWidget(self.project_error)
         parent_layout.addWidget(card)
 
@@ -407,7 +461,7 @@ class SaarthiPage(QWidget):
         )
         intro.setWordWrap(True)
         intro.setFont(self.fonts["small"])
-        intro.setStyleSheet(f"color:{colors['muted']};")
+        intro.setProperty("role", "muted")
         box.addWidget(intro)
 
         self.task_edit = QPlainTextEdit()
@@ -434,7 +488,7 @@ class SaarthiPage(QWidget):
         self.task_message = QLabel("")
         self.task_message.setWordWrap(True)
         self.task_message.setFont(self.fonts["small"])
-        self.task_message.setStyleSheet(f"color:{colors['error_text']};")
+        self.task_message.setProperty("role", "error")
         box.addWidget(self.task_message)
 
         row = QHBoxLayout()
@@ -463,14 +517,14 @@ class SaarthiPage(QWidget):
         )
         note.setWordWrap(True)
         note.setFont(self.fonts["small"])
-        note.setStyleSheet(f"color:{colors['muted']};")
+        note.setProperty("role", "muted")
         box.addWidget(note)
         self.runs_empty = QLabel(
             "No Saarthi runs yet. Submitted tasks will appear here."
         )
         self.runs_empty.setWordWrap(True)
         self.runs_empty.setFont(self.fonts["small"])
-        self.runs_empty.setStyleSheet(f"color:{colors['muted']};")
+        self.runs_empty.setProperty("role", "muted")
         box.addWidget(self.runs_empty)
         self.runs_container = QWidget()
         self.runs_layout = QVBoxLayout(self.runs_container)
@@ -856,6 +910,7 @@ class SaarthiPage(QWidget):
         self.colors = colors
         self.fonts = fonts
         for label, token in (
+            (getattr(self, "_header_subtitle", None), "muted"),
             (getattr(self, "connection_error_label", None), "error_text"),
             (getattr(self, "project_error", None), "error_text"),
             (getattr(self, "task_message", None), "error_text"),
@@ -980,8 +1035,11 @@ class SaarthiPage(QWidget):
                 label += "  (active)"
             row = QListWidgetItem(label)
             row.setData(Qt.UserRole, item.get("id"))
-            if item.get("folder") or item.get("folder_path"):
-                row.setToolTip(item.get("folder_path") or item.get("folder"))
+            tip = str(label)
+            folder_text = item.get("folder_path") or item.get("folder")
+            if folder_text:
+                tip += f"\n{folder_text}"
+            row.setToolTip(tip)
             self.project_list.addItem(row)
             if item.get("id") == model.selected_project_id:
                 self.project_list.setCurrentItem(row)
@@ -1036,6 +1094,7 @@ class SaarthiPage(QWidget):
         title = QLabel(record.get("task_description") or "Saarthi task")
         title.setFont(self.fonts["bold"])
         title.setWordWrap(True)
+        title.setMinimumWidth(0)
         top.addWidget(title, 1)
         status = record.get("status") or ""
         badge = Badge(
@@ -1045,26 +1104,33 @@ class SaarthiPage(QWidget):
         top.addWidget(badge, 0, Qt.AlignTop)
         box.addLayout(top)
 
+        def _card_label(text, small=False):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            label.setMinimumWidth(0)
+            if small:
+                label.setFont(self.fonts["small"])
+            return label
+
         project_name = self._project_for_run(record)
-        box.addWidget(QLabel(f"Project: {project_name}"))
-        run_label = QLabel(f"Run ID: {record.get('run_id') or 'Unknown'}")
+        box.addWidget(_card_label(f"Project: {project_name}"))
+        run_label = _card_label(f"Run ID: {record.get('run_id') or 'Unknown'}", small=True)
         run_label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        run_label.setFont(self.fonts["small"])
         box.addWidget(run_label)
 
         current = record.get("running_step")
         if isinstance(current, dict):
-            box.addWidget(QLabel(
+            box.addWidget(_card_label(
                 f"Current step: {current.get('action', '')} — {current.get('summary', '')}"
             ))
         elif status == "queued":
             position = record.get("queue_position")
-            box.addWidget(QLabel(
+            box.addWidget(_card_label(
                 "Current step: waiting to start"
                 + (f" (queue position {position})" if position else "")
             ))
         else:
-            box.addWidget(QLabel("Current step: none reported"))
+            box.addWidget(_card_label("Current step: none reported"))
 
         steps = record.get("completed_steps") or []
         if steps:
@@ -1078,36 +1144,36 @@ class SaarthiPage(QWidget):
             completed_label.setFont(self.fonts["small"])
             box.addWidget(completed_label)
         if record.get("last_update"):
-            box.addWidget(QLabel(f"Last update: {record.get('last_update')}"))
+            box.addWidget(_card_label(f"Last update: {record.get('last_update')}"))
         if record.get("pending_action"):
             pending = record["pending_action"]
-            box.addWidget(QLabel(
+            box.addWidget(_card_label(
                 "Approval request: "
                 + (pending.get("summary") or pending.get("tag") or "Action waiting")
             ))
         if record.get("error"):
             error = QLabel(f"Error: {record['error']}")
             error.setWordWrap(True)
-            error.setStyleSheet(f"color:{colors['error_text']};")
+            error.setProperty("role", "error")
             box.addWidget(error)
         final = record.get("final_output")
         if isinstance(final, dict):
             if final.get("available"):
-                box.addWidget(QLabel(
+                box.addWidget(_card_label(
                     "Final output: available. Open details to read the exact result."
                 ))
             elif final.get("received") or status == "succeeded":
-                box.addWidget(QLabel(
+                box.addWidget(_card_label(
                     "Final output: not available. The run succeeded, but its "
                     "output could not be retrieved."
                 ))
         if record.get("monitoring_error"):
-            box.addWidget(QLabel(
+            box.addWidget(_card_label(
                 f"Monitoring: {record['monitoring_error']}"
             ))
 
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
+        actions_host = FlowWidget(spacing=6, row_spacing=6)
+        actions = actions_host.flow
         details = Button("View details", kind="secondary", colors=colors)
         details.setToolTip(f"Open details for run {record.get('run_id')}")
         details.clicked.connect(
@@ -1133,8 +1199,7 @@ class SaarthiPage(QWidget):
                 self.request_run_cancellation(rid)
             )
             actions.addWidget(cancel)
-        actions.addStretch(1)
-        box.addLayout(actions)
+        box.addWidget(actions_host)
         return card
 
     def show_run_details(self, run_id):

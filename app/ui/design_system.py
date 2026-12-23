@@ -10,9 +10,13 @@ they are the component kinds, styled once in qt_theme.py.
 """
 from pathlib import Path
 
-from PySide6.QtCore import Property, QPropertyAnimation, QSize, Qt
+from PySide6.QtCore import Property, QPoint, QPropertyAnimation, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QKeyEvent, QMouseEvent, QPainter, QPixmap
-from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel,
+    QLayout, QPushButton, QSizePolicy, QStyle, QStyleOptionButton,
+    QStylePainter, QToolButton, QVBoxLayout, QWidget,
+)
 
 from app.ui import design_tokens as _tokens
 
@@ -450,8 +454,9 @@ class SwitchRow(QWidget):
         self.switch = switch
         self.state_text = QLabel("On" if switch.isChecked() else "Off")
         self.state_text.setObjectName("switchState")
-        self.title_button = QPushButton(title)
+        self.title_button = ElidedButton(title)
         self.title_button.setObjectName("settingToggle")
+        self.title_button.setToolTip(title)
         self.title_button.setCheckable(True)
         self.title_button.setCursor(Qt.PointingHandCursor)
         self.title_button.setAccessibleName(title)
@@ -503,8 +508,9 @@ def switch_with_label(text, switch, parent=None, state=True):
     layout = QHBoxLayout(row)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
-    button = QPushButton(text)
+    button = ElidedButton(text)
     button.setObjectName("settingToggle")
+    button.setToolTip(text)
     button.setCheckable(True)
     button.setCursor(Qt.PointingHandCursor)
     button.setAccessibleName(text)
@@ -541,8 +547,30 @@ def switch_with_label(text, switch, parent=None, state=True):
 
 def apply_icon(button, name, colors, size=18):
     if isinstance(button, QAbstractButton):
+        button.setProperty("dsIconName", str(name))
+        button.setProperty("dsIconSize", int(size))
         button.setIcon(icon(name, colors, size))
         button.setIconSize(QSize(size, size))
+
+
+def refresh_icons(root, colors):
+    """Retint every icon that was applied through apply_icon()."""
+    if root is None:
+        return
+    if isinstance(root, QAbstractButton):
+        buttons = [root]
+    else:
+        buttons = root.findChildren(QAbstractButton)
+    for button in buttons:
+        name = button.property("dsIconName")
+        if not name:
+            continue
+        try:
+            size = int(button.property("dsIconSize") or _tokens.ICON_SIZE)
+            button.setIcon(icon(str(name), colors, size))
+            button.setIconSize(QSize(size, size))
+        except (RuntimeError, TypeError, ValueError):
+            continue
 
 
 # ======================================================================
@@ -675,3 +703,281 @@ def heading_label(text, level=2, parent=None):
     label.setObjectName(names.get(level, "settingTitle"))
     label.setWordWrap(True)
     return label
+
+
+class ElidedLabel(QLabel):
+    """Single-line label that elides to its width and keeps the full text.
+
+    text() still returns the full string, so callers and tests keep the real
+    value. The full text is always available as a tooltip. The label can
+    shrink inside horizontal layouts instead of pushing siblings out.
+    """
+
+    def __init__(self, text="", parent=None, mode=Qt.ElideRight):
+        super().__init__(parent)
+        self._full_text = ""
+        self._elide_mode = mode
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        self.setText(text)
+
+    def setText(self, text):
+        value = "" if text is None else str(text)
+        old = self._full_text
+        self._full_text = value
+        super().setText(value)
+        if not self.toolTip() or self.toolTip() == old:
+            self.setToolTip(value)
+        self.updateGeometry()
+        self.update()
+
+    def full_text(self):
+        return self._full_text
+
+    def set_elide_mode(self, mode):
+        self._elide_mode = mode
+        self.update()
+
+    def sizeHint(self):
+        metrics = self.fontMetrics()
+        width = metrics.horizontalAdvance(self._full_text) + 8
+        return QSize(min(width, 560), metrics.height() + 4)
+
+    def minimumSizeHint(self):
+        return QSize(40, self.fontMetrics().height() + 2)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        rect = self.contentsRect()
+        elided = self.fontMetrics().elidedText(
+            self._full_text, self._elide_mode, max(0, rect.width())
+        )
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(rect, int(self.alignment() | Qt.AlignVCenter), elided)
+        painter.end()
+
+
+class ElidedButton(QPushButton):
+    """Push button that draws elided text and exposes the full text.
+
+    QSS still paints the button surface (normal, hover, checked, disabled).
+    The text is elided only when the button is narrower than its label, and
+    the full label is always in the tooltip.
+    """
+
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self._full_text = ""
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMinimumWidth(0)
+        self.setText(text)
+
+    def setText(self, text):
+        value = "" if text is None else str(text)
+        old = self._full_text
+        self._full_text = value
+        super().setText(value)
+        if not self.toolTip() or self.toolTip() == old:
+            self.setToolTip(value)
+        self.updateGeometry()
+        self.update()
+
+    def full_text(self):
+        return self._full_text
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        right_pad = 28
+        if not self.icon().isNull():
+            right_pad += self.iconSize().width() + 4
+        needed = (
+            self.fontMetrics().horizontalAdvance(self._full_text) + right_pad
+        )
+        width = min(max(hint.width(), needed), 320)
+        return QSize(width, hint.height())
+
+    def paintEvent(self, event):
+        painter = QStylePainter(self)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ""
+        option.icon = QIcon()
+        painter.drawControl(QStyle.CE_PushButton, option)
+        left_pad = 10
+        icon = self.icon()
+        if not icon.isNull():
+            size = self.iconSize()
+            icon_rect = QRect(
+                left_pad, (self.height() - size.height()) // 2,
+                size.width(), size.height(),
+            )
+            icon.paint(painter, icon_rect)
+            left_pad += size.width() + 4
+        rect = self.contentsRect().adjusted(left_pad, 0, -10, 0)
+        elided = self.fontMetrics().elidedText(
+            self._full_text, Qt.ElideRight, max(0, rect.width())
+        )
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(
+            rect, int(Qt.AlignLeft | Qt.AlignVCenter), elided
+        )
+        painter.end()
+
+
+class FlowLayout(QLayout):
+    """Left-to-right layout that wraps items to the next line.
+
+    Qt box layouts squeeze children below their readable size when the
+    window gets narrow. This layout keeps every item at its sizeHint and
+    wraps overflow to a new row, so button labels and controls never clip.
+    """
+
+    def __init__(self, parent=None, spacing=None, row_spacing=None):
+        super().__init__(parent)
+        self._items = []
+        self._spacing = (
+            _tokens.FLOW_SPACING if spacing is None else int(spacing)
+        )
+        self._row_spacing = (
+            _tokens.FLOW_ROW_SPACING
+            if row_spacing is None else int(row_spacing)
+        )
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):  # noqa: N802 (Qt naming)
+        self._items.append(item)
+        self.invalidate()
+
+    def addWidget(self, widget):  # noqa: N802 (Qt naming)
+        super().addWidget(widget)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):  # noqa: N802 (Qt naming)
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index):  # noqa: N802 (Qt naming)
+        if 0 <= index < len(self._items):
+            item = self._items.pop(index)
+            self.invalidate()
+            return item
+        return None
+
+    def expandingDirections(self):  # noqa: N802 (Qt naming)
+        return Qt.Horizontal
+
+    def hasHeightForWidth(self):  # noqa: N802 (Qt naming)
+        return True
+
+    def heightForWidth(self, width):  # noqa: N802 (Qt naming)
+        return self._do_layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):  # noqa: N802 (Qt naming)
+        super().setGeometry(rect)
+        self._do_layout(rect, False)
+
+    def sizeHint(self):  # noqa: N802 (Qt naming)
+        left, top, right, bottom = self.getContentsMargins()
+        width = 0
+        height = 0
+        for item in self._items:
+            widget = item.widget()
+            if widget is not None and widget.isHidden():
+                continue
+            if item.isEmpty():
+                continue
+            hint = item.sizeHint()
+            width += hint.width() + self._spacing
+            height = max(height, hint.height())
+        if width:
+            width -= self._spacing
+        return QSize(
+            width + left + right, height + top + bottom
+        )
+
+    def minimumSize(self):  # noqa: N802 (Qt naming)
+        left, top, right, bottom = self.getContentsMargins()
+        width = 0
+        height = 0
+        for item in self._items:
+            widget = item.widget()
+            if widget is not None and widget.isHidden():
+                continue
+            if item.isEmpty():
+                continue
+            hint = item.minimumSize()
+            width = max(width, hint.width())
+            height = max(height, hint.height())
+        return QSize(width + left + right, height + top + bottom)
+
+    def _do_layout(self, rect, test_only):
+        left, top, right, bottom = self.getContentsMargins()
+        area = rect.adjusted(left, top, -right, -bottom)
+        x = area.x()
+        y = area.y()
+        line_height = 0
+        used_width = 0
+        max_width = max(0, area.width())
+        for item in self._items:
+            widget = item.widget()
+            if widget is not None and widget.isHidden():
+                continue
+            if item.isEmpty():
+                continue
+            hint = item.sizeHint()
+            next_x = x + hint.width()
+            if line_height > 0 and next_x > area.x() + max_width:
+                x = area.x()
+                y += line_height + self._row_spacing
+                line_height = 0
+                next_x = x + hint.width()
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x + self._spacing
+            used_width = max(used_width, next_x - area.x())
+            line_height = max(line_height, hint.height())
+        total_height = (y - area.y()) + line_height
+        return total_height + top + bottom
+
+
+class FlowWidget(QWidget):
+    """QWidget that hosts a FlowLayout and reports height-for-width.
+
+    A plain QWidget around a layout can be given its one-line sizeHint by
+    a parent box layout, which clips wrapped rows. This container advertises
+    height-for-width so the parent allocates every wrapped row.
+    """
+
+    def __init__(self, parent=None, spacing=None, row_spacing=None):
+        super().__init__(parent)
+        self.flow = FlowLayout(self, spacing, row_spacing)
+        policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setMinimumWidth(0)
+
+    def hasHeightForWidth(self):  # noqa: N802 (Qt naming)
+        return True
+
+    def heightForWidth(self, width):  # noqa: N802 (Qt naming)
+        return self.flow.heightForWidth(width)
+
+    def _sync_min_height(self, width=None):
+        current_width = int(self.width() if width is None else width)
+        if current_width <= 0:
+            return
+        needed = int(self.flow.heightForWidth(current_width))
+        if needed > 0 and self.minimumHeight() != needed:
+            self.setMinimumHeight(needed)
+            self.updateGeometry()
+
+    def resizeEvent(self, event):  # noqa: N802 (Qt naming)
+        super().resizeEvent(event)
+        self._sync_min_height(event.size().width())
+
+    def showEvent(self, event):  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        self._sync_min_height()

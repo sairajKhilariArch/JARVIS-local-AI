@@ -1,35 +1,97 @@
-﻿
 import json
 import urllib.request
 import urllib.error
 
+from app.llm_providers import active_connection, openai_chat_url
 from config.settings import Settings
 
 
 class LLMClient:
 
     def __init__(self):
-        self.base_url = Settings.LM_STUDIO_BASE_URL
-        self.model = Settings.LLM_MODEL
+        self.provider = "lmstudio"
+        self.label = "LM Studio"
+        self.base_url = ""
+        self.model = ""
         self.timeout = Settings.LLM_TIMEOUT
+        self.api_key = ""
+        self._refresh_settings()
 
     def _refresh_settings(self):
-        """Use the current model and request settings for each answer."""
+        """Use the active provider's current URL, key, model and settings."""
 
-        self.base_url = str(Settings.LM_STUDIO_BASE_URL or "").rstrip("/")
-        self.model = str(Settings.LLM_MODEL or "")
-        self.timeout = Settings.LLM_TIMEOUT
+        connection = active_connection()
+        self.provider = connection.provider
+        self.label = connection.label
+        self.base_url = connection.base_url
+        self.model = connection.model
+        self.timeout = connection.timeout
+        self.api_key = connection.api_key
+
+    def _headers(self):
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            # Bearer auth is scoped to this request and never logged.
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
+
+    def _safe_details(self, text):
+        value = str(text or "")
+        if self.api_key:
+            value = value.replace(self.api_key, "[redacted]")
+        return value
+
+    def _url(self):
+        if not self.base_url:
+            raise RuntimeError(
+                f"Cannot connect to {self.label}: the base URL is not configured."
+            )
+        try:
+            return openai_chat_url(self.base_url)
+        except ValueError as error:
+            raise RuntimeError(
+                f"Cannot connect to {self.label}: {error}"
+            ) from error
+
+    def _http_error(self, error, details):
+        details = self._safe_details(details)
+        if self.provider == "freellmapi":
+            if error.code in (401, 403):
+                return (
+                    "FreeLLMAPI authentication failed (HTTP "
+                    f"{error.code}). Add or replace the unified API key in "
+                    "Settings > AI."
+                )
+            if error.code == 404:
+                return (
+                    "FreeLLMAPI model unavailable (HTTP 404): "
+                    + (details or "the selected model was not found.")
+                )
+            return f"FreeLLMAPI HTTP Error {error.code}: {details}"
+        return f"LM Studio HTTP Error {error.code}: {details}"
+
+    def _connection_error(self, reason):
+        safe_reason = self._safe_details(reason)
+        if self.provider == "freellmapi":
+            return (
+                f"Cannot connect to FreeLLMAPI at {self.base_url}: {safe_reason}"
+            )
+        return f"Cannot connect to LM Studio: {safe_reason}"
+
+    def _invalid_response(self, detail):
+        if self.provider == "freellmapi":
+            return f"Invalid response received from FreeLLMAPI: {detail}"
+        return f"Invalid response received from LM Studio: {detail}"
 
     def chat(self, messages, temperature=None, tools=None, tool_choice="auto"):
-        """The full reply message from LM Studio.
+        """The full reply message from the active provider.
 
         With `tools`, the OpenAI tool list is sent too. The model may answer
         with `tool_calls`; it never runs anything.
         """
 
         self._refresh_settings()
-
-        url = f"{self.base_url}/chat/completions"
+        url = self._url()
 
         if temperature is None:
             temperature = Settings.LLM_TEMPERATURE
@@ -38,7 +100,7 @@ class LLMClient:
             "model": self.model,
             "messages": messages,
             "temperature": float(temperature),
-            "stream": False
+            "stream": False,
         }
 
         max_tokens = int(Settings.LLM_MAX_TOKENS or 0)
@@ -55,16 +117,14 @@ class LLMClient:
         request = urllib.request.Request(
             url,
             data=data,
-            headers={
-                "Content-Type": "application/json"
-            },
-            method="POST"
+            headers=self._headers(),
+            method="POST",
         )
 
         try:
             with urllib.request.urlopen(
                 request,
-                timeout=self.timeout
+                timeout=self.timeout,
             ) as response:
 
                 result = json.loads(
@@ -81,21 +141,20 @@ class LLMClient:
         except urllib.error.HTTPError as error:
             error_details = error.read().decode(
                 "utf-8",
-                errors="replace"
+                errors="replace",
             )
-
             raise RuntimeError(
-                f"LM Studio HTTP Error {error.code}: {error_details}"
+                self._http_error(error, error_details)
             ) from error
 
         except urllib.error.URLError as error:
             raise RuntimeError(
-                f"Cannot connect to LM Studio: {error.reason}"
+                self._connection_error(error.reason)
             ) from error
 
         except (KeyError, IndexError, ValueError) as error:
             raise RuntimeError(
-                f"Invalid response received from LM Studio: {error}"
+                self._invalid_response(error)
             ) from error
 
     def generate(self, messages, temperature=None):
@@ -111,27 +170,26 @@ class LLMClient:
             return ""
 
         raise RuntimeError(
-            "Invalid response received from LM Studio: no content"
+            self._invalid_response("no content")
         )
 
     def generate_stream(self, messages, temperature=None, on_chunk=None,
                         should_stop=None):
-        """Stream one reply from local LM Studio, chunk by chunk.
+        """Stream one reply from the active provider, chunk by chunk.
 
-        Sends stream=True to the same local endpoint. Each text piece
-        is passed to on_chunk(piece, full_text_so_far). Returns the
-        full reply text. Raises RuntimeError with honest text on
-        connection, timeout and bad-data problems, like chat().
+        Sends stream=True to the same endpoint. Each text piece is passed to
+        on_chunk(piece, full_text_so_far). Returns the full reply text. Raises
+        RuntimeError with honest text on connection, timeout and bad-data
+        problems, like chat().
 
-        on_chunk runs on the calling (worker) thread. It must only
-        queue work for the UI; it must never touch widgets.
-        should_stop(), when given, is checked between chunks. When it
-        returns True the read loop stops and StreamStopped is raised.
-        This is the final chat answer path only. Tool selection and
-        code generation keep using generate().
+        on_chunk runs on the calling (worker) thread. It must only queue work
+        for the UI; it must never touch widgets. should_stop(), when given, is
+        checked between chunks. When it returns True the read loop stops and
+        StreamStopped is raised. This is the final chat answer path only. Tool
+        selection and code generation keep using generate().
         """
         self._refresh_settings()
-        url = f"{self.base_url}/chat/completions"
+        url = self._url()
         if temperature is None:
             temperature = Settings.LLM_TEMPERATURE
         payload = {
@@ -146,7 +204,7 @@ class LLMClient:
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             url, data=data,
-            headers={"Content-Type": "application/json"},
+            headers=self._headers(),
             method="POST",
         )
         full = ""
@@ -165,7 +223,7 @@ class LLMClient:
                     content = message.get("content") if isinstance(message, dict) else None
                     if not isinstance(content, str):
                         raise RuntimeError(
-                            "Invalid response received from LM Studio: no content"
+                            self._invalid_response("no content")
                         )
                     if on_chunk is not None and content:
                         on_chunk(content, content)
@@ -210,23 +268,25 @@ class LLMClient:
         except urllib.error.HTTPError as error:
             details = error.read().decode("utf-8", errors="replace")
             raise RuntimeError(
-                f"LM Studio HTTP Error {error.code}: {details}"
+                self._http_error(error, details)
             ) from error
         except (TimeoutError, ) as error:
             raise RuntimeError(
-                f"LM Studio timed out after {self.timeout} seconds: {error}"
+                f"{self.label} timed out after {self.timeout} seconds: "
+                f"{self._safe_details(error)}"
             ) from error
         except urllib.error.URLError as error:
             if isinstance(error.reason, (TimeoutError,)):
                 raise RuntimeError(
-                    f"LM Studio timed out after {self.timeout} seconds: {error.reason}"
+                    f"{self.label} timed out after {self.timeout} seconds: "
+                    f"{self._safe_details(error.reason)}"
                 ) from error
             raise RuntimeError(
-                f"Cannot connect to LM Studio: {error.reason}"
+                self._connection_error(error.reason)
             ) from error
         except (KeyError, IndexError) as error:
             raise RuntimeError(
-                f"Invalid response received from LM Studio: {error}"
+                self._invalid_response(error)
             ) from error
         return full
 

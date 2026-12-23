@@ -254,7 +254,7 @@ def fonts():
 
     def make(size, weight="normal", italic=False, family_name=None):
         font = QFont(family_name or family)
-        font.setPointSize(size)
+        font.setPointSizeF(float(size))
         if weight == "bold":
             font.setBold(True)
         if italic:
@@ -262,15 +262,16 @@ def fonts():
         return font
 
     return {
-        "tiny": make(9, family_name=family),
-        "small": make(10, family_name=family),
-        "body": make(11, family_name=family),
-        "bold": make(11, "bold", family_name=family),
-        "heading": make(15, "bold", family_name=family),
-        "brand": make(20, "bold", family_name=family),
-        "title": make(18, "bold", family_name=family),
-        "hero": make(24, "bold", family_name=family),
-        "code": make(11, family_name=code_family),
+        "tiny": make(_tokens.FONT_TINY, family_name=family),
+        "small": make(_tokens.FONT_SMALL, family_name=family),
+        "body": make(_tokens.FONT_BODY, family_name=family),
+        "bold": make(_tokens.FONT_BODY, "bold", family_name=family),
+        "label": make(_tokens.FONT_LABEL, family_name=family),
+        "heading": make(_tokens.FONT_HEADING, "bold", family_name=family),
+        "brand": make(_tokens.FONT_BRAND, "bold", family_name=family),
+        "title": make(_tokens.FONT_TITLE, "bold", family_name=family),
+        "hero": make(_tokens.FONT_HERO, "bold", family_name=family),
+        "code": make(_tokens.FONT_CODE, family_name=code_family),
         "family": family,
         "code_family": code_family,
     }
@@ -307,13 +308,39 @@ _STYLESHEET = Template(
 QWidget {
     color: $text;
     font-family: "Segoe UI", "Segoe UI Variable Text", sans-serif;
-    font-size: 11px;
+    font-size: ${font_body_px}px;
 }
 QMainWindow, QDialog {
     background: $background;
 }
 QDialog QLabel {
     background: transparent;
+}
+QLabel[role="subtle"] {
+    color: $subtle;
+    background: transparent;
+}
+QLabel[role="muted"] {
+    color: $muted;
+    background: transparent;
+}
+QLabel[role="text"] {
+    color: $text;
+    background: transparent;
+}
+QLabel[role="error"] {
+    color: $error_text;
+    background: transparent;
+}
+QLabel[role="caption"] {
+    color: $subtle;
+    background: transparent;
+    padding: 0px 2px;
+}
+QLabel[role="sidebarProject"] {
+    color: $text;
+    background: transparent;
+    padding: 2px 4px 0px 4px;
 }
 QFrame#sidebar {
     background: $sidebar;
@@ -334,12 +361,12 @@ QPushButton#navButton, QPushButton#navLabel {
     text-align: left;
 }
 QPushButton#navButton {
-    font-size: 15px;
+    font-size: ${font_heading_px}px;
     padding: 4px;
     text-align: center;
 }
 QPushButton#navLabel {
-    font-size: 12px;
+    font-size: ${font_small_px}px;
     padding: 4px 8px;
 }
 QPushButton#navButton:hover, QPushButton#navLabel:hover {
@@ -359,7 +386,9 @@ QPushButton#sidebarCollapse {
     border: 1px solid transparent;
     border-radius: 8px;
     color: $muted;
-    font-size: 14px;
+    font-size: ${font_heading_px}px;
+    padding: 0px;
+    min-height: 0px;
 }
 QPushButton#sidebarCollapse:hover {
     background: $panel_alt;
@@ -468,20 +497,22 @@ QWidget#codeTabsBar {
     background: transparent;
     border: none;
 }
-QToolButton#codeTabButton {
+QToolButton#codeTabButton, QPushButton#codeTabButton {
     background: $panel;
     border: none;
     border-radius: 8px 8px 0 0;
     color: $muted;
-    font-size: 11px;
+    font-size: ${font_small_px}px;
     font-weight: bold;
-    padding: 5px 10px;
+    padding: ${control_pad_y}px 10px;
+    min-height: ${control_inner_height}px;
 }
-QToolButton#codeTabButton:hover {
+QToolButton#codeTabButton:hover, QPushButton#codeTabButton:hover {
     background: $panel_alt;
     color: $text;
 }
-QToolButton#codeTabButton:checked, QToolButton#codeTabButton[active="true"] {
+QToolButton#codeTabButton:checked, QToolButton#codeTabButton[active="true"],
+QPushButton#codeTabButton:checked, QPushButton#codeTabButton[active="true"] {
     background: $accent;
     color: $on_accent;
 }
@@ -494,7 +525,7 @@ QTabWidget#codeRightbarTabs QTabBar::tab {
     border: none;
     border-radius: 8px;
     color: $muted;
-    font-size: 11px;
+    font-size: ${font_small_px}px;
     font-weight: bold;
     padding: 5px 10px;
     margin-right: 2px;
@@ -515,7 +546,7 @@ QPlainTextEdit#codeProblems {
     background: transparent;
     border: none;
     color: $text;
-    font-size: 11px;
+    font-size: ${font_code_px}px;
 }
 QPlainTextEdit#codeEditor {
     background: $panel;
@@ -597,11 +628,11 @@ QLabel#hudLogo {
 QLabel#hudTitle {
     color: $text;
     font-weight: 700;
-    font-size: 12px;
+    font-size: ${font_body_px}px;
 }
 QLabel#hudStatus {
     color: $muted;
-    font-size: 10px;
+    font-size: ${font_meta_px}px;
 }
 QLabel#hudMessages {
     color: $text;
@@ -610,7 +641,7 @@ QLabel#hudMessages {
 QLabel#hudActivity {
     color: $accent;
     background: transparent;
-    font-size: 10px;
+    font-size: ${font_small_px}px;
 }
 QLabel#hudError {
     color: $error_text;
@@ -620,7 +651,7 @@ QLabel#hudError {
 }
 QLabel#hudFooter {
     color: $muted;
-    font-size: 10px;
+    font-size: ${font_meta_px}px;
 }
 QWidget#hudHeader {
     background: transparent;
@@ -630,6 +661,8 @@ QPushButton#hudIconButton {
     border: none;
     border-radius: 6px;
     color: $muted;
+    padding: 0px;
+    min-height: 0px;
 }
 QPushButton#hudIconButton:hover {
     background: $card;
@@ -640,9 +673,10 @@ QPushButton#hudActionButton {
     border: 1px solid $border_soft;
     border-radius: 7px;
     color: $text;
-    font-size: 10px;
+    font-size: ${font_meta_px}px;
     font-weight: 700;
     padding: 1px 8px;
+    min-height: 0px;
 }
 QPushButton#hudActionButton:hover {
     background: $card_hover;
@@ -702,6 +736,7 @@ QPushButton#hudAttachButton {
     border: none;
     border-radius: 8px;
     padding: 4px 8px;
+    min-height: 0px;
 }
 QPushButton#hudAttachButton:hover {
     background: $elevated;
@@ -717,7 +752,7 @@ QWidget#hudNotif {
 }
 QLabel#hudNotifText {
     color: $text;
-    font-size: 11px;
+    font-size: ${font_small_px}px;
     background: transparent;
 }
 QWidget#hudCompactRow {
@@ -859,8 +894,8 @@ QPushButton {
     color: $text;
     border: none;
     border-radius: ${radius_medium}px;
-    padding: 7px 12px;
-    min-height: ${control_height_small}px;
+    padding: ${control_pad_y}px ${control_pad_x}px;
+    min-height: ${control_inner_height}px;
 }
 QPushButton:hover {
     background: $card_hover;
@@ -954,6 +989,7 @@ QPushButton#modeSegment {
     border-radius: 6px;
     color: $muted;
     padding: 4px 12px;
+    min-height: 0px;
     font-weight: bold;
 }
 QPushButton#modeSegment:hover {
@@ -985,7 +1021,9 @@ QPushButton#promptChip {
     border: none;
     border-radius: 7px;
     color: $muted;
-    padding: 2px 9px;
+    font-size: ${font_small_px}px;
+    padding: 3px 10px;
+    min-height: 18px;
 }
 QPushButton#promptChip:hover {
     color: $text;
@@ -1000,7 +1038,8 @@ QComboBox#modelCombo {
     background: $panel_alt;
     border: none;
     border-radius: 7px;
-    padding: 3px 8px;
+    padding: 4px 8px;
+    min-height: 22px;
 }
 QPushButton#fileBadge {
     background: $panel_alt;
@@ -1009,7 +1048,7 @@ QPushButton#fileBadge {
     color: $accent;
     padding: 3px 7px;
     text-align: left;
-    font-size: 9px;
+    font-size: ${font_meta_px}px;
 }
 QPushButton#fileBadge:hover {
     background: $card_hover;
@@ -1022,6 +1061,7 @@ QPushButton#iconButton {
     color: $muted;
     font-weight: bold;
     padding: 0px;
+    min-height: 0px;
 }
 QPushButton#iconButton:hover {
     background: $panel_alt;
@@ -1033,9 +1073,10 @@ QPushButton#settingToggle {
     border: none;
     border-radius: 6px;
     color: $text;
-    font-size: 13px;
+    font-size: ${font_button_px}px;
     font-weight: bold;
-    padding: 2px 6px;
+    padding: 3px 6px;
+    min-height: 20px;
     text-align: left;
 }
 QPushButton#settingToggle:hover {
@@ -1054,9 +1095,10 @@ QPushButton#activityButton {
     border: none;
     border-radius: 14px;
     color: $muted;
-    font-size: 12px;
+    font-size: ${font_small_px}px;
     font-weight: bold;
     padding: 0px;
+    min-height: 0px;
 }
 QPushButton#activityButton:hover {
     background: $panel_alt;
@@ -1072,9 +1114,11 @@ QPushButton#activityButton:focus {
 QPushButton#copyButton {
     background: transparent;
     border: 1px solid transparent;
-    color: $subtle;
-    font-size: 9px;
-    padding: 1px 6px;
+    border-radius: 6px;
+    color: $muted;
+    font-size: ${font_meta_px}px;
+    padding: 2px 8px;
+    min-height: 20px;
 }
 QPushButton#copyButton:hover {
     background: $panel_alt;
@@ -1118,13 +1162,26 @@ QScrollArea > QWidget > QWidget {
 }
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
+    width: ${scrollbar_width}px;
+    margin: 0px;
+}
+QScrollBar:horizontal {
+    background: transparent;
+    height: ${scrollbar_width}px;
     margin: 0px;
 }
 QScrollBar::handle:vertical {
     background: $border;
-    min-height: 30px;
-    border-radius: 5px;
+    min-height: ${scrollbar_min_handle}px;
+    border-radius: ${scrollbar_radius}px;
+}
+QScrollBar::handle:horizontal {
+    background: $border;
+    min-width: ${scrollbar_min_handle}px;
+    border-radius: ${scrollbar_radius}px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: $accent_dim;
 }
 QScrollBar::handle:vertical:hover {
     background: $accent_dim;
@@ -1271,7 +1328,31 @@ QTabBar::tab:selected {
 QToolTip {
     background: $panel_alt;
     color: $text;
-    border: none;
+    border: 1px solid $border_soft;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: ${font_small_px}px;
+}
+QMenu {
+    background: $panel;
+    color: $text;
+    border: 1px solid $border_soft;
+    border-radius: 8px;
+    padding: 4px;
+    font-size: ${font_small_px}px;
+}
+QMenu::item {
+    padding: 6px 16px;
+    border-radius: 6px;
+}
+QMenu::item:selected {
+    background: $selection;
+    color: $text;
+}
+QMenu::separator {
+    height: 1px;
+    background: $border_soft;
+    margin: 4px 8px;
 }
 """
 )
@@ -1292,6 +1373,6 @@ def apply(app, colors):
     """Set the Fusion style, palette, font and stylesheet on an app."""
 
     app.setStyle("Fusion")
-    app.setFont(QFont(_family(), 10))
+    app.setFont(QFont(_family(), _tokens.FONT_SMALL))
     app.setPalette(_palette_object(colors))
     app.setStyleSheet(stylesheet(colors))

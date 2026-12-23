@@ -41,11 +41,30 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 
-from app.ui import qt_theme
-from app.ui.design_system import PAGE_ICONS, Button, Switch, SwitchRow, icon
+from app.ui import design_tokens, qt_theme
+from app.ui.design_system import PAGE_ICONS, Button, FlowWidget, Switch, SwitchRow, icon
 from app.ui.prefs import VOICE_MODES
 from app.ui._version import APP_VERSION
 from app.ui.services import probe_lmstudio
+from app.llm_providers import (
+    FREELLMAPI,
+    LMSTUDIO,
+    STATUS_LABELS as PROVIDER_STATUS_LABELS,
+    apply_preferences as apply_provider_preferences,
+    delete_freellmapi_api_key,
+    discover_freellmapi,
+    freellmapi_key_status,
+    host_and_port,
+    normalize_base_url,
+    normalize_provider,
+    probe_active_provider,
+    resolve_freellmapi_base_url,
+    save_freellmapi_api_key,
+    save_selected_model,
+    set_provider as set_active_provider,
+    test_active_provider_connection,
+    test_freellmapi_connection,
+)
 from computer_control.folder_access import FolderAccessError
 from config.settings import Settings
 
@@ -136,6 +155,9 @@ class FolderPathDialog(QDialog):
 class QtSettingsDialog(QDialog):
     models_ready = Signal(list, str)
     mics_ready = Signal(list, str)
+    provider_ready = Signal(object)
+    freellmapi_ready = Signal(object)
+    test_ready = Signal(object)
 
     def __init__(self, app, access_store=None, page="general"):
         super().__init__(app)
@@ -214,7 +236,7 @@ class QtSettingsDialog(QDialog):
         title.setFont(self.fonts["title"])
         subtitle = QLabel("Preferences for this computer")
         subtitle.setFont(self.fonts["small"])
-        subtitle.setStyleSheet(f"color:{self.colors['muted']};")
+        subtitle.setProperty("role", "muted")
         titles_layout.addWidget(title)
         titles_layout.addWidget(subtitle)
         header_layout.addWidget(titles, 1)
@@ -282,7 +304,7 @@ class QtSettingsDialog(QDialog):
             note = QLabel(description)
             note.setFont(self.fonts["small"])
             note.setWordWrap(True)
-            note.setStyleSheet(f"color:{self.colors['muted']};")
+            note.setProperty("role", "muted")
             box_layout.addWidget(note)
 
         parent.addWidget(box)
@@ -296,18 +318,21 @@ class QtSettingsDialog(QDialog):
         row_layout.setSpacing(14)
 
         left = QWidget()
+        left.setMinimumWidth(0)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(1)
         label_widget = QLabel(label)
         label_widget.setFont(self.fonts["bold"])
+        label_widget.setWordWrap(True)
+        label_widget.setMinimumWidth(0)
         left_layout.addWidget(label_widget)
 
         if description:
             note = QLabel(description)
             note.setFont(self.fonts["tiny"])
             note.setWordWrap(True)
-            note.setStyleSheet(f"color:{self.colors['subtle']};")
+            note.setProperty("role", "subtle")
             left_layout.addWidget(note)
 
         row_layout.addWidget(left, 1)
@@ -519,7 +544,8 @@ class QtSettingsDialog(QDialog):
         box = QComboBox()
         box.addItems(values)
         box.setEditable(False)
-        box.setMinimumWidth(width)
+        box.setMinimumWidth(0)
+        box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         box.currentTextChanged.connect(command)
         parent.addWidget(box, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         return box
@@ -768,20 +794,66 @@ class QtSettingsDialog(QDialog):
             self.app._apply_code_tools_height()
 
     def _build_ai(self, layout):
+        prefs = self.app.prefs
+        provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+
         page = self._section(
             layout,
-            "Local AI model",
-            "JARVIS talks to LM Studio on this computer. Nothing is sent "
-            "to an online service.",
+            "AI provider",
+            "Choose the provider for new answers. LM Studio stays local. "
+            "FreeLLMAPI can use the Microsoft Store desktop app or a "
+            "self-hosted gateway. Their settings stay independent.",
         )
 
-        self.model_box = QComboBox()
-        self.model_box.addItem(str(Settings.LLM_MODEL))
-        self.model_box.setEditable(False)
-        self.model_box.setMinimumWidth(380)
-        self.model_box.currentTextChanged.connect(self._model_changed)
-        self._row(page, "Current model", "Used for new answers.", self.model_box)
+        self.provider_box = QComboBox()
+        self.provider_box.addItem("LM Studio", LMSTUDIO)
+        self.provider_box.addItem("FreeLLMAPI", FREELLMAPI)
+        self.provider_box.setMinimumWidth(0)
+        self.provider_box.setMaximumWidth(280)
+        index = self.provider_box.findData(provider)
+        if index >= 0:
+            self.provider_box.blockSignals(True)
+            self.provider_box.setCurrentIndex(index)
+            self.provider_box.blockSignals(False)
+        self._row(
+            page,
+            "Selected provider",
+            "Both providers keep separate model and address settings.",
+            self.provider_box,
+        )
+        self.provider_name_label = QLabel(
+            "Provider: " + ("FreeLLMAPI" if provider == FREELLMAPI else "LM Studio")
+        )
+        page.addWidget(self.provider_name_label)
 
+        self.model_box = QComboBox()
+        self.model_box.setEditable(False)
+        self.model_box.setMinimumWidth(0)
+        self.model_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.model_box.setMaximumWidth(460)
+        self.model_box.currentTextChanged.connect(self._model_changed)
+        self._row(page, "Selected model", "Used for new answers.", self.model_box)
+
+        self.ai_status = QLabel("Checking the connection…")
+        self.ai_status.setFont(self.fonts["small"])
+        self.ai_status.setWordWrap(True)
+        self.ai_status.setStyleSheet(
+            f"color:{self.colors['muted']}; background:transparent;"
+        )
+        page.addWidget(self.ai_status)
+
+        actions = FlowWidget(spacing=8, row_spacing=8)
+        actions_layout = actions.flow
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        self.refresh_button = Button("Refresh models")
+        self.refresh_button.clicked.connect(self.refresh_models)
+        actions_layout.addWidget(self.refresh_button)
+        self.test_connection_button = Button("Test connection")
+        self.test_connection_button.clicked.connect(self.test_connection)
+        actions_layout.addWidget(self.test_connection_button)
+        page.addWidget(actions)
+
+        # Answer style stays shared by both providers.
         page = self._section(
             layout,
             "Answer style",
@@ -792,13 +864,9 @@ class QtSettingsDialog(QDialog):
         self.temperature_spin.setRange(0.0, 2.0)
         self.temperature_spin.setSingleStep(0.1)
         self.temperature_spin.setDecimals(1)
-        self.temperature_spin.setValue(
-            float(Settings.LLM_TEMPERATURE)
-        )
+        self.temperature_spin.setValue(float(Settings.LLM_TEMPERATURE))
         self.temperature_spin.setMinimumWidth(140)
-        self.temperature_spin.valueChanged.connect(
-            self._temperature_changed
-        )
+        self.temperature_spin.valueChanged.connect(self._temperature_changed)
         self._row(
             page,
             "Creativity",
@@ -821,39 +889,177 @@ class QtSettingsDialog(QDialog):
             self.tokens_spin,
         )
 
-        page = self._section(
+        # FreeLLMAPI section is separate from LM Studio.
+        fpage = self._section(
             layout,
-            "Model status",
-            "LM Studio must be running with a model loaded.",
+            "FreeLLMAPI",
+            "Microsoft Store FreeLLMAPI desktop app or a self-hosted gateway. "
+            "The unified API key is kept in the OS credential store and is "
+            "never shown again after saving.",
         )
 
-        self.ai_status = QLabel("Checking the connection…")
-        self.ai_status.setFont(self.fonts["small"])
-        self.ai_status.setWordWrap(True)
-        self.ai_status.setStyleSheet(
+        self.freellmapi_name_label = QLabel("FreeLLMAPI")
+        self.freellmapi_name_label.setFont(self.fonts["bold"])
+        self._row(
+            fpage,
+            "Provider name",
+            "External AI gateway, separate from LM Studio.",
+            self.freellmapi_name_label,
+        )
+
+        self.freellmapi_connection_status = QLabel("Disconnected")
+        self.freellmapi_connection_status.setFont(self.fonts["small"])
+        self.freellmapi_connection_status.setWordWrap(True)
+        self.freellmapi_connection_status.setStyleSheet(
             f"color:{self.colors['muted']}; background:transparent;"
         )
-        page.addWidget(self.ai_status)
+        fpage.addWidget(self.freellmapi_connection_status)
 
-        buttons = QWidget()
-        buttons_layout = QHBoxLayout(buttons)
-        buttons_layout.setContentsMargins(0, 0, 0, 0)
-        buttons_layout.setSpacing(8)
+        self.freellmapi_host_label = QLabel("Not configured")
+        self.freellmapi_host_label.setWordWrap(True)
+        self._row(
+            fpage,
+            "Detected host",
+            "From the configured URL, desktop config.json, or documented default.",
+            self.freellmapi_host_label,
+        )
 
-        self.refresh_button = Button("Refresh models")
-        self.refresh_button.clicked.connect(self.refresh_models)
-        buttons_layout.addWidget(self.refresh_button)
+        self.freellmapi_port_label = QLabel("Not configured")
+        self.freellmapi_port_label.setWordWrap(True)
+        self._row(
+            fpage,
+            "Detected port",
+            "Desktop default 31415. Self-hosted default 3001.",
+            self.freellmapi_port_label,
+        )
 
-        test_button = Button("Test connection")
-        test_button.clicked.connect(self.refresh_models)
-        buttons_layout.addWidget(test_button)
+        self.freellmapi_base_url_label = QLabel("Not configured")
+        self.freellmapi_base_url_label.setWordWrap(True)
+        self._row(
+            fpage,
+            "Base URL",
+            "The resolved endpoint used for all FreeLLMAPI requests.",
+            self.freellmapi_base_url_label,
+        )
 
-        page.addWidget(buttons)
+        self.freellmapi_url_edit = QLineEdit()
+        self.freellmapi_url_edit.setMinimumWidth(0)
+        self.freellmapi_url_edit.setMaximumWidth(360)
+        self.freellmapi_url_edit.setPlaceholderText(
+            "Auto (use config.json or documented default)"
+        )
+        saved_url = prefs.get("freellmapi_base_url")
+        if isinstance(saved_url, str):
+            self.freellmapi_url_edit.setText(saved_url)
+        self.freellmapi_url_edit.editingFinished.connect(self._save_freellmapi_url)
+        self._row(
+            fpage,
+            "Manual base URL override",
+            "Leave empty to detect the desktop config port or documented default. "
+            "Press Enter or click Apply URL to save.",
+            self.freellmapi_url_edit,
+        )
+
+        self.apply_url_button = Button("Apply URL")
+        self.apply_url_button.clicked.connect(self._save_freellmapi_url)
+        url_actions = FlowWidget(spacing=8, row_spacing=8)
+        url_actions.flow.setContentsMargins(0, 0, 0, 0)
+        url_actions.flow.addWidget(self.apply_url_button)
+        fpage.addWidget(url_actions)
+
+        self.freellmapi_selected_model_label = QLabel("auto")
+        self.freellmapi_selected_model_label.setWordWrap(True)
+        self._row(
+            fpage,
+            "Selected model",
+            "Use auto or a model listed by FreeLLMAPI.",
+            self.freellmapi_selected_model_label,
+        )
+
+        self.freellmapi_key_status_label = QLabel("Not configured")
+        self.freellmapi_key_status_label.setFont(self.fonts["small"])
+        self.freellmapi_key_status_label.setWordWrap(True)
+        self._row(
+            fpage,
+            "API key status",
+            "The full key is never displayed. Save a new key to replace it, "
+            "or remove it to revoke it.",
+            self.freellmapi_key_status_label,
+        )
+
+        self.freellmapi_key_edit = QLineEdit()
+        self.freellmapi_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.freellmapi_key_edit.setMinimumWidth(0)
+        self.freellmapi_key_edit.setMaximumWidth(360)
+        self.freellmapi_key_edit.setPlaceholderText(
+            "Paste unified API key (hidden after save)"
+        )
+        self.freellmapi_key_edit.returnPressed.connect(self._save_freellmapi_key)
+        self._row(
+            fpage,
+            "API key",
+            "Send with Authorization: Bearer. Stored securely, never logged.",
+            self.freellmapi_key_edit,
+        )
+
+        key_actions = FlowWidget(spacing=8, row_spacing=8)
+        key_actions.flow.setContentsMargins(0, 0, 0, 0)
+        self.save_key_button = Button("Save key")
+        self.save_key_button.clicked.connect(self._save_freellmapi_key)
+        key_actions.flow.addWidget(self.save_key_button)
+        self.remove_key_button = Button("Remove key")
+        self.remove_key_button.clicked.connect(self._remove_freellmapi_key)
+        key_actions.flow.addWidget(self.remove_key_button)
+        fpage.addWidget(key_actions)
+
+        # Multiple detected services: let the user choose one.
+        self.freellmapi_candidates_label = QLabel(
+            "Multiple FreeLLMAPI services responded. Choose one:"
+        )
+        self.freellmapi_candidates_label.setWordWrap(True)
+        self.freellmapi_candidates_label.setVisible(False)
+        fpage.addWidget(self.freellmapi_candidates_label)
+        self.freellmapi_candidates_box = QComboBox()
+        self.freellmapi_candidates_box.setMinimumWidth(0)
+        self.freellmapi_candidates_box.setMaximumWidth(360)
+        self.freellmapi_candidates_box.setVisible(False)
+        fpage.addWidget(self.freellmapi_candidates_box)
+        self.use_candidate_button = Button("Use selected service")
+        self.use_candidate_button.clicked.connect(self._use_selected_candidate)
+        self.use_candidate_button.setVisible(False)
+        candidate_actions = FlowWidget(spacing=8, row_spacing=8)
+        candidate_actions.flow.setContentsMargins(0, 0, 0, 0)
+        candidate_actions.flow.addWidget(self.use_candidate_button)
+        candidate_actions.setVisible(False)
+        self._candidate_actions = candidate_actions
+        fpage.addWidget(candidate_actions)
+
+        free_actions = FlowWidget(spacing=8, row_spacing=8)
+        free_actions.flow.setContentsMargins(0, 0, 0, 0)
+        self.freellmapi_refresh_button = Button("Refresh models")
+        self.freellmapi_refresh_button.clicked.connect(self._freellmapi_refresh_models)
+        free_actions.flow.addWidget(self.freellmapi_refresh_button)
+        self.freellmapi_test_button = Button("Test connection")
+        self.freellmapi_test_button.clicked.connect(self._freellmapi_test_connection)
+        free_actions.flow.addWidget(self.freellmapi_test_button)
+        self.disconnect_button = Button("Disconnect")
+        self.disconnect_button.setToolTip(
+            "Remove the saved FreeLLMAPI API key and mark the service disconnected."
+        )
+        self.disconnect_button.clicked.connect(self._disconnect_freellmapi)
+        free_actions.flow.addWidget(self.disconnect_button)
+        fpage.addWidget(free_actions)
+
+        self.freellmapi_help_label = QLabel("")
+        self.freellmapi_help_label.setFont(self.fonts["tiny"])
+        self.freellmapi_help_label.setWordWrap(True)
+        self.freellmapi_help_label.setProperty("role", "subtle")
+        fpage.addWidget(self.freellmapi_help_label)
 
         page = self._section(
             layout,
-            "Connection",
-            "LM Studio must be running with a model loaded.",
+            "LM Studio connection",
+            "LM Studio stays configured independently from FreeLLMAPI.",
         )
         self._row(page, "Address", str(Settings.LM_STUDIO_BASE_URL))
         self._row(
@@ -862,7 +1068,26 @@ class QtSettingsDialog(QDialog):
             "Edit LM_STUDIO_BASE_URL in config/settings.py, then restart.",
         )
 
+        # Connect worker signals for this page.
+        self.models_ready.connect(self._models_ready)
+        self.provider_ready.connect(self._provider_probe_ready)
+        self.freellmapi_ready.connect(self._freellmapi_probe_ready)
+        self.test_ready.connect(self._test_connection_ready)
+        self.provider_box.currentIndexChanged.connect(self._provider_changed)
+
+        self._update_key_status()
+        self._sync_provider_labels()
+        saved_model = (
+            str(prefs.get("freellmapi_model") or "auto")
+            if provider == FREELLMAPI
+            else str(Settings.LLM_MODEL or prefs.get("model") or "")
+        )
+        self._populate_model_box([], saved_model, provider)
+
         self.refresh_models()
+        if provider == LMSTUDIO:
+            # Also give the separate FreeLLMAPI section an honest status.
+            self._freellmapi_refresh_models()
 
     def _build_voice(self, layout):
         page = self._section(
@@ -891,7 +1116,9 @@ class QtSettingsDialog(QDialog):
         self.microphones = []
         self.mic_box = QComboBox()
         self.mic_box.addItem("Default microphone")
-        self.mic_box.setMinimumWidth(360)
+        self.mic_box.setMinimumWidth(0)
+        self.mic_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.mic_box.setMaximumWidth(420)
         self.mic_box.currentIndexChanged.connect(self._mic_changed)
         row.layout().addWidget(self.mic_box, 0, Qt.AlignmentFlag.AlignLeft)
 
@@ -926,7 +1153,9 @@ class QtSettingsDialog(QDialog):
             "Only one runs at a time. Piper stays as the fallback.",
         )
         self.engine_box = QComboBox()
-        self.engine_box.setMinimumWidth(300)
+        self.engine_box.setMinimumWidth(0)
+        self.engine_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.engine_box.setMaximumWidth(360)
         labels = {"piper": "Piper (works now, CPU voice)"}
         try:
             engines = list(self.app.voice.status().get("speech_engines") or [])
@@ -966,7 +1195,9 @@ class QtSettingsDialog(QDialog):
                 "Names come from the active speech engine.",
             )
             box = QComboBox()
-            box.setMinimumWidth(300)
+            box.setMinimumWidth(0)
+            box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            box.setMaximumWidth(360)
             box.currentIndexChanged.connect(
                 lambda _i, c=code: self._voice_changed(c)
             )
@@ -997,7 +1228,7 @@ class QtSettingsDialog(QDialog):
         hint = QLabel(self._voice_hint_text())
         hint.setWordWrap(True)
         hint.setFont(self.fonts["tiny"])
-        hint.setStyleSheet(f"color:{self.colors['muted']};")
+        hint.setProperty("role", "muted")
         page.addWidget(hint)
         self.voice_hint_label = hint
 
@@ -1020,7 +1251,9 @@ class QtSettingsDialog(QDialog):
             "Automatic follows your message. A fixed choice always wins.",
         )
         self.response_language_box = QComboBox()
-        self.response_language_box.setMinimumWidth(300)
+        self.response_language_box.setMinimumWidth(0)
+        self.response_language_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.response_language_box.setMaximumWidth(360)
         self.response_language_box.addItems(list(LANGUAGES.values()))
         self.response_language_box.setCurrentText(
             LANGUAGES.get(self._response_code(), LANGUAGES["auto"])
@@ -1121,7 +1354,7 @@ class QtSettingsDialog(QDialog):
             "Read = look at files  ·  Change = create or edit files"
         )
         legend.setFont(self.fonts["tiny"])
-        legend.setStyleSheet(f"color:{self.colors['muted']};")
+        legend.setProperty("role", "muted")
         page.addWidget(legend)
 
         self.access_table = CompactTable(0, 4, self)
@@ -1181,16 +1414,16 @@ class QtSettingsDialog(QDialog):
 
         self.access_path_var = QLineEdit()
         self.access_path_var.setPlaceholderText("C:\\Users\\You\\Documents")
-        self.access_path_var.setMinimumWidth(420)
+        self.access_path_var.setMinimumWidth(0)
+        self.access_path_var.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         browse = Button("Browse…")
         browse.clicked.connect(self._browse_folder)
         add_section.addWidget(self.access_path_var)
         add_section.addWidget(browse)
 
-        options = QWidget()
-        options_layout = QHBoxLayout(options)
+        options = FlowWidget(spacing=8, row_spacing=8)
+        options_layout = options.flow
         options_layout.setContentsMargins(0, 0, 0, 0)
-        options_layout.setSpacing(16)
 
         # The words are the buttons. No separate switch or label.
         self.access_read_var = Button("Read files (list, open, search)", kind="tertiary", tool_tip="Read files (list, open, search)")
@@ -1620,7 +1853,7 @@ class QtSettingsDialog(QDialog):
         page.addWidget(self.saarthi_last_label)
         self.saarthi_error_label = QLabel("")
         self.saarthi_error_label.setWordWrap(True)
-        self.saarthi_error_label.setStyleSheet(f"color:{colors['error_text']};")
+        self.saarthi_error_label.setProperty("role", "error")
         page.addWidget(self.saarthi_error_label)
 
         self.saarthi_check_button = Button(
@@ -1638,7 +1871,7 @@ class QtSettingsDialog(QDialog):
         )
         note.setWordWrap(True)
         note.setFont(self.fonts["small"])
-        note.setStyleSheet(f"color:{colors['muted']};")
+        note.setProperty("role", "muted")
         page.addWidget(note)
 
         tip = QLabel(
@@ -1649,7 +1882,7 @@ class QtSettingsDialog(QDialog):
         )
         tip.setWordWrap(True)
         tip.setFont(self.fonts["small"])
-        tip.setStyleSheet(f"color:{colors['muted']};")
+        tip.setProperty("role", "muted")
         page.addWidget(tip)
 
         self._saarthi_timer = QTimer(self)
@@ -1877,18 +2110,33 @@ class QtSettingsDialog(QDialog):
             )
 
         elif key == "ai":
-            model = prefs.get("model") or str(Settings.LLM_MODEL or "")
+            provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+            if provider == FREELLMAPI:
+                model = prefs.get("freellmapi_model") or str(
+                    Settings.FREELLMAPI_MODEL or "auto"
+                )
+            else:
+                model = prefs.get("model") or str(Settings.LLM_MODEL or "")
             box = getattr(self, "model_box", None)
-            if box is not None and model:
-                index = box.findText(model)
+            if box is not None:
+                self._populate_model_box(
+                    [], model, provider
+                )
+            provider_box = getattr(self, "provider_box", None)
+            if provider_box is not None:
+                index = provider_box.findData(provider)
                 if index >= 0:
-                    self._set_box_index(box, index)
-                else:
-                    box.blockSignals(True)
-                    box.clear()
-                    box.addItem(model)
-                    box.setCurrentIndex(0)
-                    box.blockSignals(False)
+                    provider_box.blockSignals(True)
+                    provider_box.setCurrentIndex(index)
+                    provider_box.blockSignals(False)
+            url_edit = getattr(self, "freellmapi_url_edit", None)
+            if url_edit is not None:
+                saved_url = prefs.get("freellmapi_base_url") or ""
+                url_edit.blockSignals(True)
+                url_edit.setText(str(saved_url))
+                url_edit.blockSignals(False)
+            if hasattr(self, "_sync_provider_labels"):
+                self._sync_provider_labels()
             spin = getattr(self, "temperature_spin", None)
             if spin is not None:
                 saved = prefs.get("temperature")
@@ -2117,23 +2365,122 @@ class QtSettingsDialog(QDialog):
             self.app.toggle_right_panel()
         self._sync_bar_switch("bars_right_var", wanted)
 
+    def _emit_safe(self, signal, *args):
+        if self._closed:
+            return
+        try:
+            signal.emit(*args)
+        except RuntimeError:
+            pass
+
+    def _provider_changed(self, _index=0):
+        provider = normalize_provider(self.provider_box.currentData())
+        if hasattr(self.app, "_apply_provider_selection"):
+            self.app._apply_provider_selection(provider)
+        else:
+            set_active_provider(self.app.prefs, provider)
+        self._sync_provider_labels()
+        if provider == FREELLMAPI:
+            chosen = str(
+                self.app.prefs.get("freellmapi_model")
+                or Settings.FREELLMAPI_MODEL
+                or "auto"
+            )
+            self._populate_model_box([], chosen, provider)
+        else:
+            chosen = str(Settings.LLM_MODEL or "")
+            self._populate_model_box([], chosen, provider)
+        self.ai_status.setText("Connecting…")
+        self.refresh_models()
+        if provider == FREELLMAPI:
+            self._freellmapi_refresh_models()
+
     def _model_changed(self, text):
-        model = text.strip()
-        if not model:
+        model = str(text or "").strip()
+        if not model or model.endswith("(not connected)") or model.endswith("(offline)"):
+            return
+        provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+        if provider == FREELLMAPI:
+            if model.endswith(" (unavailable)"):
+                model = model[: -len(" (unavailable)")]
+            save_selected_model(self.app.prefs, FREELLMAPI, model)
+            self.freellmapi_selected_model_label.setText(model)
+            llm = getattr(self.app.service.assistant, "llm", None)
+            if llm is not None:
+                llm.model = model
+            self.ai_status.setText(f"New answers will use {model} from FreeLLMAPI.")
             return
 
-        Settings.LLM_MODEL = model
-        self.app.prefs.set("model", model)
+        save_selected_model(self.app.prefs, LMSTUDIO, model)
         llm = getattr(self.app.service.assistant, "llm", None)
         if llm is not None:
             llm.model = model
         self.ai_status.setText(f"New answers will use {model}.")
 
+    def _populate_model_box(self, models, selected="", provider=None, state=None):
+        provider = normalize_provider(provider or getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+        names = [str(name) for name in (models or []) if str(name).strip()]
+        box = getattr(self, "model_box", None)
+        if box is None:
+            return
+        chosen = str(selected or "").strip()
+        box.blockSignals(True)
+        box.clear()
+        if provider == FREELLMAPI:
+            if names:
+                if "auto" not in names:
+                    names = ["auto"] + names
+                box.addItems(names)
+                chosen = chosen or "auto"
+                index = box.findText(chosen)
+                if index < 0:
+                    box.insertItem(0, f"{chosen} (unavailable)")
+                    box.setItemData(0, chosen, Qt.ItemDataRole.UserRole)
+                    index = 0
+                box.setCurrentIndex(index)
+            else:
+                chosen = chosen or "auto"
+                box.addItem(f"{chosen} (not connected)")
+                box.setItemData(0, chosen, Qt.ItemDataRole.UserRole)
+                box.setCurrentIndex(0)
+        else:
+            if names:
+                box.addItems(names)
+                chosen = chosen or names[0]
+                index = box.findText(chosen)
+                if index < 0:
+                    box.insertItem(0, f"{chosen} (not loaded)")
+                    index = 0
+                box.setCurrentIndex(index)
+            elif chosen:
+                box.addItem(f"{chosen} (not checked)")
+                box.setCurrentIndex(0)
+            else:
+                box.addItem("No model selected")
+        box.blockSignals(False)
+        if provider == FREELLMAPI:
+            self.freellmapi_selected_model_label.setText(
+                str(Settings.FREELLMAPI_MODEL or chosen or "auto")
+            )
+
+    def _model_changed_data(self):
+        """Selected model from the box, independent of display decorations."""
+        box = getattr(self, "model_box", None)
+        if box is None:
+            return ""
+        data = box.itemData(box.currentIndex(), Qt.ItemDataRole.UserRole)
+        if isinstance(data, str) and data.strip():
+            return data.strip()
+        text = str(box.currentText() or "").strip()
+        for suffix in (" (unavailable)", " (not connected)", " (not checked)", " (not loaded)"):
+            if text.endswith(suffix):
+                text = text[: -len(suffix)]
+        return text
+
     def _temperature_changed(self, value):
         temperature = max(0.0, min(2.0, float(value)))
         Settings.LLM_TEMPERATURE = temperature
         self.app.prefs.set("temperature", temperature)
-
         if hasattr(self, "ai_status"):
             self.ai_status.setText(
                 f"New answers will use creativity {temperature:.1f}."
@@ -2143,54 +2490,551 @@ class QtSettingsDialog(QDialog):
         tokens = max(0, int(value))
         Settings.LLM_MAX_TOKENS = tokens
         self.app.prefs.set("max_tokens", tokens)
-
         if hasattr(self, "ai_status"):
             if tokens:
                 message = f"New answers can use up to {tokens} tokens."
             else:
                 message = "New answers use the model's default length."
-
             self.ai_status.setText(message)
+
+    def _update_key_status(self):
+        info = freellmapi_key_status()
+        label = getattr(self, "freellmapi_key_status_label", None)
+        if label is None:
+            return info
+        label.setText(str(info.get("label") or "Not configured"))
+        label.setStyleSheet(
+            f"color:{self.colors['success'] if info.get('configured') else self.colors['muted']};"
+        )
+        tooltip = str(info.get("error") or "")
+        label.setToolTip(tooltip)
+        return info
+
+    def _sync_provider_labels(self):
+        provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+        if hasattr(self, "provider_name_label"):
+            self.provider_name_label.setText(
+                "Provider: " + ("FreeLLMAPI" if provider == FREELLMAPI else "LM Studio")
+            )
+        if not hasattr(self, "freellmapi_host_label"):
+            return
+        prefs = self.app.prefs
+        manual = prefs.get("freellmapi_base_url")
+        manual = manual.strip() if isinstance(manual, str) else ""
+        try:
+            base, source = resolve_freellmapi_base_url(manual)
+        except ValueError as error:
+            base, source = "", "invalid"
+            self.freellmapi_base_url_label.setToolTip(str(error))
+        host, port, _origin = host_and_port(base) if base else ("", 0, "")
+        self.freellmapi_host_label.setText(host or "Not configured")
+        self.freellmapi_port_label.setText(str(port) if port else "Not configured")
+        self.freellmapi_base_url_label.setText(base or "Not configured")
+        source_text = {
+            "configured": "Explicitly configured base URL",
+            "desktop_config": "Read from FreeLLMAPI desktop config.json (port field)",
+            "default": "Documented default: desktop 31415, self-hosted 3001",
+            "invalid": "The manual base URL is invalid",
+        }.get(source, "")
+        if source != "invalid":
+            self.freellmapi_base_url_label.setToolTip(source_text)
+        if not self.freellmapi_url_edit.hasFocus():
+            self.freellmapi_url_edit.setPlaceholderText(
+                f"Auto: {base}" if base else "Auto (use config.json or documented default)"
+            )
+        selected_model = str(
+            Settings.FREELLMAPI_MODEL
+            or prefs.get("freellmapi_model")
+            or "auto"
+        ).strip() or "auto"
+        self.freellmapi_selected_model_label.setText(selected_model)
+        self._update_key_status()
+
+    def _freellmapi_help_text(self, message=""):
+        base = "Start FreeLLMAPI desktop, or run a self-hosted gateway. Defaults: desktop 31415, self-hosted 3001. If the port is occupied, enter the base URL above or use the desktop config.json port."
+        if message:
+            return f"{message} {base}"
+        return base
+
+    def _apply_freellmapi_result(self, probe):
+        if not hasattr(self, "freellmapi_connection_status"):
+            return
+        state = str(probe.get("state") or "disconnected")
+        label = PROVIDER_STATUS_LABELS.get(state, "Disconnected")
+        multiple = bool(probe.get("multiple") or probe.get("multiple_candidates"))
+        model = str(
+            Settings.FREELLMAPI_MODEL
+            or self.app.prefs.get("freellmapi_model")
+            or probe.get("selected_model")
+            or "auto"
+        ).strip() or "auto"
+        models = probe.get("models") or []
+        if multiple:
+            label = "Disconnected"
+        self.freellmapi_connection_status.setText(str(label))
+        color = (
+            self.colors["success"]
+            if state == "connected"
+            else self.colors["accent"]
+            if state == "connecting"
+            else self.colors["error"]
+        )
+        self.freellmapi_connection_status.setStyleSheet(
+            f"color:{color}; background:transparent;"
+        )
+        message = str(probe.get("message") or "")
+        self.freellmapi_connection_status.setToolTip(message)
+        self.freellmapi_help_label.setText(self._freellmapi_help_text(message))
+
+        base_url = str(probe.get("base_url") or "")
+        if base_url:
+            host = str(probe.get("host") or "")
+            port = probe.get("port") or 0
+            if not host or not port:
+                host, detected_port, _ = host_and_port(base_url)
+                port = port or detected_port
+            self.freellmapi_host_label.setText(host or "Not configured")
+            self.freellmapi_port_label.setText(str(port) if port else "Not configured")
+            self.freellmapi_base_url_label.setText(base_url)
+        self.freellmapi_selected_model_label.setText(model)
+        self._update_key_status()
+
+        # Populate model list from the provider's own answer (or keep the
+        # selected model visible when offline).
+        if state in ("connected", "model_unavailable"):
+            self._populate_model_box(models, model, FREELLMAPI, state=state)
+        elif not models:
+            self._populate_model_box([], model, FREELLMAPI, state=state)
+
+        candidates = probe.get("candidates") or []
+        show_candidates = bool(multiple and candidates)
+        self.freellmapi_candidates_label.setVisible(show_candidates)
+        self.freellmapi_candidates_box.setVisible(show_candidates)
+        if hasattr(self, "_candidate_actions"):
+            self._candidate_actions.setVisible(show_candidates)
+        self.use_candidate_button.setVisible(show_candidates)
+        if show_candidates:
+            self.freellmapi_candidates_box.clear()
+            for row in candidates:
+                if not isinstance(row, dict):
+                    continue
+                url = str(row.get("url") or "")
+                if not url:
+                    continue
+                source = str(row.get("source") or "")
+                state_text = str(row.get("status_label") or row.get("state") or "")
+                self.freellmapi_candidates_box.addItem(
+                    f"{url} ({source} · {state_text})", url
+                )
+
+        # Refresh the shared active-provider status when FreeLLMAPI is active.
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+            self.ai_status.setText(f"{label}. {message}".strip())
+            chosen_label = str(label)
+            if state == "connected":
+                self._populate_model_box(models, model, FREELLMAPI, state=state)
+            if multiple:
+                self.ai_status.setText(
+                    "Disconnected. More than one FreeLLMAPI service responded. "
+                    "Choose the service you want to use."
+                )
 
     def refresh_models(self):
         if self._closed:
             return
-
-        self.ai_status.setText("Checking LM Studio…")
+        provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+        self.ai_status.setText(
+            "Checking FreeLLMAPI…" if provider == FREELLMAPI else "Checking LM Studio…"
+        )
 
         def worker():
-            models, error = probe_lmstudio()
-            if not self._closed:
-                try:
-                    self.models_ready.emit(models, error)
-                except RuntimeError:
-                    # The dialog was deleted while the probe was running.
-                    pass
+            try:
+                probe = probe_active_provider().to_dict()
+                self._emit_safe(
+                    self.provider_ready,
+                    {"provider": provider, "probe": probe},
+                )
+            except Exception as error:
+                self._emit_safe(
+                    self.provider_ready,
+                    {
+                        "provider": provider,
+                        "probe": {
+                            "provider": provider,
+                            "state": "service_unavailable",
+                            "message": str(error),
+                            "models": [],
+                        },
+                    },
+                )
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _provider_probe_ready(self, result):
+        if self._closed or not isinstance(result, dict):
+            return
+        provider = normalize_provider(result.get("provider"))
+        if provider != normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)):
+            return
+        probe = result.get("probe") or {}
+        state = str(probe.get("state") or "disconnected")
+        if provider == FREELLMAPI:
+            self._apply_freellmapi_result(probe)
+            return
+        models = probe.get("models") or []
+        if state in ("service_unavailable", "disconnected", "auth_failed"):
+            self.ai_status.setText(
+                "LM Studio is not reachable. Start LM Studio and load a model."
+            )
+            return
+        if not models:
+            self.ai_status.setText("Connected, but no model is loaded.")
+            return
+        chosen = str(Settings.LLM_MODEL or "").strip()
+        self._populate_model_box(models, chosen, LMSTUDIO, state=state)
+        selected = self._model_changed_data()
+        if state == "model_unavailable" and chosen:
+            self.ai_status.setText(
+                str(probe.get("message") or "The selected model is not loaded.")
+            )
+            return
+        if selected and selected not in [str(name) for name in models]:
+            chosen = str(models[0])
+            self._populate_model_box(models, chosen, LMSTUDIO, state=state)
+            self._model_changed(chosen)
+        self.ai_status.setText("Connected. Choose a model above.")
 
     def _models_ready(self, models, error):
         if self._closed:
             return
-
         if error:
             self.ai_status.setText(
                 "LM Studio is not reachable. Start LM Studio and load a model."
             )
             return
-
         if not models:
             self.ai_status.setText("Connected, but no model is loaded.")
             return
-
-        self.model_box.clear()
-        self.model_box.addItems([str(model) for model in models])
-
+        chosen = str(Settings.LLM_MODEL or "").strip()
+        self._populate_model_box(models, chosen, LMSTUDIO)
         if Settings.LLM_MODEL not in [str(model) for model in models]:
-            self.model_box.setCurrentIndex(0)
-            self._model_changed(self.model_box.currentText())
-
+            self._model_changed(str(models[0]))
         self.ai_status.setText("Connected. Choose a model above.")
+
+    def _populate_freellmapi_from_probe(self, result):
+        self._apply_freellmapi_result(result)
+
+    def _freellmapi_refresh_models(self):
+        if self._closed or not hasattr(self, "freellmapi_connection_status"):
+            return
+        self.freellmapi_connection_status.setText("Connecting…")
+        self.freellmapi_connection_status.setStyleSheet(
+            f"color:{self.colors['accent']}; background:transparent;"
+        )
+        manual = self.app.prefs.get("freellmapi_base_url")
+        manual = manual.strip() if isinstance(manual, str) else ""
+
+        def worker():
+            try:
+                if manual:
+                    base = normalize_base_url(manual)
+                    result = discover_freellmapi(explicit_url=base).copy()
+                    # Explicit URL: no fallback; keep only this candidate.
+                else:
+                    result = discover_freellmapi()
+                self._emit_safe(self.freellmapi_ready, result)
+            except ValueError as error:
+                self._emit_safe(
+                    self.freellmapi_ready,
+                    {
+                        "state": "disconnected",
+                        "message": str(error),
+                        "multiple": False,
+                        "candidates": [],
+                        "models": [],
+                        "selected_model": str(
+                            Settings.FREELLMAPI_MODEL or "auto"
+                        ),
+                    },
+                )
+            except Exception as error:
+                self._emit_safe(
+                    self.freellmapi_ready,
+                    {
+                        "state": "service_unavailable",
+                        "message": str(error),
+                        "multiple": False,
+                        "candidates": [],
+                        "models": [],
+                        "selected_model": str(
+                            Settings.FREELLMAPI_MODEL or "auto"
+                        ),
+                    },
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _freellmapi_probe_ready(self, result):
+        if self._closed or not isinstance(result, dict):
+            return
+        state = str(result.get("state") or "disconnected")
+        selected_url = str(result.get("selected_url") or "")
+        if selected_url and not result.get("multiple"):
+            # Use the detected candidate for this session. Do not silently
+            # write over a manual override unless it was already chosen.
+            self.app.prefs.set("freellmapi_base_url", selected_url, save=False)
+            if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+                Settings.FREELLMAPI_ACTIVE_BASE_URL = selected_url
+                Settings.FREELLMAPI_BASE_URL_SOURCE = "configured"
+        if hasattr(self, "freellmapi_url_edit"):
+            manual = self.app.prefs.get("freellmapi_base_url")
+            if isinstance(manual, str) and manual.strip():
+                if not self.freellmapi_url_edit.hasFocus():
+                    self.freellmapi_url_edit.setText(manual.strip())
+            self._sync_provider_labels()
+            if selected_url:
+                self.freellmapi_base_url_label.setText(selected_url)
+                host, port, _ = host_and_port(selected_url)
+                self.freellmapi_host_label.setText(host or "Not configured")
+                self.freellmapi_port_label.setText(str(port) if port else "Not configured")
+        self._apply_freellmapi_result(result)
+
+    def _save_freellmapi_url(self):
+        raw = self.freellmapi_url_edit.text().strip()
+        if raw:
+            try:
+                raw = normalize_base_url(raw)
+            except ValueError as error:
+                self.freellmapi_connection_status.setText("Disconnected")
+                self.freellmapi_connection_status.setStyleSheet(
+                    f"color:{self.colors['error']}; background:transparent;"
+                )
+                self.freellmapi_help_label.setText(str(error))
+                self.ai_status.setText(str(error))
+                return
+        self.app.prefs.set("freellmapi_base_url", raw)
+        apply_provider_preferences(self.app.prefs)
+        self.freellmapi_url_edit.setText(raw)
+        self._sync_provider_labels()
+        if hasattr(self.app, "_apply_provider_selection") and normalize_provider(
+            getattr(Settings, "LLM_PROVIDER", LMSTUDIO)
+        ) == FREELLMAPI:
+            # Keep the main window's model combo and status in step.
+            self.app._model_combo_cache = None
+            self.app._refresh_status()
+        self.freellmapi_connection_status.setText("Connecting…")
+        self._freellmapi_refresh_models()
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+            self.refresh_models()
+
+    def _save_freellmapi_key(self):
+        key_text = self.freellmapi_key_edit.text().strip()
+        if not key_text:
+            self.freellmapi_key_status_label.setText("Paste a key first")
+            self.freellmapi_key_status_label.setToolTip(
+                "The key field is empty. Paste the unified API key from FreeLLMAPI."
+            )
+            return
+        try:
+            save_freellmapi_api_key(key_text)
+        except Exception as error:
+            # Never put the key in the message.
+            self.freellmapi_connection_status.setText("Disconnected")
+            self.freellmapi_help_label.setText(str(error))
+            self.freellmapi_key_status_label.setText("Could not save the key")
+            self.freellmapi_key_status_label.setToolTip(str(error))
+            return
+        finally:
+            key_text = ""
+        self.freellmapi_key_edit.clear()
+        self._update_key_status()
+        self.freellmapi_help_label.setText(
+            self._freellmapi_help_text(
+                "Key saved securely. Refresh models or Test connection to verify it."
+            )
+        )
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+            self.refresh_models()
+        self._freellmapi_refresh_models()
+
+    def _remove_freellmapi_key(self):
+        try:
+            delete_freellmapi_api_key()
+        except Exception as error:
+            self.freellmapi_help_label.setText(str(error))
+            return
+        self.freellmapi_key_edit.clear()
+        info = self._update_key_status()
+        if info.get("configured"):
+            self.freellmapi_help_label.setText(
+                self._freellmapi_help_text(
+                    "Stored key removed. The FREELLMAPI_API_KEY environment "
+                    "variable is still configured."
+                )
+            )
+        else:
+            self._apply_freellmapi_result(
+                {
+                    "state": "disconnected",
+                    "message": "No FreeLLMAPI API key is configured.",
+                    "models": [],
+                    "selected_model": str(Settings.FREELLMAPI_MODEL or "auto"),
+                    "api_key_configured": False,
+                }
+            )
+            if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+                self.ai_status.setText("Disconnected. No FreeLLMAPI API key is configured.")
+                self._populate_model_box(
+                    [],
+                    str(Settings.FREELLMAPI_MODEL or "auto"),
+                    FREELLMAPI,
+                )
+
+    def _disconnect_freellmapi(self):
+        self._remove_freellmapi_key()
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+            self.ai_status.setText(
+                "Disconnected. FreeLLMAPI is disconnected and no stored API key remains."
+            )
+        if not freellmapi_key_status().get("configured"):
+            self.freellmapi_connection_status.setText("Disconnected")
+            self.freellmapi_connection_status.setStyleSheet(
+                f"color:{self.colors['error']}; background:transparent;"
+            )
+
+    def _use_selected_candidate(self):
+        url = self.freellmapi_candidates_box.currentData()
+        if not url:
+            return
+        url = str(url)
+        self.app.prefs.set("freellmapi_base_url", url)
+        apply_provider_preferences(self.app.prefs)
+        Settings.FREELLMAPI_ACTIVE_BASE_URL = url
+        self.freellmapi_url_edit.setText(url)
+        self._sync_provider_labels()
+        self.freellmapi_candidates_label.setVisible(False)
+        self.freellmapi_candidates_box.setVisible(False)
+        self.use_candidate_button.setVisible(False)
+        if hasattr(self, "_candidate_actions"):
+            self._candidate_actions.setVisible(False)
+        self.freellmapi_connection_status.setText("Connecting…")
+        self._freellmapi_refresh_models()
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI:
+            self.refresh_models()
+
+    def test_connection(self):
+        if self._closed:
+            return
+        provider = normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO))
+        self.ai_status.setText(
+            "Testing connection… The final step sends one minimal inference "
+            "request (max_tokens=1)."
+        )
+
+        def worker():
+            try:
+                probe = test_active_provider_connection().to_dict()
+                self._emit_safe(
+                    self.test_ready,
+                    {"provider": provider, "probe": probe, "source": "active"},
+                )
+            except Exception as error:
+                self._emit_safe(
+                    self.test_ready,
+                    {
+                        "provider": provider,
+                        "source": "active",
+                        "probe": {
+                            "provider": provider,
+                            "state": "service_unavailable",
+                            "message": str(error),
+                        },
+                    },
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _freellmapi_test_connection(self):
+        if self._closed or not hasattr(self, "freellmapi_connection_status"):
+            return
+        provider_active = (
+            normalize_provider(getattr(Settings, "LLM_PROVIDER", LMSTUDIO)) == FREELLMAPI
+        )
+        self.freellmapi_connection_status.setText("Connecting…")
+        self.freellmapi_connection_status.setStyleSheet(
+            f"color:{self.colors['accent']}; background:transparent;"
+        )
+        self.freellmapi_help_label.setText(
+            "Testing connection… The final step sends one minimal inference "
+            "request (max_tokens=1)."
+        )
+        manual = self.app.prefs.get("freellmapi_base_url")
+        manual = manual.strip() if isinstance(manual, str) else ""
+        model = str(Settings.FREELLMAPI_MODEL or "auto")
+
+        def worker():
+            try:
+                try:
+                    base, _source = resolve_freellmapi_base_url(manual)
+                except ValueError as error:
+                    probe = {
+                        "provider": FREELLMAPI,
+                        "state": "disconnected",
+                        "message": str(error),
+                        "stage": "configuration",
+                        "models": [],
+                    }
+                else:
+                    probe = test_freellmapi_connection(
+                        base_url=base, model=model
+                    ).to_dict()
+                self._emit_safe(
+                    self.test_ready,
+                    {"provider": FREELLMAPI, "probe": probe, "source": "freellmapi"},
+                )
+            except Exception as error:
+                self._emit_safe(
+                    self.test_ready,
+                    {
+                        "provider": FREELLMAPI,
+                        "source": "freellmapi",
+                        "probe": {
+                            "provider": FREELLMAPI,
+                            "state": "service_unavailable",
+                            "message": str(error),
+                        },
+                    },
+                )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _test_connection_ready(self, result):
+        if self._closed or not isinstance(result, dict):
+            return
+        probe = result.get("probe") or {}
+        source = str(result.get("source") or "active")
+        state = str(probe.get("state") or "disconnected")
+        label = PROVIDER_STATUS_LABELS.get(state, "Disconnected")
+        message = str(probe.get("message") or "")
+        active_provider = normalize_provider(
+            getattr(Settings, "LLM_PROVIDER", LMSTUDIO)
+        )
+        if source == "freellmapi" or normalize_provider(result.get("provider")) == FREELLMAPI:
+            self._apply_freellmapi_result(probe)
+            self.freellmapi_connection_status.setText(str(label))
+            self.freellmapi_help_label.setText(self._freellmapi_help_text(message))
+        if source == "active" and normalize_provider(result.get("provider")) != active_provider:
+            return
+        if active_provider == FREELLMAPI:
+            self.ai_status.setText(f"{label}. {message}".strip())
+        elif source == "active":
+            if state == "connected":
+                self.ai_status.setText(
+                    "Connected. LM Studio is reachable and a minimal inference "
+                    "request succeeded."
+                )
+            else:
+                self.ai_status.setText(message or f"{label}.")
 
     def load_microphones(self):
         if self._closed:

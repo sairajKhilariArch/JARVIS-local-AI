@@ -180,8 +180,10 @@ The desktop application puts text and voice in one window.
 - The top switch changes between **Code** and **Chat**. The prompt bar has
   **Build**, **Plan**, **Mission** and **Skills** modes. The chosen modes
   are saved.
-- The local model selector at the bottom lists the models that LM Studio
-  reports. It never lists a cloud model.
+- The model selector at the bottom lists the models that the selected provider
+  (LM Studio or FreeLLMAPI) reports. LM Studio items are marked `Local ·` and
+  FreeLLMAPI items are marked `FreeLLMAPI ·`. See
+  [docs/FREELLMAPI.md](docs/FREELLMAPI.md).
 - Agent actions are grouped in a run card. The Activity panel shows the run
   summary, clickable file badges and check results.
 - The left footer shows the local session time and a four-step getting
@@ -199,10 +201,18 @@ The desktop application puts text and voice in one window.
 - Settings are split into General, AI, Voice, Computer, Access and About.
   The Access page shows each folder and its path in plain words, with Read
   and Change switches.
-- Settings > AI lists the models that LM Studio reports. The chosen model,
-  creativity and maximum answer length are saved and used for new answers.
-  If the chosen model is not loaded, the status panel says so.
+- Settings > AI lists the models that the selected provider reports. The
+  chosen provider, model, creativity and maximum answer length are saved and
+  used for new answers. LM Studio and FreeLLMAPI settings stay independent.
+  FreeLLMAPI has a separate section for its API key (stored in the OS
+  credential store), base URL override, connection status, connection test,
+  model refresh and Disconnect. If the chosen model is not available, the
+  status panel says so.
 - Assistant replies are Markdown, can be selected, and have a Copy button.
+- All Qt screens follow one shared design system for typography, controls,
+  wrapping, elision, themes and responsive layout. See
+  [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md) for the tokens,
+  components and rules used by new UI.
 
 Start the app with:
 
@@ -386,6 +396,14 @@ pip install -r requirements.txt
 ## Step 4: Configure the application
 
 Configure the required AI model, audio components, and environment variables according to the project configuration.
+
+LM Studio remains the default provider (`LM_STUDIO_BASE_URL=http://localhost:1234/v1`).
+To add FreeLLMAPI, start the FreeLLMAPI desktop app or a self-hosted gateway and
+use **Settings > AI > FreeLLMAPI** to save the unified API key, discover the
+service, choose a model, and test the connection. The optional
+`FREELLMAPI_BASE_URL` environment variable sets an explicit base URL. See
+[docs/FREELLMAPI.md](docs/FREELLMAPI.md) for installation types, default ports,
+discovery order, cross-platform credential storage, and troubleshooting.
 
 Do not commit API keys or other secrets to GitHub. The optional Saarthi Studio
 connection is configured only through environment variables; see

@@ -72,7 +72,47 @@ class ModelController:
 
     def __init__(self, status=None):
 
+        self._custom_status = status is not None
         self.status = status if status is not None else LMStudioStatus()
+
+    def _handle_freellmapi(self, model):
+        from app.llm_providers import active_connection, probe_active_provider
+
+        connection = active_connection()
+        address = str(connection.base_url or "").strip()
+        lines = [
+            "I am JARVIS, the assistant.",
+            "My language model provider is FreeLLMAPI.",
+            f"The configured model is '{model}', read from "
+            "config/settings.py.",
+        ]
+        if self._custom_status:
+            models, error = self.status.models()
+            if error:
+                lines.append(str(error))
+            elif models:
+                lines.append(
+                    "FreeLLMAPI is reachable at "
+                    f"{address} and reports: {', '.join(models[:5])}."
+                )
+            else:
+                lines.append(
+                    f"FreeLLMAPI is reachable at {address}, but it lists no models."
+                )
+            return " ".join(lines)
+        probe = probe_active_provider()
+        if probe.state != "connected":
+            lines.append(probe.message or "FreeLLMAPI is not connected.")
+        elif probe.models:
+            lines.append(
+                "FreeLLMAPI is reachable at "
+                f"{address} and reports: {', '.join(probe.models[:5])}."
+            )
+        else:
+            lines.append(
+                f"FreeLLMAPI is reachable at {address}, but it lists no models."
+            )
+        return " ".join(lines)
 
     def handle(self, text):
         """A model identity reply, or None for every other sentence."""
@@ -82,7 +122,12 @@ class ModelController:
         if not message or MODEL_QUESTION.search(message) is None:
             return None
 
+        from app.llm_providers import normalize_provider
+
         model = str(Settings.LLM_MODEL or "").strip()
+        if normalize_provider(getattr(Settings, "LLM_PROVIDER", "lmstudio")) == "freellmapi":
+            return self._handle_freellmapi(model)
+
         address = str(Settings.LM_STUDIO_BASE_URL or "").strip()
 
         lines = [

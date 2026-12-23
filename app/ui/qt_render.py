@@ -10,6 +10,8 @@ extra dependency.
 import html
 import re
 
+from app.ui import design_tokens as _tokens
+
 FENCE = re.compile(r"^```([A-Za-z0-9_+-]*)\s*$")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 BULLET = re.compile(r"^\s*[-*+]\s+(.*)$")
@@ -188,7 +190,7 @@ def render_markdown(
                 f"background:{code_bg};color:{code_fg};"
                 f"border:1px solid {code_border};border-radius:8px;"
                 f"padding:10px;margin:6px 0;"
-                f"font-family:{code_family},monospace;font-size:11px;"
+                f"font-family:{code_family},monospace;font-size:{_tokens.FONT_CODE_PX}px;"
                 "white-space:pre-wrap;'>"
                 f"{highlighted}</pre>"
             )
@@ -198,8 +200,15 @@ def render_markdown(
 
         if heading is not None:
             level = len(heading.group(1))
-            sizes = {1: 18, 2: 15, 3: 13, 4: 12, 5: 11, 6: 11}
-            size = sizes.get(level, 12)
+            sizes = {
+                1: _tokens.FONT_TITLE_PX,
+                2: _tokens.FONT_HEADING_PX,
+                3: _tokens.FONT_PROSE_PX,
+                4: _tokens.FONT_BODY_PX,
+                5: _tokens.FONT_SMALL_PX,
+                6: _tokens.FONT_SMALL_PX,
+            }
+            size = sizes.get(level, _tokens.FONT_BODY_PX)
             output.append(
                 "<div style="
                 f"font-family:'{font_family}',sans-serif;"

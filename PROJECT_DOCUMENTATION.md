@@ -45,7 +45,7 @@
 | Version                          | 3.0.0                                 |
 | Project type                     | Voice-first personal AI assistant     |
 | Primary language                 | Python                                |
-| Primary AI interface             | LM Studio local OpenAI-compatible API |
+| Primary AI interface             | LM Studio local OpenAI-compatible API (default), optional FreeLLMAPI gateway |
 | Speech recognition               | `faster-whisper`                    |
 | Voice generation                 | Piper TTS                             |
 | Wake-word engine                 | OpenWakeWord                          |
@@ -658,6 +658,8 @@ The desktop package is `app/ui/`:
 | `qt_window.py`   | PySide6 main window: sidebar history, chat, input row, activity panel, event loop                    |
 | `qt_settings.py` | PySide6 settings: General, AI, Voice, Computer, Access and About pages                               |
 | `qt_theme.py`    | Palettes (light by default), fonts and the Qt stylesheet                                                |
+| `design_tokens.py` | Shared typography, control, spacing, scrollbar, breakpoint and HUD geometry tokens                   |
+| `design_system.py` | Shared Qt controls: buttons, switches, cards, badges, FlowWidget, ElidedLabel, ElidedButton, icons     |
 | `qt_render.py`   | Markdown and code-block rendering for chat bubbles                                                   |
 | `services.py`    | `DesktopService` (one assistant, one store), `VoiceService`, status probes                            |
 | `store.py`       | `ConversationStore`, JSON persistence in `memory/conversations.json`                                 |
@@ -738,7 +740,11 @@ Behaviour that matters:
   the assistant.
 
 The automated UI tests are in `tests/test_qt_app.py`. They use fake audio,
-fake microphones and a fake assistant. The continuous voice tests are in
+fake microphones and a fake assistant. Shared design-system and responsive
+layout checks (tokens, FlowWidget, elision, Chat/Code/Saarthi/Settings/HUD
+sizes, runtime theme switching) are in `tests/test_ui_quality.py`; the UI
+design rules are in [docs/UI_DESIGN_SYSTEM.md](docs/UI_DESIGN_SYSTEM.md).
+The continuous voice tests are in
 `tests/test_continuous_voice.py`; they use a fake stream, wake model and
 recorder. File-tool and false-claim tests are in
 `tests/test_file_management.py`; they use temporary folders only.
@@ -2271,3 +2277,37 @@ Known missing backend features (marked missing, not faked): image/document
 understanding beyond text attachment, queue drag reorder, full git history/
 branch UI, and multi-agent execution.
 
+---
+
+## FreeLLMAPI provider (optional)
+
+JARVIS keeps LM Studio as the default provider and adds FreeLLMAPI as an
+independent provider. The selected provider persists across restarts, and LM
+Studio and FreeLLMAPI keep separate models, addresses and status.
+
+- **Default endpoint**: `FREELLMAPI_BASE_URL` is optional. With no explicit
+  URL, JARVIS reads the `port` field from the FreeLLMAPI desktop `config.json`
+  (`%APPDATA%\FreeLLMAPI\config.json`, Windows Store package data under
+  `%LOCALAPPDATA%\Packages\*FreeLLMAPI*\LocalCache\Roaming\FreeLLMAPI`,
+  macOS `~/Library/Application Support/FreeLLMAPI`, Linux
+  `~/.config/FreeLLMAPI`), then checks documented defaults: desktop 31415,
+  self-hosted 3001. It does not scan arbitrary ports. If multiple services
+  respond, Settings shows the candidates for the user to choose.
+- **Authentication**: `Authorization: Bearer <unified API key>`. The key is
+  stored in Windows Credential Manager, macOS Keychain, or Linux Secret
+  Service (`secret-tool`), or read from `FREELLMAPI_API_KEY`. It is never
+  stored in prefs or logs and never shown in full.
+- **Endpoints**: the same origin serves `/v1/chat/completions` (used by
+  JARVIS, with streaming and tools), `/v1/models`, and the helper-supported
+  `/v1/responses`, `/v1/embeddings` and Anthropic `/v1/messages`.
+- **Connection checks**: Refresh models and status polling use `GET /models`
+  only. Test connection performs reachability, authentication, model-list and
+  one minimal inference request (`max_tokens: 1`), and reports Connected,
+  Connecting, Disconnected, Authentication failed, Service unavailable or
+  Model unavailable.
+- **Scope**: Chat and Code Studio use the active provider through the shared
+  assistant client. Voice is unchanged. Image vision remains tied to LM
+  Studio.
+
+Full setup, port table, key management, override instructions and
+troubleshooting are in [docs/FREELLMAPI.md](docs/FREELLMAPI.md).

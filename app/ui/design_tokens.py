@@ -49,13 +49,66 @@ SWITCH_HEIGHT = 24
 SWITCH_THUMB = 18
 SWITCH_PAD = 3
 
-# -- typography (pt) ----------------------------------------------------
+# -- control padding and internal sizing (px) --------------------------
+CONTROL_PAD_X = 12
+CONTROL_PAD_X_SMALL = 10
+CONTROL_PAD_Y = 6
+CONTROL_PAD_Y_SMALL = 2
+CONTROL_INNER_HEIGHT = 22  # padding + inner height = CONTROL_HEIGHT
+CONTROL_HEIGHT_COMPACT = 24  # message actions, compact toolbar items
+INPUT_HEIGHT = 34
+
+# -- floating HUD geometry (px) ----------------------------------------
+HUD_HEADER_BUTTON_HEIGHT = 28
+HUD_COMPACT_HEIGHT = 30
+HUD_COMPOSER_HEIGHT = 32
+HUD_COLLAPSED_HEIGHT = 178
+
+# -- panel and container spacing (px) ----------------------------------
+PANEL_PAD = 14
+PANEL_GAP = 12
+FLOW_SPACING = 6
+FLOW_ROW_SPACING = 6
+
+# -- scrollbars (px) ---------------------------------------------------
+SCROLLBAR_WIDTH = 10
+SCROLLBAR_MIN_HANDLE = 30
+SCROLLBAR_RADIUS = 5
+
+# -- responsive breakpoints (px) ---------------------------------------
+# Window-level width below which compact headers are preferred.
+BREAKPOINT_COMPACT = 960
+# Content-column width below which a header stacks into two rows.
+BREAKPOINT_CONTENT_COMPACT = 820
+BREAKPOINT_WIDE = 1440
+
+# -- typography (pt, for QFont objects) --------------------------------
+# 1 pt is ~1.33 px at 100% scale. The smallest role is 9 pt (~12 px),
+# which keeps metadata readable without flattening the hierarchy.
 FONT_TINY = 9
 FONT_SMALL = 10
 FONT_BODY = 11
 FONT_LABEL = 12
 FONT_HEADING = 15
 FONT_TITLE = 18
+FONT_BRAND = 20
+FONT_HERO = 24
+FONT_CODE = 11
+
+# -- typography scale (px, for QSS and rich text) -----------------------
+# One floor (11 px) for all UI text. Roles keep a clear hierarchy:
+# meta < small < body < prose < heading < title < hero.
+FONT_META_PX = 11
+FONT_SMALL_PX = 12
+FONT_BODY_PX = 13
+FONT_BUTTON_PX = 13
+FONT_PROSE_PX = 14
+FONT_CODE_PX = 12
+FONT_HEADING_PX = 16
+FONT_TITLE_PX = 19
+FONT_HERO_PX = 24
+LINE_HEIGHT_TIGHT = 1.25
+LINE_HEIGHT_NORMAL = 1.45
 
 # -- motion -------------------------------------------------------------
 ANIMATION_MS = 140
@@ -80,5 +133,30 @@ def tokens_for(colors):
         "font_tiny": FONT_TINY, "font_small": FONT_SMALL,
         "font_body": FONT_BODY, "font_label": FONT_LABEL,
         "font_heading": FONT_HEADING, "font_title": FONT_TITLE,
+        "font_brand": FONT_BRAND, "font_hero": FONT_HERO,
+        "font_meta_px": FONT_META_PX, "font_small_px": FONT_SMALL_PX,
+        "font_body_px": FONT_BODY_PX, "font_button_px": FONT_BUTTON_PX,
+        "font_prose_px": FONT_PROSE_PX, "font_code_px": FONT_CODE_PX,
+        "font_heading_px": FONT_HEADING_PX, "font_title_px": FONT_TITLE_PX,
+        "font_hero_px": FONT_HERO_PX,
+        "control_pad_x": CONTROL_PAD_X,
+        "control_pad_x_small": CONTROL_PAD_X_SMALL,
+        "control_pad_y": CONTROL_PAD_Y,
+        "control_pad_y_small": CONTROL_PAD_Y_SMALL,
+        "control_inner_height": CONTROL_INNER_HEIGHT,
+        "control_height_compact": CONTROL_HEIGHT_COMPACT,
+        "input_height": INPUT_HEIGHT,
+        "hud_header_button_height": HUD_HEADER_BUTTON_HEIGHT,
+        "hud_compact_height": HUD_COMPACT_HEIGHT,
+        "hud_composer_height": HUD_COMPOSER_HEIGHT,
+        "hud_collapsed_height": HUD_COLLAPSED_HEIGHT,
+        "panel_pad": PANEL_PAD, "panel_gap": PANEL_GAP,
+        "flow_spacing": FLOW_SPACING, "flow_row_spacing": FLOW_ROW_SPACING,
+        "scrollbar_width": SCROLLBAR_WIDTH,
+        "scrollbar_min_handle": SCROLLBAR_MIN_HANDLE,
+        "scrollbar_radius": SCROLLBAR_RADIUS,
+        "breakpoint_compact": BREAKPOINT_COMPACT,
+        "breakpoint_content_compact": BREAKPOINT_CONTENT_COMPACT,
+        "breakpoint_wide": BREAKPOINT_WIDE,
     })
     return tokens
