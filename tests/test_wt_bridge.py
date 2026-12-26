@@ -187,7 +187,7 @@ class BridgeConfigTests(unittest.TestCase):
     def test_bridge_config_is_opt_in_and_hides_token(self):
         default = BridgeConfig.from_env({})
         self.assertFalse(default.enabled)
-        self.assertEqual(default.port, 8765)
+        self.assertEqual(default.port, 8767)
         self.assertEqual(default.token, "")
 
         configured = BridgeConfig.from_env(
@@ -1093,8 +1093,13 @@ class RealSaarthiHttpsBridgeChainTests(unittest.TestCase):
         if completed.returncode != 0:
             self.fail(f"openssl failed: {completed.stderr}")
 
-    def _start_saarthi_host(self, seen):
-        from app.saarthi import CAPABILITIES_PATH, HEALTH_PATH, PROJECTS_PATH
+    def _start_saarthi_host(self, seen, active="", state=None):
+        from app.saarthi import (
+            CAPABILITIES_PATH,
+            HEALTH_PATH,
+            PROJECTS_PATH,
+            RUNS_PATH,
+        )
         from tests.test_saarthi import (
             TEST_TOKEN as HOST_TOKEN,
             capabilities_payload,
@@ -1144,16 +1149,68 @@ class RealSaarthiHttpsBridgeChainTests(unittest.TestCase):
                 elif self.path == CAPABILITIES_PATH:
                     self._send_json(200, capabilities_payload(agent_runs=True))
                 elif self.path == PROJECTS_PATH:
-                    self._send_json(200, list_payload([alpha], active=""))
+                    self._send_json(200, list_payload([alpha], active=active))
+                elif state is not None and self.path.startswith(RUNS_PATH + "/"):
+                    run_id = self.path[len(RUNS_PATH) + 1 :]
+                    for run in state.get("runs", []):
+                        if run["id"] == run_id:
+                            self._send_json(200, run)
+                            return
+                    self._send_json(404, {"error": "No such run."})
                 else:
                     self._send_json(404, {"error": "No such route."})
 
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", "0"))
-                if length:
-                    self.rfile.read(length)
+                raw = self.rfile.read(length) if length else b""
+                if not self._authorized():
+                    return
                 seen.append(("POST", self.path))
-                self._send_json(404, {"error": "No such route."})
+                if state is None or self.path != RUNS_PATH:
+                    self._send_json(404, {"error": "No such route."})
+                    return
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    body = None
+                if not isinstance(body, dict):
+                    self._send_json(400, {"error": "Invalid JSON body."})
+                    return
+                state["post_bodies"].append(body)
+                run_id = state["run_id"]
+                state["runs"].append(
+                    {
+                        "id": run_id,
+                        "projectId": SAARTHI_PROJECT_ID,
+                        "goal": str(body.get("goal") or ""),
+                        "status": "queued",
+                        "allowWrites": body.get("allowWrites"),
+                        "allowCommands": body.get("allowCommands"),
+                        "autoApprove": body.get("autoApprove"),
+                        "allowMcp": body.get("allowMcp"),
+                        "maxSteps": 20,
+                        "pendingAction": None,
+                        "error": "",
+                        "steps": 0,
+                        "createdAt": 100.0,
+                        "updatedAt": 200.0,
+                        "stepList": [],
+                        "queuePosition": None,
+                        "startedAt": None,
+                        "worktree": None,
+                    }
+                )
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "run": {
+                            "id": run_id,
+                            "status": "queued",
+                            "queuePosition": None,
+                        },
+                    },
+                )
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1333,6 +1390,154 @@ class RealSaarthiHttpsBridgeChainTests(unittest.TestCase):
             except Exception:
                 pass
             env.stop()
+
+    def test_handoff_draft_requires_explicit_confirmation_over_https(self):
+        from PySide6.QtWidgets import QApplication
+
+        from app.saarthi import SaarthiConfig, SaarthiConnectionWorker
+        from app.saarthi.store import RunMonitorStore
+        from app.ui import qt_theme
+        from app.ui.prefs import Preferences
+        from app.ui.saarthi_panel import SaarthiPage
+        from tests.test_saarthi_submission import RUN_ID as SAARTHI_RUN_ID
+
+        seen = []
+        state = {"post_bodies": [], "runs": [], "run_id": SAARTHI_RUN_ID}
+        port, host_token, project_id = self._start_saarthi_host(
+            seen, active=PROJECT_ID, state=state
+        )
+        root = Path(self.temp.name)
+        app = QApplication.instance() or QApplication([])
+        events = queue.Queue()
+        worker = SaarthiConnectionWorker(
+            SaarthiConfig(
+                enabled=True,
+                base_url=f"https://127.0.0.1:{port}",
+                host_token=host_token,
+                ca_cert_path=self.cert,
+                poll_interval=1.0,
+            ),
+            events=events,
+            run_store=RunMonitorStore(path=root / "saarthi_runs.json"),
+            diag_log_path=root / "saarthi_diagnostics.log",
+        )
+        self.assertTrue(worker.start())
+        self.addCleanup(lambda: worker.stop(timeout=2.0))
+        coordinator = BridgeHandoffCoordinator()
+        fake_app = SimpleNamespace(
+            colors=qt_theme.palette("opencode"),
+            fonts=qt_theme.fonts(),
+            prefs=Preferences(path=root / "prefs.json"),
+            service=SimpleNamespace(saarthi=worker),
+            wt_handoff=coordinator,
+        )
+        page = SaarthiPage(fake_app)
+        self.addCleanup(page.deleteLater)
+        page.show()
+        app.processEvents()
+
+        def pump_events(predicate=None, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if page.apply_event(event).get("changed"):
+                        page.sync_bridge_state()
+                app.processEvents()
+                if page.model.submission_confirmation is not None:
+                    page._maybe_handle_confirmations()
+                if predicate is not None and predicate():
+                    return True
+                time.sleep(0.01)
+            return predicate() if predicate is not None else True
+
+        self.assertTrue(pump_events(lambda: page.model.connected, timeout=5.0))
+        page.sync_bridge_state()
+        self.assertTrue(worker.list_projects())
+        self.assertTrue(
+            pump_events(
+                lambda: [item["id"] for item in page.model.projects] == [project_id],
+                timeout=5.0,
+            )
+        )
+        page.sync_bridge_state()
+        self.assertEqual(page.model.active_project_id, project_id)
+
+        task = "Add a health check endpoint to Alpha."
+        prepared = coordinator.prepare("handoff-phase9-001", task)
+        self.assertTrue(prepared["accepted"])
+        self.assertTrue(page.apply_bridge_handoff(coordinator.pending_handoffs()[0]))
+        app.processEvents()
+        self.assertEqual(page.task_edit.toPlainText(), task)
+        self.assertEqual(page.model.draft_task, task)
+        self.assertEqual(page.model.selected_project_id, project_id)
+        self.assertIsNone(page.model.submission_confirmation)
+        self.assertEqual(state["post_bodies"], [])
+        self.assertEqual([item for item in seen if item[0] == "POST"], [])
+
+        asked = []
+        page.ask_confirm = lambda title, text, **kw: (
+            asked.append((title, text)) or False
+        )
+        page.request_task_submission()
+        self.assertTrue(pump_events(lambda: len(asked) == 1, timeout=5.0))
+        self.assertEqual(asked[0][0], "Confirm Saarthi task submission")
+        self.assertIn("Project: Alpha", asked[0][1])
+        self.assertIn(task, asked[0][1])
+        self.assertIn("File writes: not allowed", asked[0][1])
+        self.assertIn("Commands: not allowed", asked[0][1])
+        self.assertIn("Automatic approval: off", asked[0][1])
+        self.assertIn("MCP: not allowed", asked[0][1])
+        self.assertTrue(
+            pump_events(lambda: page.model.submission_state == "cancelled", timeout=5.0)
+        )
+        self.assertEqual(page.task_message.text(), "Task submission was cancelled.")
+        self.assertTrue(pump_events(timeout=0.3))
+        self.assertEqual(state["post_bodies"], [])
+        self.assertEqual([item for item in seen if item[0] == "POST"], [])
+
+        page.ask_confirm = lambda title, text, **kw: (
+            asked.append((title, text)) or True
+        )
+        page.request_task_submission()
+        self.assertTrue(
+            pump_events(lambda: len(state["post_bodies"]) == 1, timeout=5.0)
+        )
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(
+            state["post_bodies"][0],
+            {
+                "goal": task,
+                "allowWrites": False,
+                "allowCommands": False,
+                "autoApprove": False,
+                "allowMcp": False,
+            },
+        )
+        self.assertEqual(
+            [item for item in seen if item[0] == "POST"],
+            [("POST", "/api/host/v1/runs")],
+        )
+        self.assertTrue(
+            pump_events(lambda: page.model.submission_state == "submitted", timeout=5.0)
+        )
+        run = page.model.runs.get(SAARTHI_RUN_ID)
+        self.assertIsNotNone(run)
+        self.assertEqual(run["status"], "queued")
+        self.assertTrue(
+            pump_events(
+                lambda: any(
+                    item[0] == "GET"
+                    and item[1] == f"/api/host/v1/runs/{SAARTHI_RUN_ID}"
+                    for item in seen
+                ),
+                timeout=5.0,
+            )
+        )
+        self.assertEqual(len(state["post_bodies"]), 1)
 
 
 class SaarthiBridgeUiTests(unittest.TestCase):

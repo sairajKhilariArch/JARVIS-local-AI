@@ -677,7 +677,9 @@ class Settings:
     # WTJSE local browser bridge. Disabled by default and loopback only.
     # WTJSE_BRIDGE_TOKEN is read from the environment only and never stored here.
     WTJSE_BRIDGE_ENABLED = False
-    WTJSE_BRIDGE_PORT = 8765
+    # 8765 is used by the Maya engine service and Saarthi Studio's desktop UI,
+    # and 8766 by the Saarthi Host API. Keep the bridge on its own free port.
+    WTJSE_BRIDGE_PORT = 8767
 
     SAARTHI_ENABLED = False
     SAARTHI_HOST_API_URL = "https://127.0.0.1:8766"

@@ -13,12 +13,16 @@ Set these environment variables before starting JARVIS:
 
 ```powershell
 $env:WTJSE_BRIDGE_ENABLED = "true"
-$env:WTJSE_BRIDGE_PORT = "8765"
+$env:WTJSE_BRIDGE_PORT = "8767"
 $env:WTJSE_BRIDGE_TOKEN = Read-Host "WTJSE bridge token"
 ```
 
 - `WTJSE_BRIDGE_ENABLED`: `true` or `false`. Default is `false`.
-- `WTJSE_BRIDGE_PORT`: port on `127.0.0.1`. Default is `8765`.
+- `WTJSE_BRIDGE_PORT`: port on `127.0.0.1`. Default is `8767`. Port `8765`
+  is used by the Maya engine service and Saarthi Studio's desktop UI, and port
+  `8766` by the Saarthi Host API. Choose a free port and enter
+  `http://127.0.0.1:<port>` in WTJSE Settings. If the port is busy, JARVIS
+  reports a short status and starts without the bridge.
 - `WTJSE_BRIDGE_TOKEN`: required when the bridge is enabled. Use printable
   ASCII characters without spaces. Keep this token in the environment only.
   JARVIS does not store it in settings, logs or error text.
@@ -149,11 +153,53 @@ Run the bridge tests with:
 
 The tests cover configuration, strict validation, handoff preparation including
 automatic project loading, the Saarthi page draft path and a live loopback HTTP
-server. They also run one chain test with the real `SaarthiConnectionWorker`
-and `SaarthiClient` against a local HTTPS mock Saarthi Host API with a
-throwaway certificate and CA. That test starts the JARVIS window without
-opening the Saarthi page, sends a handoff, and checks automatic project loading,
-an accepted draft and that no POST request reaches the mock host.
+server. They also run chain tests with the real `SaarthiConnectionWorker` and
+`SaarthiClient` against a local HTTPS mock Saarthi Host API with a throwaway
+certificate and CA. The window starts without opening the Saarthi page, sends a
+handoff, and checks automatic project loading, an accepted draft and that no
+POST request reaches the mock host. The confirmation chain test then uses the
+normal review action and checks that:
 
-They use a fake model. They do not contact a real model provider, Saarthi
-Studio or a browser extension.
+- the explicit confirmation dialog shows the project, task and fixed `false`
+  permissions;
+- cancelling the dialog sends no task POST;
+- confirming sends exactly one `POST /api/host/v1/runs` with the task text and
+  all four permissions `false`, and the run appears with status `queued`.
+
+These tests use a fake model. They do not contact a real model provider,
+Saarthi Studio or a browser extension.
+
+### Live verification record (2026-12-26)
+
+Live checks ran on this Windows machine with the built Saarthi Studio 4.22.0
+and LM Studio:
+
+- LM Studio at `http://127.0.0.1:1234/v1` served `granite-4.2-8b`. The bridge
+  health reported that model. Strict contract verification (WTJSE
+  `bun run verify:jarvis`) passed auth, health, chat, research, a prepared
+  Saarthi draft (`accepted: true`) and token handling.
+- Saarthi Studio ran with the Host API enabled on `https://127.0.0.1:8766` and
+  its self-signed certificate trusted through `SAARTHI_CA_CERT_PATH`. JARVIS
+  connected through the real worker and client, listed projects and prepared a
+  draft for the active project. No Saarthi task was submitted.
+- The browser verification (WTJSE `bun run verify:browser`) passed both passes
+  in headless Microsoft Edge 159 against the real JARVIS bridge, real LM Studio
+  and real Saarthi Studio.
+- Popup and side panel screenshots were captured and reviewed for the default
+  and connected states, a real chat reply and a handoff result. This was a
+  screenshot review, not a manual review in a visible browser window with real
+  permission dialogs.
+
+Notes:
+
+- The live run used port `8877` because Saarthi Studio's desktop UI already
+  listened on `8765`; the default port is now `8767`.
+- The JARVIS full test suite ran 2051 tests with 8 failures and 1 error. Three
+  failures came from user-level `SAARTHI_*` environment variables that let
+  tests start real Saarthi workers; they pass when those variables are unset.
+  The other six failures also fail at the previous commit without the bridge
+  changes: two old Tk UI tests expect a removed `studio` theme, and four
+  pixel-layout tests fail on this machine's font metrics.
+- Not verified live: explicit confirmation of a WTJSE draft against a real
+  Saarthi Studio instance (only the local HTTPS mock chain covers it), real
+  Saarthi task execution, approvals and cancellation.

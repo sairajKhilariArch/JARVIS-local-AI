@@ -388,8 +388,9 @@ security regression and no new functional defect.
 ### 7.9 WTJSE local browser bridge — `app/wt_bridge/`
 
 The JARVIS-side WTJSE bridge is opt-in through `WTJSE_BRIDGE_ENABLED=true`,
-`WTJSE_BRIDGE_TOKEN` and optional `WTJSE_BRIDGE_PORT` (default `8765`). It binds
-only to `127.0.0.1` and serves `GET /api/wt/v1/health`,
+`WTJSE_BRIDGE_TOKEN` and optional `WTJSE_BRIDGE_PORT` (default `8767`; `8765`
+is used by the Maya engine service and Saarthi Studio's UI, and `8766` by the
+Saarthi Host API). It binds only to `127.0.0.1` and serves `GET /api/wt/v1/health`,
 `POST /api/wt/v1/chat`, `POST /api/wt/v1/research` and
 `POST /api/wt/v1/saarthi-handoff`. WTJSE, JARVIS and Saarthi Studio stay
 separate applications.
@@ -403,9 +404,16 @@ four permissions `false`, shows a draft on the Saarthi page and never submits
 or activates a workspace. When Saarthi is enabled and no project is loaded yet,
 handoff asks the Saarthi worker on the UI thread to load projects automatically
 and waits briefly for the safe state update. The user must confirm submission
-in JARVIS. A loopback HTTPS chain test exercises the real Saarthi worker and
-client against a local mock host to verify automatic project loading and the
-accepted draft without any task POST. See [docs/WTJSE_BRIDGE.md](docs/WTJSE_BRIDGE.md).
+in JARVIS. Loopback HTTPS chain tests exercise the real Saarthi worker and
+client against a local mock host to verify automatic project loading, the
+accepted draft without any task POST, and explicit confirmation: the normal
+review action opens the confirmation dialog, cancel sends no task POST, and
+confirm sends exactly one `POST /api/host/v1/runs` with the task text and all
+four permissions `false`. Live verification on 2026-12-26 tested the real
+bridge with LM Studio `granite-4.2-8b`, real Saarthi Studio (projects listed,
+draft prepared, no task submitted) and headless Edge 159 in real-bridge mode.
+Explicit confirmation and task execution against a real Saarthi Studio instance
+remain not live-tested. See [docs/WTJSE_BRIDGE.md](docs/WTJSE_BRIDGE.md).
 
 ## 8. Technology stack
 

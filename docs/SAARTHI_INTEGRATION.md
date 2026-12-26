@@ -1190,11 +1190,12 @@ checks, and records what is verified and what is not.
   approving or rejecting a real approval request, letting Saarthi create a test
   file and run a test command, reading the real result, and cancelling a real
   run.
-- **Blocker observed in Phase 6:** the local Saarthi Studio checkout has no
-  built application (`target/` is absent), the Host API port `127.0.0.1:8766`
-  is not listening, and no `SAARTHI_HOST_TOKEN`, TLS certificate, or private key
-  is configured. Starting it needs a Saarthi Studio build and its own TLS and
-  token setup, which is outside the JARVIS-only scope and was not done.
+- **Update (2026-12-26):** the local Saarthi Studio checkout now builds and
+  its Host API answered on `https://127.0.0.1:8766` with TLS and token
+  verification. JARVIS connected through the real worker, listed projects and
+  prepared a read-only WTJSE handoff draft (real LM Studio was also used for
+  the WTJSE bridge). The full live development workflow below (submit, monitor,
+  approve or reject, cancel) is still outstanding.
 - **Manual visual inspection of the running JARVIS desktop window.** UI
   behavior is covered by offscreen Qt tests with fake workers.
 - **Voice microphone end-to-end.** Voice shares the text path through
@@ -1266,6 +1267,8 @@ Saarthi Studio and do not modify `memory/` user data.
 ### Roadmap status
 
 All planned phases (1, 2, 2.5, 2.6, 3.1–3.7, 4, 5, 6) are implemented on the
-JARVIS side. The live end-to-end workflow against a real Saarthi Studio
-instance remains outstanding, so the integration is not yet fully verified for
+JARVIS side. The connection, project listing and a prepared read-only handoff
+draft were verified live against a running Saarthi Studio instance on
+2026-12-26. The live end-to-end workflow (submit, monitor, approve or reject,
+cancel) remains outstanding, so the integration is not yet fully verified for
 production use.

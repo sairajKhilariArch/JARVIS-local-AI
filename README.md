@@ -295,9 +295,13 @@ submission in JARVIS. When no Saarthi projects are loaded yet, handoff asks
 JARVIS to load them automatically first. See
 [docs/WTJSE_BRIDGE.md](docs/WTJSE_BRIDGE.md).
 
+The default port is `8767` on `127.0.0.1`. Port `8765` is used by the Maya
+engine service and Saarthi Studio's UI, and port `8766` by the Saarthi Host
+API. Choose a free port and enter the same URL in WTJSE Settings.
+
 ```powershell
 $env:WTJSE_BRIDGE_ENABLED = "true"
-$env:WTJSE_BRIDGE_PORT = "8765"
+$env:WTJSE_BRIDGE_PORT = "8767"
 $env:WTJSE_BRIDGE_TOKEN = Read-Host "WTJSE bridge token"
 ```
 

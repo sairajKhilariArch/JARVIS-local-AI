@@ -13,7 +13,9 @@ from config.settings import Settings
 
 
 LOOPBACK_HOST = "127.0.0.1"
-DEFAULT_BRIDGE_PORT = 8765
+# 8765 is used by the Maya engine service and Saarthi Studio's desktop UI,
+# and 8766 by the Saarthi Host API. Keep the bridge on its own free port.
+DEFAULT_BRIDGE_PORT = 8767
 MIN_PORT = 0
 MAX_PORT = 65535
 MAX_TOKEN_CHARS = 4096
