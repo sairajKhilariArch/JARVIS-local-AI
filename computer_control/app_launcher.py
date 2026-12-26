@@ -10,10 +10,11 @@ import os
 import subprocess
 import webbrowser
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 
 from computer_control.window_manager import WindowManager
 from config.applications import (
+    BROWSER_KEYS,
     ApplicationRegistry,
     create_registry,
     resolve_executable,
@@ -22,12 +23,27 @@ from config.applications import (
 
 BAD_ADDRESS = "Please give a normal web address, like youtube.com."
 
+# A small controlled website list. A spoken name never becomes a raw link.
+WEBSITES = {
+    "youtube": ("https://www.youtube.com/", ("youtube", "you tube")),
+    "google": ("https://www.google.com/", ("google",)),
+    "github": ("https://github.com/", ("github",)),
+}
+
+# Search pages for the same controlled websites.
+SEARCH_URLS = {
+    "youtube": "https://www.youtube.com/results?search_query={query}",
+    "google": "https://www.google.com/search?q={query}",
+    "github": "https://github.com/search?q={query}",
+}
+
 
 @dataclass
 class LaunchResult:
     success: bool
     message: str
     application: str = ""
+    url: str = ""
 
 
 class AppLauncher:
@@ -192,6 +208,40 @@ def _start_uri(uri):
     raise OSError("Opening this page is only supported on Windows.")
 
 
+def resolve_website(target, websites=None):
+    """(site name, url) for a known website or a safe http(s) address."""
+
+    cleaned = " ".join(
+        str(target or "").strip().strip(" .!?\"'").lower().split()
+    )
+    table = websites if websites is not None else WEBSITES
+
+    for name, (url, aliases) in table.items():
+        if cleaned == name or cleaned in aliases:
+            return name, url
+
+    address = normalise_address(target)
+
+    if address is not None:
+        return "", address
+
+    return None, None
+
+
+def search_url(provider, query, templates=None):
+    """A safe search URL for a known provider, or None."""
+
+    name = str(provider or "").strip().lower()
+    table = templates if templates is not None else SEARCH_URLS
+    template = table.get(name)
+    text = " ".join(str(query or "").split())
+
+    if not template or not text:
+        return None
+
+    return template.format(query=quote_plus(text))
+
+
 class WebsiteOpener:
     """Opens http and https addresses in the default browser."""
 
@@ -199,7 +249,7 @@ class WebsiteOpener:
         self._opener = opener if opener is not None else webbrowser.open
 
     def open_website(self, target):
-        address = normalise_address(target)
+        _site, address = resolve_website(target)
 
         if address is None:
             return LaunchResult(False, BAD_ADDRESS)
@@ -207,12 +257,132 @@ class WebsiteOpener:
         try:
             opened = self._opener(address)
         except Exception:
-            return LaunchResult(False, "I could not open that website.")
+            return LaunchResult(False, "I could not open that website.", url=address)
 
         if opened is False:
-            return LaunchResult(False, "I could not open that website.")
+            return LaunchResult(False, "I could not open that website.", url=address)
 
-        return LaunchResult(True, f"Opened {address} in your browser.")
+        return LaunchResult(
+            True, f"Opened {address} in your browser.", url=address
+        )
+
+
+class BrowserLauncher:
+    """Opens one checked web address in the default or a named browser.
+
+    A named browser must be in the application allowlist and in BROWSER_KEYS.
+    Its program file is started with the address as one separate argument. No
+    shell is used, and the reply never says the page finished loading.
+    """
+
+    def __init__(self, registry=None, starter=None, website_opener=None,
+                 resolver=None):
+        self.registry = (
+            registry if registry is not None else ApplicationRegistry()
+        )
+        self._starter = starter
+        self.websites = (
+            website_opener if website_opener is not None else WebsiteOpener()
+        )
+        self._resolver = resolver if resolver is not None else resolve_executable
+
+    def browser_names_text(self):
+        names = [
+            self.registry.applications[key].name
+            for key in sorted(BROWSER_KEYS)
+            if key in self.registry.applications
+        ]
+
+        if len(names) <= 1:
+            return "".join(names)
+
+        return ", ".join(names[:-1]) + " and " + names[-1]
+
+    def open(self, target, browser=None):
+        """Open a website name or safe address, optionally in one browser."""
+
+        _site, address = resolve_website(target)
+
+        if address is None:
+            return LaunchResult(False, BAD_ADDRESS)
+
+        wanted = str(browser or "").strip()
+
+        if not wanted:
+            result = self.websites.open_website(address)
+
+            if result.success:
+                result.message = (
+                    f"Opened {address} in your default browser."
+                )
+
+            return result
+
+        entry = self.registry.get(wanted)
+
+        if entry is None:
+            return LaunchResult(
+                False,
+                f"I do not have '{wanted}' in my browser list. "
+                f"I can use: {self.browser_names_text()}.",
+                url=address,
+            )
+
+        if entry.key not in BROWSER_KEYS:
+            return LaunchResult(
+                False,
+                f"{entry.name} is not a browser I can use. "
+                f"I can use: {self.browser_names_text()}.",
+                entry.key,
+                address,
+            )
+
+        path, reason = self._resolver(entry)
+
+        if path is None:
+            return LaunchResult(False, reason, entry.key, address)
+
+        try:
+            self._start(str(path), address)
+        except (OSError, subprocess.SubprocessError) as error:
+            return LaunchResult(
+                False,
+                f"I could not start {entry.name}: {error}",
+                entry.key,
+                address,
+            )
+
+        return LaunchResult(
+            True,
+            f"Opened {address} in {entry.name}.",
+            entry.key,
+            address,
+        )
+
+    def search(self, provider, query, browser=None):
+        """Open a search results page for one controlled provider."""
+
+        url = search_url(provider, query)
+
+        if url is None:
+            return LaunchResult(
+                False, "I can search YouTube, Google or GitHub."
+            )
+
+        return self.open(url, browser=browser)
+
+    def _start(self, executable, address):
+        if self._starter is not None:
+            self._starter([executable, address])
+            return
+
+        subprocess.Popen(
+            [executable, address],
+            shell=False,
+            creationflags=getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+            ),
+        )
 
 
 def normalise_address(target):

@@ -276,6 +276,29 @@ This package groups computer-interaction features. The repository has modules co
 
 Windows-specific functionality uses packages such as `pycaw` and `comtypes`. Some operations may require additional permissions or may behave differently across Windows versions.
 
+Application launching uses the fixed allowlist in `config/applications.py`
+(Notepad, Calculator, File Explorer, Settings, Command Prompt, PowerShell,
+Visual Studio Code, Google Chrome, Microsoft Edge and Brave Browser). A
+program starts only from its validated file, never from spoken text or a
+shell. Browsers are also found through the Windows App Paths registry (per-user
+and machine-wide, read-only) and their usual install folders. A cached App
+Paths result is checked again before use; a stale path is dropped.
+`computer_control.web_commands` runs before the application launcher and
+routes website and search commands: `open YouTube` uses the default browser,
+`open YouTube in Brave Browser` starts the validated browser with the URL as
+one separate argument, and `search Python tutorials on YouTube` opens a
+URL-encoded search page. `open Brave` stays an application launch. JARVIS
+says that it opened the address and never claims that the page loaded.
+
+Screen capture tools ask for confirmation before the first capture of a
+session. A picture goes to the system temp folder and is deleted after use.
+OCR reads visible text only; it is separate from a local vision model. The
+tool result reports the character count, the cleanup state (`deleted` or
+`failed`) and `vision: false` for OCR. After a successful screen tool call
+the assistant replies from the tool result, and a model reply that denies a
+real capture is replaced with the OCR text. See
+[docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
+
 ### 7.6 News, weather, and web search
 
 These services are separated into their own packages:

@@ -63,6 +63,8 @@ from computer_control.launch_commands import LaunchController
 
 from computer_control.system_commands import SystemController
 
+from computer_control.web_commands import WebsiteController
+
 from computer_control.window_commands import WindowController
 
 from config.settings import Settings
@@ -295,6 +297,8 @@ class JARVIS:
 
         launch=None,
 
+        web_commands=None,
+
         projects=None,
 
         documents=None,
@@ -458,6 +462,28 @@ class JARVIS:
         else:
 
             self.launch = None
+
+
+
+        if web_commands is not None:
+
+            self.web_commands = web_commands
+
+        elif Settings.APPLICATION_LAUNCH_ENABLED:
+
+            # Website and search commands reuse the application allowlist
+
+            # for a named browser. No shell and no page-load claim.
+
+            self.web_commands = WebsiteController(
+
+                registry=getattr(self.launch, "registry", None)
+
+            )
+
+        else:
+
+            self.web_commands = None
 
 
 
@@ -1246,6 +1272,22 @@ class JARVIS:
             if window_reply is not None:
 
                 return window_reply
+
+
+
+        # Website and search commands run before the application launcher,
+
+        # so "open YouTube in Brave Browser" is not one application name.
+
+        if getattr(self, "web_commands", None) is not None:
+
+            web_command_reply = self.web_commands.handle(message)
+
+
+
+            if web_command_reply is not None:
+
+                return web_command_reply
 
 
 

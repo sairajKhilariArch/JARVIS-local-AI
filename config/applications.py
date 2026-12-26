@@ -16,10 +16,18 @@ from config.settings import Settings
 
 ALLOWED_SUFFIXES = frozenset((".exe", ".com", ".cmd", ".bat"))
 
+_APP_PATH_CACHE = {}
+
 SYSTEM_ROOT = r"%SystemRoot%"
 PROGRAM_FILES = r"%ProgramFiles%"
 PROGRAM_FILES_X86 = r"%ProgramFiles(x86)%"
 LOCAL_APPDATA = r"%LOCALAPPDATA%"
+
+# Windows App Paths keys keep the full program path for installed browsers.
+APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+
+# Keys that can receive a web address as one separate argument.
+BROWSER_KEYS = frozenset(("brave", "chrome", "edge"))
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,15 @@ APPLICATIONS = {
         ),
         aliases=("microsoft edge", "edge browser"),
     ),
+    "brave": Application(
+        "brave", "Brave Browser", executable="brave.exe",
+        paths=(
+            PROGRAM_FILES + r"\BraveSoftware\Brave-Browser\Application\brave.exe",
+            PROGRAM_FILES_X86 + r"\BraveSoftware\Brave-Browser\Application\brave.exe",
+            LOCAL_APPDATA + r"\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ),
+        aliases=("brave browser", "brave browser app"),
+    ),
 }
 
 
@@ -128,6 +145,95 @@ def validate_executable(path):
     return candidate, ""
 
 
+def _read_app_path(executable_name):
+    """The raw Windows App Paths value for one exe name, or "" on failure."""
+
+    try:
+        import winreg
+    except Exception:
+        return ""
+
+    name = str(executable_name or "").strip()
+
+    if not name:
+        return ""
+
+    locations = (
+        (winreg.HKEY_CURRENT_USER, 0),
+        (winreg.HKEY_LOCAL_MACHINE, 0),
+        (winreg.HKEY_LOCAL_MACHINE, getattr(winreg, "KEY_WOW64_32KEY", 0)),
+        (winreg.HKEY_LOCAL_MACHINE, getattr(winreg, "KEY_WOW64_64KEY", 0)),
+    )
+
+    for root, view in locations:
+        try:
+            with winreg.OpenKey(
+                root, APP_PATHS_KEY + "\\" + name, 0, winreg.KEY_READ | view
+            ) as key:
+                value, _kind = winreg.QueryValueEx(key, "")
+        except OSError:
+            continue
+        except Exception:
+            return ""
+
+        text = str(value or "").strip().strip('"')
+
+        if text:
+            return text
+
+    return ""
+
+
+def clear_app_path_cache():
+    """Forget every cached App Paths result."""
+
+    _APP_PATH_CACHE.clear()
+
+
+def resolve_app_path(executable_name, reader=None):
+    """(Path, "") for a valid App Paths entry, or (None, "").
+
+    A cached path is checked again every time. A stale entry is dropped and
+    the registry is read again, so a removed program is never reported.
+    """
+
+    name = str(executable_name or "").strip().lower()
+
+    if not name:
+        return None, ""
+
+    cached = _APP_PATH_CACHE.get(name)
+
+    if cached:
+        found, _reason = validate_executable(cached)
+
+        if found is not None:
+            return found, ""
+
+        _APP_PATH_CACHE.pop(name, None)
+
+    lookup = reader if reader is not None else _read_app_path
+
+    try:
+        raw = lookup(executable_name)
+    except Exception:
+        raw = ""
+
+    raw = str(raw or "").strip().strip('"')
+
+    if not raw:
+        return None, ""
+
+    found, _reason = validate_executable(raw)
+
+    if found is None:
+        return None, ""
+
+    _APP_PATH_CACHE[name] = str(found)
+
+    return found, ""
+
+
 def resolve_executable(application):
     """The program file for one application, or (None, reason)."""
 
@@ -158,6 +264,12 @@ def resolve_executable(application):
 
         if located:
             return Path(located), ""
+
+        if expanded.lower().endswith(".exe"):
+            found, _reason = resolve_app_path(expanded)
+
+            if found is not None:
+                return found, ""
 
         tried.append(f"not on PATH: {expanded}")
 

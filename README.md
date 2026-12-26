@@ -123,6 +123,15 @@ JARVIS aims to become a useful programming companion.
   changed, which approvals were given and which checks passed.
 - Control the computer: move the mouse, click, scroll, type text, press
   keys and shortcuts, and read the text on the screen with OCR.
+- Open websites and website searches in the default browser or in a named
+  allowlisted browser: `open YouTube`, `open YouTube in Brave Browser`,
+  `search Python tutorials on YouTube`. Brave, Chrome and Edge are found
+  through the allowlist, Windows App Paths and their usual install folders.
+- Screen capture asks for one confirmation before the first capture of a
+  session. OCR reads visible text only; a text-only model is not a vision
+  model. The reply comes from the real OCR result, and a failed picture
+  cleanup is reported instead of hidden. See
+  [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
 - Use the opt-in Saarthi Studio HTTPS Host API connection (Phase 3.1 health

@@ -148,48 +148,90 @@ def build_screen_registry(
     def mark_consent():
         consent["given"] = True
 
-    def read_and_discard(capture):
-        """OCR one picture, then always delete it."""
+    def discard_picture(capture):
+        """Delete one picture and report whether the file is really gone."""
 
         try:
-            return ocr.read_detailed(capture)
-        finally:
             screen.discard(capture)
+        except Exception:
+            return False
+
+        try:
+            return not Path(capture.path).exists()
+        except OSError:
+            return False
+
+    def read_and_discard(capture):
+        """OCR one picture, then always delete it.
+
+        Returns (ocr result, deleted). The deletion runs on success and on
+        failure, and deleted is True only when the file is gone.
+        """
+
+        try:
+            result = ocr.read_detailed(capture)
+        except Exception:
+            discard_picture(capture)
+            raise
+
+        return result, discard_picture(capture)
 
     def capture_screen():
         capture = screen.capture()
+        width, height = capture.width, capture.height
+        deleted = discard_picture(capture)
+        mark_consent()
 
-        try:
-            width, height = capture.width, capture.height
-            mark_consent()
+        if deleted:
+            message = (
+                f"Captured the main screen: {width} by {height} pixels. "
+                "The picture was not kept."
+            )
+        else:
+            message = (
+                f"Captured the main screen: {width} by {height} pixels. "
+                "I could not delete the picture file in the temp folder."
+            )
 
-            return {
-                "message": (
-                    f"Captured the main screen: {width} by {height} pixels. "
-                    "The picture was not kept."
-                ),
-                "data": {"width": width, "height": height, "kept": False},
-            }
-        finally:
-            screen.discard(capture)
+        return {
+            "message": message,
+            "data": {
+                "width": width,
+                "height": height,
+                "kept": not deleted,
+                "cleanup": "deleted" if deleted else "failed",
+            },
+        }
 
     def capture_active_window():
         capture = screen.capture_window()
+        width, height = capture.width, capture.height
+        deleted = discard_picture(capture)
+        mark_consent()
 
-        try:
-            width, height = capture.width, capture.height
-            mark_consent()
+        if deleted:
+            message = (
+                f"Captured the active window: {width} by {height} "
+                "pixels. The picture was not kept. This is best effort: "
+                "some applications do not report their window area."
+            )
+        else:
+            message = (
+                f"Captured the active window: {width} by {height} "
+                "pixels. I could not delete the picture file in the temp "
+                "folder. This is best effort: some applications do not "
+                "report their window area."
+            )
 
-            return {
-                "message": (
-                    f"Captured the active window: {width} by {height} "
-                    "pixels. The picture was not kept. This is best effort: "
-                    "some applications do not report their window area."
-                ),
-                "data": {"width": width, "height": height, "kept": False},
-            }
-        finally:
-            screen.discard(capture)
+        return {
+            "message": message,
+            "data": {
+                "width": width,
+                "height": height,
+                "kept": not deleted,
+                "cleanup": "deleted" if deleted else "failed",
+            },
+        }
 
     def get_screen_information():
         information = screen.information()
@@ -206,15 +248,28 @@ def build_screen_registry(
 
     def extract_screen_text():
         capture = screen.capture()
-        result = read_and_discard(capture)
+        result, deleted = read_and_discard(capture)
         mark_consent()
 
+        if deleted:
+            message = (
+                f"I read {result['characters']} characters from the screen "
+                "with OCR. The picture was deleted."
+            )
+        else:
+            message = (
+                f"I read {result['characters']} characters from the screen "
+                "with OCR. I could not delete the picture file in the temp "
+                "folder."
+            )
+
         return {
-            "message": (
-                f"I read {result['characters']} characters from the screen. "
-                "The picture was deleted."
-            ),
-            "data": result,
+            "message": message,
+            "data": {
+                **result,
+                "vision": False,
+                "cleanup": "deleted" if deleted else "failed",
+            },
         }
 
     def extract_text_from_image(image):
@@ -239,15 +294,24 @@ def build_screen_registry(
         mark_consent()
         try:
             if vision is None:
-                result = read_and_discard(capture)
+                result, deleted = read_and_discard(capture)
+                cleanup_note = (
+                    "The picture was deleted."
+                    if deleted
+                    else "I could not delete the picture file in the temp folder."
+                )
                 return {
                     "message": (
                         f"I read {result['characters']} characters from "
                         "the screen with OCR. No vision model is loaded, "
                         "so I cannot understand the picture itself. "
-                        "The picture was deleted."
+                        + cleanup_note
                     ),
-                    "data": {**result, "vision": False},
+                    "data": {
+                        **result,
+                        "vision": False,
+                        "cleanup": "deleted" if deleted else "failed",
+                    },
                 }
             vision.set_current(capture, "entire screen")
             try:
@@ -291,13 +355,23 @@ def build_screen_registry(
         mark_consent()
         try:
             if vision is None:
-                result = read_and_discard(capture)
+                result, deleted = read_and_discard(capture)
                 return {
                     "message": (
                         f"I read {result['characters']} characters from "
-                        "that screen area with OCR. The picture was deleted."
+                        "that screen area with OCR. "
+                        + (
+                            "The picture was deleted."
+                            if deleted
+                            else "I could not delete the picture file in the "
+                            "temp folder."
+                        )
                     ),
-                    "data": {**result, "vision": False},
+                    "data": {
+                        **result,
+                        "vision": False,
+                        "cleanup": "deleted" if deleted else "failed",
+                    },
                 }
             vision.set_current(capture, "screen area")
             try:

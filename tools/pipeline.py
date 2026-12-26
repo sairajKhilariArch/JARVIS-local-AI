@@ -33,6 +33,79 @@ LIMIT_REPLY = (
     "request. The last result was: {message}"
 )
 
+# A model reply with these phrases contradicts a successful screen tool.
+DENIAL_PHRASES = (
+    "did not capture",
+    "didn't capture",
+    "no capture",
+    "was not captured",
+    "wasn't captured",
+    "no screenshot",
+    "did not take a screenshot",
+    "didn't take a screenshot",
+    "could not capture",
+    "cannot see your screen",
+    "can't see your screen",
+    "cannot see the screen",
+    "can't see the screen",
+    "unable to see your screen",
+)
+
+
+def grounded_screen_answer(result):
+    """A deterministic reply for a successful screen tool, or None.
+
+    The reply comes from the real tool result. It never says that the
+    capture was skipped, and it keeps capture, OCR and vision separate.
+    """
+
+    if not result.ok:
+        return None
+
+    data = result.data or {}
+
+    if result.tool == "extract_screen_text":
+        header = (
+            "Screen capture and OCR succeeded. I read "
+            f"{data.get('characters', 0)} characters of visible text. "
+        )
+
+        if data.get("cleanup") == "failed":
+            header += "I could not delete the picture file in the temp folder. "
+        else:
+            header += "The picture was deleted. "
+
+        header += "No vision model analysed the picture."
+
+        text = str(data.get("text") or "").strip()
+
+        if not text:
+            return header
+
+        limit = int(getattr(Settings, "CONTROL_SCREEN_SPOKEN_CHARS", 900))
+
+        if len(text) > limit:
+            text = text[:limit].rstrip() + "..."
+
+        return header + "\n\nScreen text (OCR):\n" + text
+
+    if result.tool in (
+        "describe_screen", "capture_screen_region", "capture_screen",
+        "capture_active_window", "get_screen_information",
+        "list_screen_windows", "extract_text_from_image",
+    ):
+        return result.message
+
+    return None
+
+
+def contradicts_screen_result(answer):
+    """True when a model reply denies a screen action that already ran."""
+
+    lowered = str(answer or "").lower()
+
+    return any(phrase in lowered for phrase in DENIAL_PHRASES)
+
 ANSWER_SYSTEM = (
     "You are JARVIS, a helpful assistant on the user's Windows computer. "
     "The tool calls below already ran. Tell the user what happened in one "
@@ -164,6 +237,11 @@ class ToolPipeline:
             if not result.ok:
                 return result.message
 
+            grounded = grounded_screen_answer(result)
+
+            if grounded is not None:
+                return grounded
+
             request = self.selector.choose(
                 message, self.registry, history, tool_results=results
             )
@@ -194,6 +272,11 @@ class ToolPipeline:
 
             if not result.ok:
                 return result.message
+
+            grounded = grounded_screen_answer(result)
+
+            if grounded is not None:
+                return grounded
 
             return self._answer(pending["message"], pending["history"], [result])
 
@@ -257,5 +340,12 @@ class ToolPipeline:
             return results[-1].message
 
         answer = str(answer or "").strip()
+
+        if contradicts_screen_result(answer):
+            for result in reversed(results):
+                grounded = grounded_screen_answer(result)
+
+                if grounded is not None:
+                    return grounded
 
         return answer or results[-1].message

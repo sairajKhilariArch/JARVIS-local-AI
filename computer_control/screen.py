@@ -310,9 +310,16 @@ class ScreenCapture:
             raise ControlError(CAPTURE_FAILED) from error
 
     def discard(self, capture):
-        """Delete a picture. A missing file is fine."""
+        """Delete a picture. Returns True only when the file is gone."""
+
+        path = Path(capture.path)
 
         try:
-            Path(capture.path).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
         except OSError:
-            pass
+            return False
+
+        try:
+            return not path.exists()
+        except OSError:
+            return False

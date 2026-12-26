@@ -60,6 +60,35 @@ UNSAFE = (
     "and I never run code or shell commands."
 )
 
+# A model reply that says no capture happened, after OCR already succeeded,
+# contradicts the real tool result. Such a reply is replaced with the OCR text.
+SCREEN_DENIAL_PHRASES = (
+    "did not capture",
+    "didn't capture",
+    "no capture",
+    "was not captured",
+    "wasn't captured",
+    "no screenshot",
+    "did not take a screenshot",
+    "didn't take a screenshot",
+    "did not take a picture",
+    "could not capture",
+    "cannot see your screen",
+    "can't see your screen",
+    "cannot see the screen",
+    "can't see the screen",
+    "unable to see your screen",
+    "no vision model",
+)
+
+
+def denies_screen_read(reply):
+    """True when a reply wrongly says the screen was not read."""
+
+    lowered = str(reply or "").lower()
+
+    return any(phrase in lowered for phrase in SCREEN_DENIAL_PHRASES)
+
 
 # ----------------------------------------------------------------------
 # small helpers
@@ -1291,4 +1320,18 @@ class ControlController:
 
         reply = str(answer or "").strip()
 
-        return reply if reply else "The model gave an empty answer."
+        if reply and not denies_screen_read(reply):
+            return reply
+
+        spoken = text
+
+        if len(spoken) > Settings.CONTROL_SCREEN_SPOKEN_CHARS:
+            spoken = (
+                spoken[: Settings.CONTROL_SCREEN_SPOKEN_CHARS].rstrip()
+                + "... The text is long, so I read only the start."
+            )
+
+        return (
+            "Screen capture and OCR succeeded. Here is the text I read "
+            "from the screen:\n" + spoken
+        )
