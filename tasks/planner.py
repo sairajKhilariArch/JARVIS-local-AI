@@ -191,6 +191,18 @@ class TaskPlanner:
         with self._lock:
             pending = self._pending
 
+            if pending is not None:
+                timeout = float(
+                    getattr(Settings, "TASK_PENDING_TIMEOUT_SECONDS", 120)
+                    or 0
+                )
+                started = float(pending[2] if len(pending) > 2 else 0.0)
+
+                if timeout > 0 and (time.monotonic() - started) > timeout:
+                    # An old confirmation must not run an old plan step.
+                    self._pending = None
+                    pending = None
+
         if pending is not None:
             return self._continue(text)
 
@@ -341,7 +353,7 @@ class TaskPlanner:
                 step.message = result.message
                 plan.status = "waiting"
                 with self._lock:
-                    self._pending = (plan, index)
+                    self._pending = (plan, index, time.monotonic())
                 self._emit(plan)
                 return self._report(plan)
 
@@ -364,7 +376,7 @@ class TaskPlanner:
         if pending is None:
             return None
 
-        plan, index = pending
+        plan, index = pending[0], pending[1]
         step = plan.steps[index]
         answer = _normalise(message)
 

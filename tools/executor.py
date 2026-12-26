@@ -57,6 +57,18 @@ class ToolResult:
             "data": dict(self.data),
         }
 
+    def execution(self, turn_id="", capability="", operation=""):
+        """The lifecycle ExecutionResult for this tool call."""
+
+        from tools.lifecycle import result_from_tool_result
+
+        return result_from_tool_result(
+            self,
+            turn_id=turn_id,
+            capability=capability,
+            operation=operation,
+        )
+
 
 GENERIC_FAILURE = "The tool '{name}' could not finish."
 DEFAULT_CONFIRM = "The tool '{name}' may change something. Say confirm to run it."

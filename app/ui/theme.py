@@ -142,9 +142,14 @@ PALETTES = {
 
 THEMES = tuple(PALETTES)
 
+# "studio" is the saved default name from the desktop preferences. The
+# palette list keeps the historical "OpenCode" key, so map the alias here.
+PALETTE_ALIASES = {"studio": "OpenCode"}
+
 
 def palette(theme="studio"):
-    return dict(PALETTES.get(theme, PALETTES["studio"]))
+    name = PALETTE_ALIASES.get(theme, theme)
+    return dict(PALETTES.get(name, PALETTES["OpenCode"]))
 
 
 def _family(root, wanted, fallback):

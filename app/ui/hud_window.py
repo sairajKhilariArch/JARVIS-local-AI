@@ -455,7 +455,8 @@ class JarvisHud(QWidget):
         self.voice_row = QWidget(self.canvas)
         voice_layout = QHBoxLayout(self.voice_row)
         voice_layout.setContentsMargins(0, 0, 0, 0)
-        voice_layout.setSpacing(6)
+        # A small gap keeps the whole voice row inside a 400 px HUD.
+        voice_layout.setSpacing(2)
 
         self.voice_state_label = QLabel("Mic off", self.voice_row)
         self.voice_state_label.setObjectName("hudVoiceState")
@@ -516,7 +517,7 @@ class JarvisHud(QWidget):
 
         self.compact_input = HudInput(self.compact_row)
         self.compact_input.setObjectName("hudInput")
-        self.compact_input.setPlaceholderText("Ask JARVIS…")
+        self.compact_input.setPlaceholderText("Ask…")
         self.compact_input.setToolTip(
             "Enter sends, Shift+Enter adds a new line, Ctrl+L focuses the message box"
         )
@@ -578,7 +579,7 @@ class JarvisHud(QWidget):
 
         self.input_edit = HudInput(self.composer)
         self.input_edit.setObjectName("hudInput")
-        self.input_edit.setPlaceholderText("Ask JARVIS…")
+        self.input_edit.setPlaceholderText("Ask…")
         self.input_edit.setToolTip(
             "Enter sends, Shift+Enter adds a new line, Ctrl+L focuses the message box"
         )
@@ -1992,6 +1993,36 @@ class JarvisHud(QWidget):
         )
         self._scroll_messages_bottom()
 
+    def _deliver_screen_text(self, text):
+        """Save one screen result to the shared chat and show it.
+
+        Screen results from the HUD must appear in the main conversation
+        history too, so both views show the same final message.
+        """
+
+        text = str(text or "").strip()
+
+        if not text:
+            return
+
+        main = getattr(self, "main", None)
+        service = getattr(main, "service", None) if main is not None else None
+        store = getattr(service, "store", None) if service is not None else None
+        conversation = getattr(service, "current_id", None) if service is not None else None
+
+        if store is not None and conversation:
+            try:
+                store.append(conversation, "assistant", text, source="screen")
+                if hasattr(main, "_render_current"):
+                    main._render_current()
+                if hasattr(self, "sync_from_main"):
+                    self.sync_from_main()
+                return
+            except Exception:
+                pass
+
+        self._append_local("SCREEN", text)
+
     def set_status(self, text):
         self.status_label.setText(str(text or "Ready"))
 
@@ -2560,7 +2591,7 @@ class JarvisHud(QWidget):
                         head += f"Saved copy: {out['kept_path']}\n"
                     text = head + text
                 if text:
-                    self._append_local("SCREEN", text)
+                    self._deliver_screen_text(text)
                 status = str((out or {}).get("status") or "Ready")
                 self.set_status(status if status in (
                     "Ready", "Analysis complete",
@@ -2605,13 +2636,35 @@ class JarvisHud(QWidget):
                     )
                     self._screen_done(answer, "Analysis complete")
                     return
-                # No vision: honest text, keep OCR as the fallback.
+                # No vision: keep the OCR text of the held picture as the
+                # fallback and say clearly that vision is not available.
                 note = vision.unavailable_text()
-                self._screen_done(
-                    note + "\n\nAsk again after loading a vision "
-                    "model in LM Studio. No new picture was taken.",
-                    "Vision model unavailable",
+                current = getattr(vision, "_current", None) or {}
+                held_path = current.get("path")
+                assistant = getattr(self.service, "assistant", None)
+                ocr = getattr(assistant, "ocr_engine", None) or getattr(
+                    assistant, "ocr", None
                 )
+                ocr_text = ""
+                if ocr is not None and held_path:
+                    try:
+                        ocr_text = str(ocr.read(held_path) or "").strip()
+                    except Exception:
+                        ocr_text = ""
+                if ocr_text:
+                    body = (
+                        note
+                        + "\n\nVisible screen text (OCR): "
+                        + " ".join(ocr_text.split())[:2000]
+                        + "\n\nNo new picture was taken."
+                    )
+                else:
+                    body = (
+                        note
+                        + "\n\nAsk again after loading a vision "
+                        "model in LM Studio. No new picture was taken."
+                    )
+                self._screen_done(body, "Vision model unavailable")
             except Exception as error:
                 self._screen_done(
                     f"I could not analyse that picture again. {error}",
@@ -2623,7 +2676,7 @@ class JarvisHud(QWidget):
 
     def _screen_done(self, text, status="Ready"):
         def show():
-            self._append_local("SCREEN", text)
+            self._deliver_screen_text(text)
             self.set_status(str(status or "Ready"))
 
         QTimer.singleShot(0, show)

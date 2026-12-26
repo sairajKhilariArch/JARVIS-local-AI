@@ -103,6 +103,9 @@ class DesktopService:
         self._cancel = False
         self.current_id = None
         self.activity = "Ready"
+        # The TurnTracker of the latest chat turn, for diagnostics and tests.
+        self.last_turn = None
+        self.current_turn_id = ""
 
         # The Task tab shows the live plan. The assistant runs in a
         # worker thread, so the plan travels as an event.
@@ -331,6 +334,8 @@ class DesktopService:
                 + str(result.get("message") or "unknown error")
             )
 
+        from tools.lifecycle import new_turn_id
+
         self.store.append(conversation, "assistant", text, source="background")
         self.events.put({
             "type": "reply",
@@ -338,6 +343,7 @@ class DesktopService:
             "text": text,
             "source": "background",
             "conversation": conversation,
+            "turn_id": new_turn_id("bg"),
         })
         self.activity = "Ready"
 
@@ -355,6 +361,22 @@ class DesktopService:
 
             self._busy = True
             self._cancel = False
+
+        from tools.lifecycle import (
+            CANCELLED,
+            CLASSIFYING,
+            FAILED,
+            SUCCEEDED,
+            TurnTracker,
+        )
+
+        # One turn id and one terminal reply guard for this user turn.
+        turn = TurnTracker(message=message)
+        turn.transition(CLASSIFYING)
+        turn_id = turn.turn_id
+        self.last_turn = turn
+        with self._lock:
+            self.current_turn_id = turn_id
 
         self.activity = "Thinking"
         # A Code Studio Ask JARVIS turn carries the open file as context.
@@ -404,13 +426,19 @@ class DesktopService:
                 self._busy = False
                 self._cancel = False
             self.store.append(self.current_id, "assistant", reply, source=source)
-            self.events.put({
-                "type": "reply",
-                "role": "assistant",
-                "text": reply,
-                "source": source,
-                "conversation": self.current_id,
-            })
+            turn.finish(
+                SUCCEEDED, reply, capability="background_agent",
+                operation="file_write",
+            )
+            if turn.mark_responded():
+                self.events.put({
+                    "type": "reply",
+                    "role": "assistant",
+                    "text": reply,
+                    "source": source,
+                    "conversation": self.current_id,
+                    "turn_id": turn_id,
+                })
             return reply
 
         snapshot = list(self.assistant.conversation)
@@ -433,10 +461,20 @@ class DesktopService:
                 "type": "stream_chunk",
                 "text": stream_text[0],
                 "conversation": self.current_id,
+                "turn_id": turn_id,
             })
             self.activity = "Generating"
 
         def _ask_with_stream():
+            try:
+                return self.assistant.ask(
+                    message,
+                    on_chunk=_on_chunk,
+                    should_stop=self._stream_should_stop,
+                    turn_id=turn_id,
+                )
+            except TypeError:
+                pass
             try:
                 return self.assistant.ask(
                     message,
@@ -447,6 +485,8 @@ class DesktopService:
                 # Older ask() fakes in tests take one argument. The
                 # real JARVIS.ask accepts the streaming arguments.
                 return self.assistant.ask(message)
+
+        failure_category = ""
 
         try:
             reply = _ask_with_stream()
@@ -459,6 +499,7 @@ class DesktopService:
                     "type": "stream_chunk",
                     "text": stream_text[0],
                     "conversation": self.current_id,
+                    "turn_id": turn_id,
                 })
 
             if not reply:
@@ -472,13 +513,13 @@ class DesktopService:
                     raise StreamStopped()
                 reply = "The model returned an empty answer."
                 role = "error"
+                failure_category = "empty_answer"
         except Exception as error:
             from app.llm_client import StreamStopped
 
             if isinstance(error, StreamStopped):
                 with self._lock:
                     self._cancel = True
-                    cancelled_now = True
                 # Fall through to the cancelled handling below.
                 reply = ""
                 role = "assistant"
@@ -489,10 +530,13 @@ class DesktopService:
                 self.assistant.conversation = snapshot
                 self.store.remove_last_user(self.current_id)
                 self.activity = "Stopped"
-                self.events.put({"type": "stopped"})
+                turn.finish(CANCELLED, "Stopped", error_category="cancelled")
+                if turn.mark_responded():
+                    self.events.put({"type": "stopped", "turn_id": turn_id})
                 return None
             reply = friendly_error(error)
             role = "error"
+            failure_category = "assistant_error"
 
         with self._lock:
             cancelled = self._cancel
@@ -505,7 +549,9 @@ class DesktopService:
             self.assistant.conversation = snapshot
             self.store.remove_last_user(self.current_id)
             self.activity = "Stopped"
-            self.events.put({"type": "stopped"})
+            turn.finish(CANCELLED, "Stopped", error_category="cancelled")
+            if turn.mark_responded():
+                self.events.put({"type": "stopped", "turn_id": turn_id})
 
             return None
 
@@ -522,13 +568,23 @@ class DesktopService:
 
         self.store.append(self.current_id, role, reply, source=source)
         self.activity = "Ready"
-        self.events.put({
-            "type": "reply",
-            "role": role,
-            "text": reply,
-            "source": source,
-            "conversation": self.current_id,
-        })
+        turn.finish(
+            FAILED if role == "error" else SUCCEEDED,
+            reply,
+            capability="chat",
+            operation="reply",
+            error_category=failure_category,
+            retryable=(role == "error"),
+        )
+        if turn.mark_responded():
+            self.events.put({
+                "type": "reply",
+                "role": role,
+                "text": reply,
+                "source": source,
+                "conversation": self.current_id,
+                "turn_id": turn_id,
+            })
 
         return reply
 
@@ -652,6 +708,8 @@ class VoiceService:
         self._last_sent_text = ""
         self._last_sent_at = 0.0
         self._stream_reported = False
+        self._recording_serial = 0
+        self._diagnostics = {}
 
     # ------------------------------------------------------------------
 
@@ -726,6 +784,12 @@ class VoiceService:
             self._speech_heard = False
             self._stop_event = threading.Event()
             self._finish_event = threading.Event()
+            self._recording_serial += 1
+            self._diagnostics = {
+                "recording_id": self._recording_serial,
+                "microphone_device": Settings.VOICE_INPUT_DEVICE,
+                "state_transition": ["recording_started"],
+            }
 
         self._on_speech = on_speech
         self.events.put({"type": "recording", "on": True})
@@ -762,55 +826,112 @@ class VoiceService:
 
         return True
 
+    def _diagnostics_snapshot(self):
+        """Safe voice metadata: no raw audio and no transcript text."""
+
+        diagnostics = dict(getattr(self, "_diagnostics", {}) or {})
+        transitions = list(diagnostics.get("state_transition") or [])
+        diagnostics["state_transition"] = transitions
+        return diagnostics
+
+    def _note_transition(self, state):
+        diagnostics = getattr(self, "_diagnostics", None)
+        if isinstance(diagnostics, dict):
+            diagnostics.setdefault("state_transition", []).append(str(state))
+
+    def _voice_error_event(self, category, message):
+        self._note_transition("error:" + str(category))
+        return {
+            "type": "voice_error",
+            "category": str(category),
+            "message": message,
+            "diagnostics": self._diagnostics_snapshot(),
+        }
+
     def _record_worker(self):
+        diagnostics = self._diagnostics
 
         def _heard_speech():
             with self._lock:
                 if self._speech_heard:
                     return
                 self._speech_heard = True
-            self.events.put({"type": "speech_detected"})
+            self._note_transition("speech_detected")
+            self.events.put({
+                "type": "speech_detected",
+                "diagnostics": self._diagnostics_snapshot(),
+            })
 
         try:
             recorder = self._get_recorder()
-            try:
-                saved = recorder.record(
-                    self.recording_path,
-                    stop_event=self._stop_event,
-                    finish_event=self._finish_event,
-                    on_speech=_heard_speech,
-                )
-            except TypeError:
-                # A recorder without the speech callback still works.
-                saved = recorder.record(
-                    self.recording_path,
-                    stop_event=self._stop_event,
-                    finish_event=self._finish_event,
-                )
+            options = {
+                "stop_event": self._stop_event,
+                "finish_event": self._finish_event,
+            }
+            saved = None
+            last_error = None
+            # Older recorders take fewer keyword arguments. Try the full
+            # call first, then the smaller forms.
+            for extra in (
+                {"on_speech": _heard_speech, "diagnostics": diagnostics},
+                {"on_speech": _heard_speech},
+                {"diagnostics": diagnostics},
+                {},
+            ):
+                try:
+                    saved = recorder.record(
+                        self.recording_path, **options, **extra
+                    )
+                    last_error = None
+                    break
+                except TypeError as error:
+                    last_error = error
+                    continue
+            if last_error is not None:
+                raise last_error
         except Exception as error:
             self._finish_recording()
-            self.events.put({
-                "type": "voice_error",
-                "message": f"I could not record from the microphone. {error}",
-            })
+            self.events.put(
+                self._voice_error_event(
+                    "microphone_unavailable",
+                    f"I could not record from the microphone. {error}",
+                )
+            )
             return
 
         if self._stop_event.is_set() and not self._finish_event.is_set():
             self._finish_recording()
-            self.events.put({"type": "recording_cancelled"})
+            self._note_transition("cancelled")
+            self.events.put({
+                "type": "recording_cancelled",
+                "diagnostics": self._diagnostics_snapshot(),
+            })
             return
 
         if not saved:
             # No speech (or Send pressed before any word). Always end
             # the recording state so no interface stays stuck listening.
+            failure = str((diagnostics or {}).get("failure") or "")
             self._finish_recording()
-            self.events.put({
-                "type": "voice_error",
-                "message": "I did not hear any speech. Please try again.",
-            })
+            if failure == "cancelled":
+                category = "cancelled"
+            elif failure in ("empty_audio", "microphone_empty_audio"):
+                category = "empty_audio"
+            elif failure.startswith("microphone"):
+                category = "recording_failed"
+            else:
+                category = "no_speech"
+            self.events.put(
+                self._voice_error_event(
+                    category,
+                    "I did not hear any speech. Please try again.",
+                )
+            )
             return
 
+        self._note_transition("transcribing")
         self.events.put({"type": "activity", "text": "Transcribing"})
+        transcribe_started = time.monotonic()
 
         try:
             recognizer = self._get_recognizer()
@@ -818,19 +939,28 @@ class VoiceService:
             text = " ".join(str(result.get("text", "")).split())
         except Exception as error:
             self._finish_recording()
-            self.events.put({
-                "type": "voice_error",
-                "message": f"I could not understand the recording. {error}",
-            })
+            self.events.put(
+                self._voice_error_event(
+                    "transcription_failed",
+                    f"I could not understand the recording. {error}",
+                )
+            )
             return
+
+        diagnostics["transcription_duration"] = round(
+            time.monotonic() - transcribe_started, 3
+        )
+        diagnostics["transcription_empty"] = not bool(text)
 
         self._finish_recording()
 
         if not text:
-            self.events.put({
-                "type": "voice_error",
-                "message": "I did not catch any words. Please try again.",
-            })
+            self.events.put(
+                self._voice_error_event(
+                    "empty_transcription",
+                    "I did not catch any words. Please try again.",
+                )
+            )
             return
 
         # Do not send the same words twice in a row. A repeated line
@@ -847,14 +977,20 @@ class VoiceService:
                 self._last_sent_at = now
 
         if duplicate:
-            self.events.put({"type": "speech_duplicate", "text": text})
+            self.events.put({
+                "type": "speech_duplicate",
+                "text": text,
+                "diagnostics": self._diagnostics_snapshot(),
+            })
             return
 
+        self._note_transition("finished")
         self.events.put({
             "type": "speech",
             "text": text,
             "language": result.get("language"),
             "confidence": result.get("confidence"),
+            "diagnostics": self._diagnostics_snapshot(),
         })
 
     def _finish_recording(self):

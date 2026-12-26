@@ -242,6 +242,16 @@ class Settings:
     RECORDING_MAX_DURATION = 30
     RECORDING_START_TIMEOUT = 6
 
+    # A pending confirmation for a risky action is dropped after this many
+    # seconds, so a late "yes" cannot run an old action.
+    CONTROL_PENDING_TIMEOUT_SECONDS = 120
+    TOOL_PENDING_TIMEOUT_SECONDS = 120
+    TASK_PENDING_TIMEOUT_SECONDS = 120
+
+    # One screen "confirm" stays valid for this many seconds. After that
+    # the next capture asks again. 0 means valid until JARVIS restarts.
+    SCREEN_CONSENT_TTL_SECONDS = 300
+
     # Audio kept from just before speech starts, so the first word is not cut.
     RECORDING_PREROLL_SECONDS = 0.35
 

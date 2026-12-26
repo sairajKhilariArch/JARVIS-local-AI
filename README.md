@@ -127,10 +127,17 @@ JARVIS aims to become a useful programming companion.
   allowlisted browser: `open YouTube`, `open YouTube in Brave Browser`,
   `search Python tutorials on YouTube`. Brave, Chrome and Edge are found
   through the allowlist, Windows App Paths and their usual install folders.
-- Screen capture asks for one confirmation before the first capture of a
-  session. OCR reads visible text only; a text-only model is not a vision
-  model. The reply comes from the real OCR result, and a failed picture
-  cleanup is reported instead of hidden. See
+- Screen capture asks for one confirmation before the first capture. One
+  confirmation stays valid for 5 minutes (`SCREEN_CONSENT_TTL_SECONDS`).
+  `Can you see my screen?` answers from the real OCR and vision capability
+  without a capture. OCR reads visible text only; a text-only model is not
+  a vision model. The reply comes from the real OCR result, and a failed
+  picture cleanup is reported instead of hidden.
+- One chat turn gives one final reply. Each turn has a turn id and a small
+  lifecycle (`tools/lifecycle.py`), duplicate reply events are dropped, and
+  a stale pending confirmation expires after 120 seconds. Voice failures are
+  classified (silence, empty words, microphone, transcription), and silence
+  shows a status line instead of an error bubble. See
   [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.

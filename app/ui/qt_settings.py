@@ -42,7 +42,9 @@ from PySide6.QtWidgets import (
 from pathlib import Path
 
 from app.ui import design_tokens, qt_theme
-from app.ui.design_system import PAGE_ICONS, Button, FlowWidget, Switch, SwitchRow, icon
+from app.ui.design_system import (
+    PAGE_ICONS, Button, ElidedButton, FlowWidget, Switch, SwitchRow, icon,
+)
 from app.ui.prefs import VOICE_MODES
 from app.ui._version import APP_VERSION
 from app.ui.services import probe_lmstudio
@@ -1425,15 +1427,24 @@ class QtSettingsDialog(QDialog):
         options_layout = options.flow
         options_layout.setContentsMargins(0, 0, 0, 0)
 
-        # The words are the buttons. No separate switch or label.
-        self.access_read_var = Button("Read files (list, open, search)", kind="tertiary", tool_tip="Read files (list, open, search)")
+        # The words are the buttons. No separate switch or label. They elide
+        # inside the FlowWidget so a narrow window never pushes them out.
+        self.access_read_var = ElidedButton("Read files (list, open, search)")
+        self.access_read_var.setToolTip("Read files (list, open, search)")
         self.access_read_var.setObjectName("settingToggle")
         self.access_read_var.setCheckable(True)
         self.access_read_var.setChecked(True)
-        self.access_modify_var = Button("Change files (create, write, rename, move, copy)", kind="tertiary", tool_tip="Change files (create, write, rename, move, copy)")
+        self.access_read_var.setCursor(Qt.PointingHandCursor)
+        self.access_modify_var = ElidedButton(
+            "Change files (create, write, rename, move, copy)"
+        )
+        self.access_modify_var.setToolTip(
+            "Change files (create, write, rename, move, copy)"
+        )
         self.access_modify_var.setObjectName("settingToggle")
         self.access_modify_var.setCheckable(True)
         self.access_modify_var.setChecked(True)
+        self.access_modify_var.setCursor(Qt.PointingHandCursor)
         options_layout.addWidget(self.access_read_var)
         options_layout.addWidget(self.access_modify_var)
         add_section.addWidget(options)

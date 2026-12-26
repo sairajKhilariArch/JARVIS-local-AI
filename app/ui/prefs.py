@@ -14,7 +14,7 @@ from config.settings import PROJECT_ROOT
 DEFAULT_PATH = PROJECT_ROOT / "memory" / "ui_preferences.json"
 
 DEFAULTS = {
-    "theme": "OpenCode",
+    "theme": "studio",
     "model": None,
     "temperature": None,
     "max_tokens": None,

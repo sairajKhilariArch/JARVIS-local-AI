@@ -114,6 +114,7 @@ from app.ui.services import (
 )
 from config.settings import PROJECT_ROOT, Settings
 from speech.continuous_listener import ContinuousVoiceListener
+from tools.lifecycle import DuplicateGuard
 
 
 APP_TITLE = "JARVIS"
@@ -1412,6 +1413,10 @@ class QtJarvisWindow(QMainWindow):
         self._voice_listening = False
         self._goodbye_pending = False
         self._voice_generation = 0
+        # Duplicate voice callbacks and duplicate turn replies are dropped.
+        self._voice_inflight_path = ""
+        self._voice_command_guard = DuplicateGuard(seconds=10.0)
+        self._handled_turn_events = {}
 
         self.busy = False
         self.tool_mark = 0
@@ -2704,6 +2709,8 @@ class QtJarvisWindow(QMainWindow):
             lab.setFont(fonts["small"])
             lab.setWordWrap(True)
             lab.setMinimumWidth(0)
+            # The label may shrink so the voice card fits the 220 px panel.
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             row_layout.addWidget(lab, 1)
             voice_layout.addWidget(row)
             return row_layout
@@ -4317,6 +4324,8 @@ class QtJarvisWindow(QMainWindow):
     def _handle_event(self, event):
         if self._is_duplicate_event(event):
             return
+        if self._is_duplicate_turn_event(event):
+            return
         if getattr(self, "hud", None) is not None:
             try:
                 self.hud.on_main_event(event)
@@ -4412,7 +4421,22 @@ class QtJarvisWindow(QMainWindow):
         elif kind == "speech":
             self._on_speech(event)
         elif kind == "voice_error":
-            self._show_error(event.get("message", "Voice failed."))
+            category = str(event.get("category", "") or "")
+            message = event.get("message", "Voice failed.")
+            if category in (
+                "no_speech", "empty_audio", "empty_transcription",
+                "cancelled",
+            ):
+                # Silence and empty words are normal, not errors. Show a
+                # short status line and keep the chat clean.
+                if category == "cancelled":
+                    self._set_activity("Recording cancelled")
+                    self._set_header("Ready")
+                else:
+                    self._set_activity(message)
+                    self._set_header("No speech detected")
+            else:
+                self._show_error(message)
             self._end_busy()
             self._set_recording_ui(False)
             self._update_voice_controls()
@@ -4586,6 +4610,16 @@ class QtJarvisWindow(QMainWindow):
             self.voice_loop.after_reply()
             return
 
+        guard = getattr(self, "_voice_command_guard", None)
+        if guard is None:
+            guard = self._voice_command_guard = DuplicateGuard(seconds=10.0)
+        if not guard.accept(path) or path == getattr(
+            self, "_voice_inflight_path", ""
+        ):
+            # The same recording arrived twice. Process it once.
+            return
+        self._voice_inflight_path = path
+
         generation = self._voice_generation
 
         self._set_voice_listening_ui(False)
@@ -4689,6 +4723,32 @@ class QtJarvisWindow(QMainWindow):
                 else self.colors["muted"],
             )
             self._update_voice_controls()
+
+    def _is_duplicate_turn_event(self, event):
+        """True when this turn already got its final reply or stop.
+
+        One turn gets one terminal UI message. A repeated reply or stop
+        event with the same turn id is dropped before the HUD sees it.
+        """
+
+        if not isinstance(event, dict):
+            return False
+        kind = event.get("type")
+        if kind not in ("reply", "stopped"):
+            return False
+        turn_id = event.get("turn_id")
+        if not isinstance(turn_id, str) or not turn_id:
+            return False
+        seen = getattr(self, "_handled_turn_events", None)
+        if seen is None:
+            seen = self._handled_turn_events = {}
+        if turn_id in seen:
+            return True
+        seen[turn_id] = kind
+        if len(seen) > 100:
+            for key in list(seen)[:50]:
+                seen.pop(key, None)
+        return False
 
     def _is_duplicate_event(self, event):
         """True when this event id was already handled in this session.

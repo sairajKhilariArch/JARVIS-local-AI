@@ -1018,7 +1018,9 @@ class JarvisWindow:
     # ------------------------------------------------------------------
 
     def set_theme(self, name):
-        if name not in theme.PALETTES:
+        if name not in theme.PALETTES and name not in getattr(
+            theme, "PALETTE_ALIASES", {}
+        ):
             return
 
         self.prefs.set("theme", name)

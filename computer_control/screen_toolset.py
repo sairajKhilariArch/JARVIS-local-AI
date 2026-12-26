@@ -22,6 +22,7 @@ is returned in the tool data, never in the short spoken message, so the
 audit log cannot keep screen content.
 """
 
+import time
 from pathlib import Path
 
 from computer_control.control_errors import (
@@ -137,16 +138,24 @@ def build_screen_registry(
         except Exception:
             vision = None
 
-    # One "yes" per session is enough. The switch can require it again.
-    consent = {"given": False}
+    # One "yes" is valid for SCREEN_CONSENT_TTL_SECONDS. After that the
+    # next capture asks again. The switch can require it every time.
+    consent = {"given": False, "at": 0.0}
+
+    def consent_fresh():
+        if not consent.get("given"):
+            return False
+        ttl = float(getattr(Settings, "SCREEN_CONSENT_TTL_SECONDS", 300) or 0)
+        if ttl <= 0:
+            return True
+        return (time.monotonic() - float(consent.get("at") or 0.0)) <= ttl
 
     def ask_first(arguments):
-        return bool(Settings.SCREEN_CONFIRM_FIRST_CAPTURE) and not consent[
-            "given"
-        ]
+        return bool(Settings.SCREEN_CONFIRM_FIRST_CAPTURE) and not consent_fresh()
 
     def mark_consent():
         consent["given"] = True
+        consent["at"] = time.monotonic()
 
     def discard_picture(capture):
         """Delete one picture and report whether the file is really gone."""

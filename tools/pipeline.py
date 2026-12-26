@@ -16,6 +16,7 @@ and the normal assistant answer runs as before.
 """
 
 import json
+import time
 
 from computer_control.file_commands import AFFIRMATIVE, NEGATIVE
 from config.settings import Settings
@@ -169,10 +170,29 @@ class ToolPipeline:
 
         # A destructive call that waits for "confirm".
         self.pending = None
+        # The last structured execution result for this pipeline.
+        self.last_execution = None
 
     # ------------------------------------------------------------------
 
-    def handle(self, message, history=None):
+    def _pending_expired(self):
+        pending = self.pending
+
+        if pending is None:
+            return False
+
+        timeout = float(
+            getattr(Settings, "TOOL_PENDING_TIMEOUT_SECONDS", 120) or 0
+        )
+
+        if timeout <= 0:
+            return False
+
+        started = float(pending.get("at") or 0.0)
+
+        return (time.monotonic() - started) > timeout
+
+    def handle(self, message, history=None, turn_id=""):
         """A reply, or None when no tool is used for this message."""
 
         if not self.enabled or len(self.registry) == 0:
@@ -184,7 +204,11 @@ class ToolPipeline:
             return None
 
         if self.pending is not None:
-            return self._confirmation(text)
+            if self._pending_expired():
+                # An old confirmation must not authorize a new request.
+                self.pending = None
+            else:
+                return self._confirmation(text)
 
         if self.gate is not None and not self.gate(text):
             return None
@@ -194,7 +218,7 @@ class ToolPipeline:
         if request is None:
             return None
 
-        return self._run(text, history, request)
+        return self._run(text, history, request, turn_id=turn_id)
 
     # ------------------------------------------------------------------
 
@@ -204,7 +228,7 @@ class ToolPipeline:
             request.arguments, sort_keys=True, ensure_ascii=False
         )
 
-    def _run(self, message, history, request):
+    def _run(self, message, history, request, turn_id=""):
 
         results = []
         seen = set()
@@ -224,12 +248,19 @@ class ToolPipeline:
                 request.name, request.arguments
             )
             results.append(result)
+            self.last_execution = result.execution(
+                turn_id=turn_id,
+                capability=request.name,
+                operation=request.name,
+            )
 
             if result.needs_confirmation:
                 self.pending = {
                     "request": request,
                     "message": message,
                     "history": history,
+                    "turn_id": turn_id,
+                    "at": time.monotonic(),
                 }
 
                 return result.message
@@ -268,6 +299,11 @@ class ToolPipeline:
             request = pending["request"]
             result = self.executor.execute(
                 request.name, request.arguments, confirmed=True
+            )
+            self.last_execution = result.execution(
+                turn_id=pending.get("turn_id", ""),
+                capability=request.name,
+                operation=request.name,
             )
 
             if not result.ok:

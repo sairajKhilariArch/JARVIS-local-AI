@@ -335,6 +335,29 @@ class AppPathsTests(unittest.TestCase):
         self.assertEqual(found, program)
         self.assertEqual(reason, "")
 
+    def test_edge_and_chrome_use_app_paths_discovery(self):
+        for name, executable in (
+            ("msedge.exe", "msedge.exe"),
+            ("chrome.exe", "chrome.exe"),
+        ):
+            program = self.make_exe(name)
+            application = Application(
+                key=name,
+                name=name,
+                executable=executable,
+                aliases=(name,),
+            )
+
+            with patch.object(
+                applications.shutil, "which", return_value=None
+            ), patch.object(
+                applications, "_read_app_path", return_value=str(program)
+            ):
+                found, reason = resolve_executable(application)
+
+            self.assertEqual(found, program, name)
+            self.assertEqual(reason, "", name)
+
     def test_missing_browser_has_a_controlled_failure(self):
         application = Application(
             key="brave", name="Brave Browser", executable="brave.exe"
@@ -556,7 +579,13 @@ class ControllerTests(unittest.TestCase):
         )
 
     def test_non_web_commands_are_not_answered(self):
-        for text in ("open Brave", "open notepad", "what is python?"):
+        for text in (
+            "open Brave",
+            "open notepad",
+            "what is python?",
+            "open in chrome",
+            "search on youtube",
+        ):
             self.assertIsNone(self.controller.handle(text), text)
 
 

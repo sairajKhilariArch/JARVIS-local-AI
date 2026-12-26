@@ -56,8 +56,25 @@ dropped and discovered again. `Settings.APPLICATION_PATHS` and
 switch is `Settings.SCREEN_CAPTURE_ENABLED`. Before the first capture of a
 session the tool asks for confirmation (`SCREEN_CONFIRM_FIRST_CAPTURE`); the
 confirmation message is one capture, deleted at once, nothing sent to the
-internet. No capture runs before that confirmation. After it, the session
-remembers the consent until JARVIS restarts or the setting turns it off.
+internet. No capture runs before that confirmation. One confirmation stays
+valid for `SCREEN_CONSENT_TTL_SECONDS` (300 seconds by default). After that
+the next capture asks again. Set it to 0 to keep the old session-long rule.
+Setting `SCREEN_CONFIRM_FIRST_CAPTURE` to true asks every time.
+
+A capability question such as `Can you see my screen?` never captures a
+picture and never opens the screen menu. `ControlController.handle` checks
+`is_capability_question` and replies from the real capabilities:
+
+- Screen capture enabled and OCR available: JARVIS can take one screenshot
+  after permission, read visible text with OCR and delete the picture, but
+  it cannot see pictures, colours or layout without a loaded local vision
+  model (`SCREEN_CAPABILITY_OCR`).
+- OCR not available: JARVIS says OCR is missing and gives the Tesseract and
+  pytesseract hint (`SCREEN_CAPABILITY_NO_OCR`).
+- Screen capture turned off: `SCREEN_CAPABILITY_OFF`.
+
+A screen reading request such as `what is on my screen?` still goes through
+the permission flow above.
 
 These states are separate:
 
@@ -79,21 +96,79 @@ happened. `ControlController._explain_screen` keeps a truthful model answer
 but replaces a reply that denies a real capture (for example "I did not
 capture your screen") with the OCR text.
 
+## One turn, one final reply
+
+`tools/lifecycle.py` gives every chat turn a short turn id and a
+`TurnTracker`. The tracker moves through `received`, `classifying`,
+`awaiting_permission`, `executing`, one terminal state (`succeeded`,
+`failed`, `cancelled` or `timed_out`) and `responded`. A terminal result and
+`mark_responded()` each succeed once only.
+
+- `DesktopService.send` creates one `TurnTracker` per message and puts the
+  same `turn_id` on `stream_chunk`, `reply` and `stopped` events.
+  `service.last_turn` keeps the tracker and `service.current_turn_id` the
+  current id.
+- `ToolResult.execution()` maps a tool result to an `ExecutionResult` with
+  turn id, capability, operation, status, message, error category,
+  retryable, cleanup status and structured data. `to_dict()` leaves the data
+  out, so OCR text is not copied to short diagnostic forms.
+  `ToolPipeline.last_execution` holds the latest result.
+- The Qt window drops a second `reply` or `stopped` event for the same turn
+  id before it reaches the HUD (`_is_duplicate_turn_event`).
+- HUD screen results are saved to the shared conversation (`source:
+  "screen"`) with `JarvisHud._deliver_screen_text`, so the chat view, HUD and
+  history show the same final text. The old local-only append stays as a
+  fallback when no conversation store exists.
+- A pending confirmation now carries the time it was asked. After
+  `CONTROL_PENDING_TIMEOUT_SECONDS`, `TOOL_PENDING_TIMEOUT_SECONDS` or
+  `TASK_PENDING_TIMEOUT_SECONDS` (120 seconds each by default) the waiting
+  action is dropped, so a late "yes" cannot run an old action. Unrelated
+  words still cancel a fresh waiting action as before.
+
+Tool activity lines stay in the activity area; they are not assistant
+messages. A completed screen tool call keeps its grounded reply.
+
+## Voice diagnostics and recovery
+
+`VoiceRecorder.record_from_stream` and `VoiceRecorder.record` accept an
+optional `diagnostics` dict. They add safe metadata only: microphone device
+id, recording duration, peak RMS level, speech-detected flag, failure label
+(`cancelled`, `empty_audio`, `no_speech`, `microphone_*`). Raw audio and
+transcript text never go into it.
+
+`VoiceService` adds `recording_id`, the state transitions
+(`recording_started`, `speech_detected`, `transcribing`, `finished`),
+`transcription_duration` and `transcription_empty`. It sends
+`voice_error` with a `category`:
+
+- `microphone_unavailable` and `recording_failed` (real errors),
+- `transcription_failed` (real error),
+- `no_speech`, `empty_audio`, `empty_transcription`, `cancelled` (normal
+  silence or cancellation, not an error).
+
+The Qt window shows a short status line for the normal categories and does
+not add an error bubble to the chat. Real microphone and transcription
+errors keep the error bubble. Recorders without the new keyword arguments
+still work. A repeated `voice_command` for the same recording path is dropped
+by `DuplicateGuard` (`_voice_command_guard`), so one recording is never
+transcribed twice.
+
 ## Known limitations
 
 - Page load is not verified. JARVIS opens the address in the browser and
   says so; it cannot confirm that the page finished loading.
 - Website names are limited to YouTube, Google and GitHub.
-- Brave discovery was tested with faked registry data and temporary program
-  files, not with a real Brave install. App Paths lookup only runs on Windows.
-- The per-session screen consent follows the existing design: one
-  confirmation allows later captures in the same session until JARVIS
-  restarts.
+- Browser discovery and App Paths lookup are tested with faked registry data
+  and temporary program files. App Paths lookup runs on Windows only.
+- One screen confirmation is valid for `SCREEN_CONSENT_TTL_SECONDS`; a second
+  capture after that asks again.
 - Extracted screen text goes to the local model for question answering when
-  a question was asked; the audit log never stores it.
-- The intermittent voice message "I did not hear any speech. Please try
-  again." and the screen/HUD response flow need live checking; see the
-  manual checks below.
+  a question was asked and is saved to the local conversation history as the
+  assistant reply. The audit log never stores it.
+- Vision analysis needs a compatible local vision model loaded in LM Studio.
+  OCR text cannot answer questions about colours, images or layout.
+- The live browser, screen, microphone and HUD paths need the manual checks
+  below; automated tests use fakes.
 
 ## Automated checks
 
@@ -101,12 +176,12 @@ Run these with the project virtual environment and without inherited
 `SAARTHI_*` variables:
 
 ```powershell
-.venv/Scripts/python.exe -m unittest tests.test_web_commands tests.test_screen_consistency -v
-.venv/Scripts/python.exe -m unittest tests.test_app_launch tests.test_screen_tools tests.test_computer_control tests.test_tool_system tests.test_tasks -v
+.venv/Scripts/python.exe -m unittest tests.test_web_commands tests.test_screen_consistency tests.test_lifecycle -v
+.venv/Scripts/python.exe -m unittest tests.test_voice_diagnostics tests.test_app_launch tests.test_screen_tools tests.test_computer_control tests.test_tool_system tests.test_tasks -v
 ```
 
-The tests fake every program start, browser tab, screen capture, OCR call and
-registry read.
+The tests fake every program start, browser tab, screen capture, OCR call,
+microphone, audio stream, model call and registry read.
 
 ## Manual checks (not run automatically)
 
@@ -119,10 +194,12 @@ Type or speak these into JARVIS and watch the real result:
 5. `search Python tutorials on YouTube` - YouTube search results appear.
 6. `open YouTube in Firefox` (or another unlisted browser) - a clear refusal,
    no program starts.
-7. `Can you see my screen?` - asks for confirmation before any capture.
-8. Say `no` - nothing is captured and no picture appears in the temp folder.
-9. Ask again and say `confirm` - one capture, then an OCR-based answer that
-   mentions the real visible text.
-10. Check `%TEMP%` for `jarvis-screen-*.png` after the answer - no file stays.
-11. Speak a command twice in a row, and remain silent once, to check voice
-    recovery.
+7. `Can you see my screen?` - a capability answer, no capture and no screen
+   prompt.
+8. `what is on my screen?` - asks for confirmation before any capture.
+9. Say `no` - nothing is captured and no picture appears in the temp folder.
+10. Ask again and say `confirm` - one capture, then an OCR-based answer that
+    mentions the real visible text. Only one assistant message appears.
+11. Check `%TEMP%` for `jarvis-screen-*.png` after the answer - no file stays.
+12. Speak two commands in a row, and remain silent once. Silence shows a
+    short status line, not an error bubble, and the next command still works.

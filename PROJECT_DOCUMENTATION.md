@@ -290,13 +290,41 @@ one separate argument, and `search Python tutorials on YouTube` opens a
 URL-encoded search page. `open Brave` stays an application launch. JARVIS
 says that it opened the address and never claims that the page loaded.
 
-Screen capture tools ask for confirmation before the first capture of a
-session. A picture goes to the system temp folder and is deleted after use.
+Screen capture tools ask for confirmation before the first capture. One
+confirmation stays valid for `SCREEN_CONSENT_TTL_SECONDS` (300 seconds by
+default). A picture goes to the system temp folder and is deleted after use.
 OCR reads visible text only; it is separate from a local vision model. The
 tool result reports the character count, the cleanup state (`deleted` or
 `failed`) and `vision: false` for OCR. After a successful screen tool call
 the assistant replies from the tool result, and a model reply that denies a
-real capture is replaced with the OCR text. See
+real capture is replaced with the OCR text. `Can you see my screen?` is a
+capability question: `ControlController.handle` answers from the real screen,
+OCR and vision state and never captures a picture. Screen results from the
+HUD are saved to the shared conversation so the chat, HUD and history match.
+See [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
+
+`tools/lifecycle.py` gives each chat turn a turn id and a `TurnTracker`
+(`received`, `classifying`, `awaiting_permission`, `executing`, then one of
+`succeeded`, `failed`, `cancelled`, `timed_out`, then `responded`). A turn
+accepts one terminal result and one final reply. `DesktopService` puts the
+turn id on `stream_chunk`, `reply` and `stopped` events; the Qt window drops
+a second terminal event for the same turn id before the HUD sees it.
+`ToolResult.execution()` maps a tool result to an `ExecutionResult` with
+capability, operation, status, error category, retryability, cleanup status
+and structured data; `to_dict()` leaves the data out. Pending confirmations
+in `ControlController`, `ToolPipeline` and `TaskPlanner` expire after
+`CONTROL_PENDING_TIMEOUT_SECONDS`, `TOOL_PENDING_TIMEOUT_SECONDS` and
+`TASK_PENDING_TIMEOUT_SECONDS` (120 seconds each by default), so a late
+"yes" cannot run an old action.
+
+Voice recording diagnostics are optional and safe: `VoiceRecorder` records
+microphone id, duration, peak RMS, speech-detected flag and a failure label;
+`VoiceService` adds recording id, state transitions, transcription duration
+and empty flag, and sends a `category` on `voice_error`
+(`microphone_unavailable`, `recording_failed`, `transcription_failed`,
+`no_speech`, `empty_audio`, `empty_transcription`, `cancelled`). Silence and
+empty words show a status line, not an error bubble. A repeated
+`voice_command` for the same recording path is ignored. See
 [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
 
 ### 7.6 News, weather, and web search

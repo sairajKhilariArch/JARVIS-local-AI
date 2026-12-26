@@ -17,6 +17,7 @@ tool from computer_control.tools, and every argument is checked before use.
 
 import json
 import re
+import time
 
 from computer_control.control_errors import (
     ControlError,
@@ -62,6 +63,22 @@ UNSAFE = (
 
 # A model reply that says no capture happened, after OCR already succeeded,
 # contradicts the real tool result. Such a reply is replaced with the OCR text.
+SCREEN_CAPABILITY_OCR = (
+    "Yes, with your permission. I can take one screenshot, read the "
+    "visible text with OCR, and delete the picture. OCR reads text only: "
+    "without a loaded local vision model I cannot see pictures, colours "
+    "or layout. Say what is on my screen to start."
+)
+
+SCREEN_CAPABILITY_NO_OCR = (
+    "I can take one screenshot only after you confirm, but OCR is not "
+    "available, so I cannot read the text. Install Tesseract and "
+    "pytesseract. Without a loaded local vision model I also cannot see "
+    "pictures or layout."
+)
+
+SCREEN_CAPABILITY_OFF = "Screen access is turned off in the settings."
+
 SCREEN_DENIAL_PHRASES = (
     "did not capture",
     "didn't capture",
@@ -808,6 +825,44 @@ class ControlController:
 
     # ------------------------------------------------------------------
 
+    def _set_pending(self, data):
+        """Store a waiting confirmation with the time it was asked."""
+
+        data["at"] = time.monotonic()
+        self.pending = data
+
+    def _pending_expired(self):
+        pending = self.pending
+
+        if pending is None:
+            return False
+
+        timeout = float(
+            getattr(Settings, "CONTROL_PENDING_TIMEOUT_SECONDS", 120) or 0
+        )
+
+        if timeout <= 0:
+            return False
+
+        started = float(pending.get("at") or 0.0)
+
+        return (time.monotonic() - started) > timeout
+
+    def screen_capability_reply(self):
+        """An honest answer about screen capture, OCR and vision."""
+
+        if not Settings.SCREEN_CAPTURE_ENABLED:
+            return SCREEN_CAPABILITY_OFF
+
+        checker = getattr(self.ocr, "available", None)
+
+        try:
+            ocr_ready = bool(checker()) if callable(checker) else True
+        except Exception:
+            ocr_ready = False
+
+        return SCREEN_CAPABILITY_OCR if ocr_ready else SCREEN_CAPABILITY_NO_OCR
+
     def handle(self, text):
         """A reply, or None when the sentence is not about computer control."""
 
@@ -817,7 +872,11 @@ class ControlController:
             return None
 
         if self.pending is not None:
-            return self._confirmation_reply(message)
+            if self._pending_expired():
+                # An old confirmation must not authorize a new request.
+                self.pending = None
+            else:
+                return self._confirmation_reply(message)
 
         if not Settings.COMPUTER_CONTROL_ENABLED:
             return None
@@ -837,9 +896,17 @@ class ControlController:
         if command is not None:
             if (
                 command.get("tool") == "read_screen"
+                and is_capability_question(message)
+            ):
+                # "Can you see my screen?" is a capability question.
+                # It never captures a picture.
+                return self.screen_capability_reply()
+
+            if (
+                command.get("tool") == "read_screen"
                 and not Settings.SCREEN_CAPTURE_ENABLED
             ):
-                return "Screen access is turned off in the settings."
+                return SCREEN_CAPABILITY_OFF
 
             return self._run(command)
 
@@ -934,13 +1001,13 @@ class ControlController:
             result = self.executor.execute("extract_screen_text", {})
 
             if result.needs_confirmation:
-                self.pending = {
+                self._set_pending({
                     "executor": True,
                     "tool": "extract_screen_text",
                     "arguments": {},
                     "screen": True,
                     "question": question,
-                }
+                })
 
                 return False, result.message
 
@@ -994,10 +1061,10 @@ class ControlController:
         try:
             spec, result = self.registry.execute(name, arguments)
         except NeedsConfirmation as waiting:
-            self.pending = {
+            self._set_pending({
                 "tool": waiting.name,
                 "arguments": waiting.arguments,
-            }
+            })
 
             return waiting.question
         except OcrUnavailable:
@@ -1023,13 +1090,13 @@ class ControlController:
         result = self.executor.execute("extract_screen_text", {})
 
         if result.needs_confirmation:
-            self.pending = {
+            self._set_pending({
                 "executor": True,
                 "tool": "extract_screen_text",
                 "arguments": {},
                 "screen": True,
                 "question": question,
-            }
+            })
 
             return result.message
 
@@ -1045,11 +1112,11 @@ class ControlController:
         result = self.executor.execute(tool_name, tool_arguments)
 
         if result.needs_confirmation:
-            self.pending = {
+            self._set_pending({
                 "executor": True,
                 "tool": tool_name,
                 "arguments": tool_arguments,
-            }
+            })
 
         return result.message
 
