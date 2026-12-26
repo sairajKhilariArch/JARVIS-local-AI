@@ -284,6 +284,23 @@ $env:SAARTHI_HOST_TOKEN = Read-Host "Saarthi Host API token"
 HTTPS and loopback-only are enforced. Certificate verification cannot be
 disabled. Do not print the token after setting it.
 
+## WTJSE local browser bridge
+
+JARVIS also has an opt-in local bridge for the WTJSE browser extension. It is
+disabled by default. When enabled, it listens on `127.0.0.1` only and requires
+a bearer token. It serves health, plain-text chat, research and Saarthi draft
+handoff endpoints. It never runs desktop tools or submits a Saarthi task.
+Handoff prepares a draft on the Saarthi page and the user must confirm
+submission in JARVIS. When no Saarthi projects are loaded yet, handoff asks
+JARVIS to load them automatically first. See
+[docs/WTJSE_BRIDGE.md](docs/WTJSE_BRIDGE.md).
+
+```powershell
+$env:WTJSE_BRIDGE_ENABLED = "true"
+$env:WTJSE_BRIDGE_PORT = "8765"
+$env:WTJSE_BRIDGE_TOKEN = Read-Host "WTJSE bridge token"
+```
+
 # ⚙️ How JARVIS Works
 
 The overall interaction pipeline is designed around the following architecture:

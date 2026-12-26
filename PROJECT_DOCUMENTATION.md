@@ -316,6 +316,12 @@ JARVIS Code Studio workspaces.
 | `app/ui/qt_settings.py` | New Settings > Saarthi connection page (enabled/disabled, state, Host API address, TLS on, last success, error, background check/reconnect) with no token display/edit/storage |
 | `app/ui/qt_window.py` | Sidebar Saarthi entry, page routing, Saarthi event handling through the existing poll loop, chat draft intercept for clear development requests, HUD notifications and important-only voice eligibility, theme hook |
 | `app/saarthi/__init__.py` | Public exports including event type constants |
+| `app/wt_bridge/config.py` | Opt-in `BridgeConfig` for the loopback-only WTJSE bridge; environment parsing, token validation and hidden token repr |
+| `app/wt_bridge/protocol.py` | Strict exact-key chat, research and handoff request validation, bounded plain-text reply cleanup |
+| `app/wt_bridge/handoff.py` | Thread-safe `BridgeHandoffCoordinator`: copies safe Saarthi UI state, asks the UI to load Saarthi projects when none are loaded, prepares drafts through `prepare_external_handoff`, keeps accepted handoffs for duplicate IDs and calls the UI callback |
+| `app/wt_bridge/service.py` | Pure `BridgeService`: health, one-call plain-text chat/research through `LLMClient`, bounded conversation memory without page context, handoff mapping and safe 503 model errors |
+| `app/wt_bridge/server.py` | Loopback `ThreadingHTTPServer` on `127.0.0.1`: bearer auth with constant-time compare, exact endpoints, 256 KiB body limit, JSON/media-type/method checks, no token or body logging |
+| `app/wt_bridge/__init__.py` | Public WTJSE bridge exports |
 
 The integration is disabled by default and has no Saarthi voice commands.
 Project listing and creation use the verified Phase 2 API. Workspace
@@ -378,6 +384,28 @@ checkout has no built application, its Host API port `8766` is not listening,
 and no token or TLS material is configured. That check stays outstanding, and
 the integration is not claimed to be production ready. The audit found no
 security regression and no new functional defect.
+
+### 7.9 WTJSE local browser bridge — `app/wt_bridge/`
+
+The JARVIS-side WTJSE bridge is opt-in through `WTJSE_BRIDGE_ENABLED=true`,
+`WTJSE_BRIDGE_TOKEN` and optional `WTJSE_BRIDGE_PORT` (default `8765`). It binds
+only to `127.0.0.1` and serves `GET /api/wt/v1/health`,
+`POST /api/wt/v1/chat`, `POST /api/wt/v1/research` and
+`POST /api/wt/v1/saarthi-handoff`. WTJSE, JARVIS and Saarthi Studio stay
+separate applications.
+
+Chat and research call JARVIS's active local model with a plain-text system
+prompt. They do not run desktop tools, change files, run commands or call
+Saarthi. Page context and research sources are used for one call only and are
+not kept in bridge history. Handoff accepts only the task text: it chooses a
+project from an explicit task name or the current Saarthi selection, keeps all
+four permissions `false`, shows a draft on the Saarthi page and never submits
+or activates a workspace. When Saarthi is enabled and no project is loaded yet,
+handoff asks the Saarthi worker on the UI thread to load projects automatically
+and waits briefly for the safe state update. The user must confirm submission
+in JARVIS. A loopback HTTPS chain test exercises the real Saarthi worker and
+client against a local mock host to verify automatic project loading and the
+accepted draft without any task POST. See [docs/WTJSE_BRIDGE.md](docs/WTJSE_BRIDGE.md).
 
 ## 8. Technology stack
 

@@ -89,6 +89,10 @@ from app.ui.design_system import (
 )
 from app.ui.code_tools import CodeSettingsDialog, QuickPickDialog
 from app.ui.saarthi_panel import SaarthiPage
+from app.wt_bridge.config import BridgeConfig, BridgeConfigError
+from app.wt_bridge.handoff import BridgeHandoffCoordinator
+from app.wt_bridge.server import BridgeServer, BridgeServerError
+from app.wt_bridge.service import BridgeService
 from app.ui.conversation_spine import ConversationSpine
 from app.ui.prefs import Preferences, VOICE_MODES
 from app.llm_providers import (
@@ -1318,6 +1322,8 @@ class QtJarvisWindow(QMainWindow):
 
     metrics_ready = Signal(object)
     terminal_line = Signal(object, str)
+    wt_handoff_ready = Signal(object)
+    wt_projects_needed = Signal()
 
     def _resize_for_screen(self):
         screen = QApplication.primaryScreen()
@@ -1504,6 +1510,90 @@ class QtJarvisWindow(QMainWindow):
 
         self.input.setFocus()
         self._setup_hud(launch_on_start=True)
+
+        self.wt_handoff = None
+        self.wt_bridge = None
+        self.wt_bridge_status = ""
+        self.wt_handoff_ready.connect(self._apply_wt_handoff)
+        self.wt_projects_needed.connect(self._load_wt_handoff_projects)
+        self._start_wt_bridge()
+
+    def _start_wt_bridge(self):
+        """Start the opt-in local WTJSE bridge when configured."""
+
+        try:
+            config = BridgeConfig.from_env()
+        except BridgeConfigError as error:
+            self.wt_bridge_status = f"WTJSE bridge configuration error: {error}"
+            print(f"[WTJSE bridge] {self.wt_bridge_status}")
+            return
+        if not config.enabled:
+            return
+        try:
+            self.wt_handoff = BridgeHandoffCoordinator(
+                on_prepared=lambda record: self.wt_handoff_ready.emit(dict(record)),
+                on_projects_needed=lambda: self.wt_projects_needed.emit(),
+            )
+            self.saarthi_page.sync_bridge_state()
+            server = BridgeServer(
+                config,
+                BridgeService(handoff_coordinator=self.wt_handoff),
+            )
+            url = server.start()
+            self.wt_bridge = server
+            self.wt_bridge_status = f"WTJSE bridge listening on {url}"
+            print(f"[WTJSE bridge] {self.wt_bridge_status}")
+        except (BridgeConfigError, BridgeServerError) as error:
+            self.wt_bridge = None
+            self.wt_bridge_status = f"WTJSE bridge could not start: {error}"
+            print(f"[WTJSE bridge] {self.wt_bridge_status}")
+        except Exception as error:
+            self.wt_bridge = None
+            self.wt_bridge_status = (
+                f"WTJSE bridge could not start: {type(error).__name__}"
+            )
+            print(f"[WTJSE bridge] {self.wt_bridge_status}")
+
+    def _load_wt_handoff_projects(self):
+        """Load Saarthi projects for a WTJSE handoff on the UI thread."""
+
+        if getattr(self, "_closed", False):
+            return
+        page = getattr(self, "saarthi_page", None)
+        if page is None:
+            return
+        try:
+            page.refresh_projects_for_handoff()
+        except Exception:
+            pass
+
+    def _apply_wt_handoff(self, record):
+        """Bring a prepared WTJSE handoff to the Saarthi page on the UI thread."""
+
+        if getattr(self, "_closed", False):
+            return
+        page = getattr(self, "saarthi_page", None)
+        if page is None:
+            return
+        try:
+            applied = page.apply_bridge_handoff(record)
+        except Exception:
+            return
+        if not applied:
+            return
+        try:
+            self._activate_nav("saarthi")
+        except Exception:
+            pass
+        try:
+            self._notify_saarthi(
+                {
+                    "key": "wt_handoff",
+                    "text": "WTJSE handoff prepared in the Saarthi page. Review and confirm submission in JARVIS.",
+                }
+            )
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # startup settings
@@ -8435,6 +8525,14 @@ class QtJarvisWindow(QMainWindow):
                 self.hud.deleteLater()
             except Exception:
                 pass
+
+        bridge = getattr(self, "wt_bridge", None)
+        if bridge is not None:
+            try:
+                bridge.stop()
+            except Exception:
+                pass
+            self.wt_bridge = None
 
         for action in (
             self.voice_loop.stop,

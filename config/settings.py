@@ -674,6 +674,11 @@ class Settings:
     # ==========================================
 
     # Off by default. See app/saarthi/config.py for strict validation.
+    # WTJSE local browser bridge. Disabled by default and loopback only.
+    # WTJSE_BRIDGE_TOKEN is read from the environment only and never stored here.
+    WTJSE_BRIDGE_ENABLED = False
+    WTJSE_BRIDGE_PORT = 8765
+
     SAARTHI_ENABLED = False
     SAARTHI_HOST_API_URL = "https://127.0.0.1:8766"
     # TLS verification cannot be disabled. True is the only accepted value.

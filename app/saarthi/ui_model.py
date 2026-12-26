@@ -298,6 +298,131 @@ def prepare_development_delegation(text, model, *, worker_available=True):
     return result
 
 
+def prepare_external_handoff(task, model, *, worker_available=True):
+    """Prepare a Saarthi draft for one task sent by the WTJSE browser bridge.
+
+    The task text is already validated by the bridge. JARVIS keeps the task
+    text, chooses a project by explicit name or current selection, and writes
+    a draft into the Saarthi page model. It never submits a task and never
+    activates a workspace.
+
+    Returns a dict with ``accepted``, ``reply``, ``task``, ``project``,
+    ``needs_activation`` and the fixed false ``permissions``.
+    """
+
+    result = {
+        "accepted": False,
+        "reply": "",
+        "task": "",
+        "project": None,
+        "needs_activation": False,
+        "permissions": dict(DELEGATION_PERMISSIONS),
+    }
+    text = str(task or "").strip()
+    if not text or len(text) > MAX_TASK_CHARS:
+        result["reply"] = (
+            "I did not prepare the handoff because the task text is not valid. "
+            "Send a development task between 1 and 5000 characters. "
+            "No Saarthi task was submitted."
+        )
+        return result
+    result["task"] = text
+    if not isinstance(model, SaarthiUiModel):
+        result["reply"] = (
+            "Saarthi Studio is not available in JARVIS right now. "
+            "No Saarthi task was submitted."
+        )
+        return result
+    if not model.enabled:
+        result["reply"] = (
+            "Saarthi Studio integration is disabled in JARVIS. Enable it in "
+            "JARVIS Settings > Saarthi and restart JARVIS. No Saarthi task was submitted."
+        )
+        return result
+    if not worker_available or not model.connected:
+        result["reply"] = (
+            "Saarthi Studio is not connected right now. Open the Saarthi page "
+            "in JARVIS and check the connection first. No Saarthi task was submitted."
+        )
+        return result
+    if not model.projects:
+        result["reply"] = (
+            "No Saarthi projects are loaded in JARVIS. Open the Saarthi page, "
+            "load or create a project, then send the handoff again. "
+            "No Saarthi task was submitted."
+        )
+        return result
+
+    mentioned = find_projects_mentioned(text, model.projects)
+    if len(mentioned) > 1:
+        names = ", ".join(
+            item.get("name") or item.get("id") for item in mentioned
+        )
+        result["reply"] = (
+            "I did not prepare the handoff because the task names more than one "
+            f"Saarthi project: {names}. Name one project, then send it again. "
+            "No Saarthi task was submitted."
+        )
+        return result
+    project = None
+    if mentioned:
+        project = mentioned[0]
+        model.select_project(project.get("id"))
+    else:
+        project = model.selected_project() or model.active_project()
+    if project is None:
+        names = ", ".join(
+            item.get("name") or item.get("id") for item in model.projects
+        )
+        result["reply"] = (
+            "I did not prepare the handoff because no Saarthi project is selected "
+            f"in JARVIS. Available projects: {names}. Select one on the Saarthi "
+            "page, then send it again. No Saarthi task was submitted."
+        )
+        return result
+
+    brief = _project_brief(project)
+    if brief is None:
+        result["reply"] = (
+            "I did not prepare the handoff because the selected Saarthi project "
+            "is not valid. Refresh projects on the Saarthi page and try again. "
+            "No Saarthi task was submitted."
+        )
+        return result
+    needs_activation = str(model.active_project_id or "") != brief["id"]
+    model.draft_task = text
+    result.update(
+        {
+            "accepted": True,
+            "project": brief,
+            "needs_activation": needs_activation,
+        }
+    )
+    workspace = brief.get("folder_path") or brief.get("folder")
+    lines = [
+        "I prepared this Saarthi Studio task draft in JARVIS from the WTJSE handoff:",
+        "",
+        f"Project: {brief.get('name') or brief.get('id')}",
+        f"Workspace folder: {workspace or 'not reported by Saarthi yet'}",
+        f"Task: {text}",
+        "",
+        _permission_text(DELEGATION_PERMISSIONS),
+        "",
+    ]
+    if needs_activation:
+        lines.append(
+            "This project is not the active Saarthi workspace yet. Activate it "
+            "on the Saarthi page in JARVIS and confirm the prompt there. "
+            "JARVIS will not change the workspace automatically."
+        )
+    lines.append(
+        "I have not submitted it. Open the Saarthi page in JARVIS, review the "
+        "draft, and confirm submission explicitly. No Saarthi task was submitted."
+    )
+    result["reply"] = "\n".join(lines)
+    return result
+
+
 def connection_view(enabled, status, checking=False):
     """Map worker connection state to a clear label, kind and key."""
 

@@ -596,6 +596,26 @@ class SaarthiPage(QWidget):
             self.projects_empty.setText("Loading Saarthi projects…")
             self.projects_empty.setVisible(True)
 
+    def refresh_projects_for_handoff(self):
+        """Load Saarthi projects for a WTJSE handoff without page navigation."""
+
+        worker = self._worker()
+        if worker is None:
+            return False
+        config = getattr(worker, "config", None)
+        if config is not None:
+            self.model.enabled = bool(config.enabled)
+        if not self.model.enabled:
+            return False
+        try:
+            accepted = bool(worker.list_projects())
+        except Exception:
+            accepted = False
+        if accepted:
+            self.projects_empty.setText("Loading Saarthi projects…")
+            self.projects_empty.setVisible(True)
+        return accepted
+
     def _project_row_changed(self, current, _previous=None):
         if current is None:
             return
@@ -871,6 +891,7 @@ class SaarthiPage(QWidget):
             self.refresh()
             if self.isVisible():
                 QTimer.singleShot(0, self._maybe_handle_confirmations)
+        self.sync_bridge_state()
         return result
 
     def chat_guidance(self, text):
@@ -904,6 +925,69 @@ class SaarthiPage(QWidget):
             except Exception:
                 pass
         return guidance
+
+    # -- WTJSE bridge handoff -----------------------------------------
+    def bridge_snapshot(self):
+        """Safe Saarthi state for the JARVIS WTJSE bridge coordinator."""
+
+        model = self.model
+        projects = []
+        for item in model.projects:
+            if not isinstance(item, dict):
+                continue
+            project_id = str(item.get("id") or "").strip()
+            if not project_id:
+                continue
+            projects.append(
+                {
+                    "id": project_id[:128],
+                    "name": str(item.get("name") or "")[:64],
+                    "folder": str(item.get("folder") or "")[:4000],
+                    "folder_path": str(item.get("folder_path") or "")[:4000],
+                }
+            )
+        return {
+            "enabled": bool(model.enabled),
+            "worker_available": self._worker() is not None,
+            "connected": bool(model.connected),
+            "projects": projects,
+            "active_project_id": str(model.active_project_id or ""),
+            "selected_project_id": str(model.selected_project_id or ""),
+        }
+
+    def sync_bridge_state(self):
+        coordinator = getattr(self.app, "wt_handoff", None)
+        if coordinator is None:
+            return
+        try:
+            coordinator.update_state(self.bridge_snapshot())
+        except Exception:
+            pass
+
+    def apply_bridge_handoff(self, handoff):
+        """Show a WTJSE draft for review. No submission is started."""
+
+        if not isinstance(handoff, dict):
+            return False
+        task = str(handoff.get("task") or "").strip()
+        if not task:
+            return False
+        project = handoff.get("project") if isinstance(handoff.get("project"), dict) else {}
+        project_id = str(project.get("id") or "").strip()
+        if project_id:
+            self.model.select_project(project_id)
+        self.model.draft_task = task
+        self.task_edit.setPlainText(task)
+        self.task_message.setText(
+            "Handoff from WTJSE prepared in JARVIS. Review this draft and "
+            "confirm submission explicitly. Nothing has been submitted yet."
+        )
+        self.refresh()
+        try:
+            self.task_edit.setFocus()
+        except Exception:
+            pass
+        return True
 
     # -- theme ---------------------------------------------------------
     def apply_theme(self, colors, fonts):
@@ -1000,6 +1084,7 @@ class SaarthiPage(QWidget):
         self.activate_button.setEnabled(
             worker is not None and model.enabled and model.selected_project() is not None
         )
+        self.sync_bridge_state()
 
     def _refresh_projects(self):
         model = self.model
