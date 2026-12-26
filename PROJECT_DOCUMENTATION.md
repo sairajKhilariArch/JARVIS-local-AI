@@ -309,6 +309,10 @@ See [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
 accepts one terminal result and one final reply. `DesktopService` puts the
 turn id on `stream_chunk`, `reply` and `stopped` events; the Qt window drops
 a second terminal event for the same turn id before the HUD sees it.
+`JARVIS.ask(..., turn_id=None)` gives the id to the control controller and
+the tool pipeline and keeps the matching result in `jarvis.last_execution`.
+`DesktopService.regenerate` refuses to repeat a turn that ran a real action
+and leaves the history unchanged.
 `ToolResult.execution()` maps a tool result to an `ExecutionResult` with
 capability, operation, status, error category, retryability, cleanup status
 and structured data; `to_dict()` leaves the data out. Pending confirmations

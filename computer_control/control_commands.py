@@ -822,8 +822,21 @@ class ControlController:
 
         # A risky tool call that waits for "confirm".
         self.pending = None
+        self.current_turn_id = ""
+        self.last_execution = None
 
     # ------------------------------------------------------------------
+
+    def _record_execution(self, result, name):
+        """Keep the structured result of the last executor call."""
+
+        execution = getattr(result, "execution", None)
+        if callable(execution):
+            self.last_execution = execution(
+                turn_id=str(getattr(self, "current_turn_id", "") or ""),
+                capability=str(name or ""),
+                operation=str(name or ""),
+            )
 
     def _set_pending(self, data):
         """Store a waiting confirmation with the time it was asked."""
@@ -846,6 +859,10 @@ class ControlController:
 
         started = float(pending.get("at") or 0.0)
 
+        if started <= 0:
+            # A pending record without a time stamp is treated as fresh.
+            return False
+
         return (time.monotonic() - started) > timeout
 
     def screen_capability_reply(self):
@@ -863,9 +880,13 @@ class ControlController:
 
         return SCREEN_CAPABILITY_OCR if ocr_ready else SCREEN_CAPABILITY_NO_OCR
 
-    def handle(self, text):
+    def handle(self, text, turn_id=None):
         """A reply, or None when the sentence is not about computer control."""
 
+        self.current_turn_id = str(
+            turn_id or getattr(self, "current_turn_id", "") or ""
+        )
+        self.last_execution = None
         message = _clean(strip_name(text))
 
         if not message:
@@ -999,6 +1020,7 @@ class ControlController:
             and self.executor.registry.has("extract_screen_text")
         ):
             result = self.executor.execute("extract_screen_text", {})
+            self._record_execution(result, "extract_screen_text")
 
             if result.needs_confirmation:
                 self._set_pending({
@@ -1088,6 +1110,7 @@ class ControlController:
         """One screenshot and one OCR pass through the shared executor."""
 
         result = self.executor.execute("extract_screen_text", {})
+        self._record_execution(result, "extract_screen_text")
 
         if result.needs_confirmation:
             self._set_pending({
@@ -1110,6 +1133,7 @@ class ControlController:
     def _run_through_executor(self, call):
         tool_name, tool_arguments = call
         result = self.executor.execute(tool_name, tool_arguments)
+        self._record_execution(result, tool_name)
 
         if result.needs_confirmation:
             self._set_pending({
@@ -1218,6 +1242,7 @@ class ControlController:
                 result = self.executor.execute(
                     command["tool"], command["arguments"], confirmed=True
                 )
+                self._record_execution(result, command["tool"])
 
                 if command.get("screen") and result.ok:
                     reply = self._explain_screen(
@@ -1252,6 +1277,17 @@ class ControlController:
             return str(result.get("message") or "Done.")
 
         if normalized in NEGATIVE:
+            from tools.lifecycle import CANCELLED, ExecutionResult
+
+            name = str(command.get("tool") or "")
+            self.last_execution = ExecutionResult(
+                turn_id=self.current_turn_id,
+                capability=name,
+                operation=name,
+                status=CANCELLED,
+                message="Okay, I cancelled that.",
+                error_category="cancelled",
+            )
             return "Okay, I cancelled that."
 
         # Keep waiting only for a clear answer.

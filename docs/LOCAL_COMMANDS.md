@@ -108,6 +108,15 @@ capture your screen") with the OCR text.
   same `turn_id` on `stream_chunk`, `reply` and `stopped` events.
   `service.last_turn` keeps the tracker and `service.current_turn_id` the
   current id.
+- `JARVIS.ask(..., turn_id=None)` accepts that id, stores
+  `jarvis.current_turn_id` and gives it to the control controller and the
+  tool pipeline. `jarvis.last_execution` is the execution result with the
+  same turn id. A cancelled confirmation in the control controller or the
+  tool pipeline is stored with status `cancelled`.
+- Regenerate never repeats a real action. `DesktopService.regenerate` returns
+  status `action` and keeps the history unchanged when the turn ran a tool,
+  a screen capture or a local action reply. The Qt window shows a short note
+  and asks the user to send the command again to repeat it.
 - `ToolResult.execution()` maps a tool result to an `ExecutionResult` with
   turn id, capability, operation, status, message, error category,
   retryable, cleanup status and structured data. `to_dict()` leaves the data

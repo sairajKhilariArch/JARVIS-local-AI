@@ -220,7 +220,7 @@ class ConversationStore:
 
     # ------------------------------------------------------------------
 
-    def append(self, conversation_id, role, text, source="text"):
+    def append(self, conversation_id, role, text, source="text", extra=None):
         """Add one message and update the title after the first question."""
 
         message = {
@@ -229,6 +229,9 @@ class ConversationStore:
             "time": _now(),
             "source": source,
         }
+
+        if isinstance(extra, dict):
+            message.update(extra)
 
         with self._lock:
             row = self.get(conversation_id)

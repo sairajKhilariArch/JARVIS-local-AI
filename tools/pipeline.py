@@ -172,6 +172,7 @@ class ToolPipeline:
         self.pending = None
         # The last structured execution result for this pipeline.
         self.last_execution = None
+        self.current_turn_id = ""
 
     # ------------------------------------------------------------------
 
@@ -190,10 +191,35 @@ class ToolPipeline:
 
         started = float(pending.get("at") or 0.0)
 
+        if started <= 0:
+            # A pending record without a time stamp is treated as fresh.
+            return False
+
         return (time.monotonic() - started) > timeout
+
+    def _cancelled_execution(self, pending):
+        """A cancelled execution record for a dropped confirmation."""
+
+        from tools.lifecycle import CANCELLED as CANCELLED_STATUS, ExecutionResult
+
+        request = pending.get("request") if isinstance(pending, dict) else None
+        name = str(getattr(request, "name", "") or "")
+        return ExecutionResult(
+            turn_id=str(pending.get("turn_id") or ""),
+            capability=name,
+            operation=name,
+            status=CANCELLED_STATUS,
+            message=CANCELLED,
+            error_category="cancelled",
+        )
 
     def handle(self, message, history=None, turn_id=""):
         """A reply, or None when no tool is used for this message."""
+
+        turn_id = str(
+            turn_id or getattr(self, "current_turn_id", "") or ""
+        )
+        self.last_execution = None
 
         if not self.enabled or len(self.registry) == 0:
             return None
@@ -206,6 +232,7 @@ class ToolPipeline:
         if self.pending is not None:
             if self._pending_expired():
                 # An old confirmation must not authorize a new request.
+                self.last_execution = self._cancelled_execution(self.pending)
                 self.pending = None
             else:
                 return self._confirmation(text)
@@ -317,10 +344,12 @@ class ToolPipeline:
             return self._answer(pending["message"], pending["history"], [result])
 
         if normalized in NEGATIVE:
+            self.last_execution = self._cancelled_execution(pending)
             return CANCELLED
 
         # Anything else cancels the waiting action, so a later "yes" cannot
         # run an old action by accident.
+        self.last_execution = self._cancelled_execution(pending)
         return None
 
     # ------------------------------------------------------------------

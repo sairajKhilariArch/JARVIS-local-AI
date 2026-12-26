@@ -258,6 +258,64 @@ class DesktopService:
 
         return removed
 
+    def regenerate(self, index):
+        """Prepare an assistant reply for regeneration.
+
+        Returns (status, text, source). A turn that ran a real action is
+        never repeated silently: its status is "action" and the history
+        stays unchanged.
+        """
+
+        if self._busy or self.current_id is None:
+            return "busy", "", ""
+
+        row = self.current()
+        messages = list(row["messages"]) if row else []
+
+        if not (0 <= index < len(messages)):
+            return "invalid", "", ""
+
+        if messages[index].get("role") != "assistant":
+            return "invalid", "", ""
+
+        user_index = None
+
+        for position in range(index - 1, -1, -1):
+            if messages[position].get("role") == "user":
+                user_index = position
+                break
+
+        if user_index is None:
+            return "invalid", "", ""
+
+        user_message = messages[user_index]
+        text = str(user_message.get("text", ""))
+
+        if not text.strip():
+            return "invalid", "", ""
+
+        source = str(user_message.get("source") or "text")
+
+        if source not in ("text", "voice"):
+            source = "text"
+
+        removed = messages[user_index:]
+        action = any(
+            message.get("role") == "tool"
+            or message.get("source") == "screen"
+            or bool(message.get("action"))
+            for message in removed
+        )
+
+        if action:
+            return "action", text, source
+
+        if not self.store.truncate_messages(self.current_id, user_index):
+            return "invalid", "", ""
+
+        self._rebuild_history()
+        return "ok", text, source
+
     def set_feedback(self, index, value):
         """Save thumbs up/down feedback on an assistant reply."""
 
@@ -425,7 +483,10 @@ class DesktopService:
             with self._lock:
                 self._busy = False
                 self._cancel = False
-            self.store.append(self.current_id, "assistant", reply, source=source)
+            self.store.append(
+                self.current_id, "assistant", reply, source=source,
+                extra={"action": True},
+            )
             turn.finish(
                 SUCCEEDED, reply, capability="background_agent",
                 operation="file_write",
@@ -566,7 +627,13 @@ class DesktopService:
                 record.duration,
             )
 
-        self.store.append(self.current_id, role, reply, source=source)
+        action_ran = bool(records) or bool(
+            getattr(self.assistant, "last_reply_was_local", False)
+        )
+        extra = {"action": True} if action_ran and role != "error" else None
+        self.store.append(
+            self.current_id, role, reply, source=source, extra=extra
+        )
         self.activity = "Ready"
         turn.finish(
             FAILED if role == "error" else SUCCEEDED,

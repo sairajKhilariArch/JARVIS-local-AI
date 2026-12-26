@@ -28,6 +28,8 @@ from computer_control.control_commands import (
     SCREEN_CAPABILITY_OFF,
     ControlController,
 )
+from computer_control.launch_commands import LaunchController, parse_launch_command
+from config.applications import Application, ApplicationRegistry
 from config.settings import Settings
 from tasks.planner import TaskPlanner
 from tests.test_desktop_app import FakeAssistant, FakeAudit
@@ -37,6 +39,7 @@ from tests.test_screen_tools import (
     SCREEN_TEXT,
     FakeLLM,
     cleanup,
+    make_jarvis,
     make_screen_tools,
 )
 from tests.test_task_planner import (
@@ -265,6 +268,32 @@ class DesktopTurnTests(unittest.TestCase):
         self.assertEqual(len(replies), 1)
         self.assertEqual(replies[0]["turn_id"], turn_id)
 
+    def test_cancelled_turn_is_marked_cancelled(self):
+        assistant_holder = {}
+
+        class CancellingAssistant(FakeAssistant):
+            def ask(self, message, on_chunk=None, should_stop=None, turn_id=None):
+                assistant_holder["service"].cancel()
+                return ""
+
+        assistant = CancellingAssistant(audit=FakeAudit())
+        service, events = self.make_service(assistant)
+        assistant_holder["service"] = service
+
+        reply = service.send("Hi JARVIS")
+
+        self.assertIsNone(reply)
+        self.assertEqual(service.last_turn.execution.status, CANCELLED)
+        self.assertIn(CANCELLED, service.last_turn.history)
+        self.assertEqual(service.messages(), [])
+        sent = self.drain(events)
+        stopped = [item for item in sent if item.get("type") == "stopped"]
+        self.assertEqual(len(stopped), 1)
+        self.assertEqual(stopped[0]["turn_id"], service.current_turn_id)
+        self.assertEqual(
+            [item for item in sent if item.get("type") == "reply"], []
+        )
+
     def test_error_reply_is_marked_failed(self):
         class BrokenAssistant(FakeAssistant):
             def ask(self, message, *args, **kwargs):
@@ -301,6 +330,29 @@ class DesktopTurnTests(unittest.TestCase):
         ]
         self.assertEqual(len(replies), 1)
         self.assertEqual(replies[0]["turn_id"], service.current_turn_id)
+
+    def test_regenerate_does_not_repeat_a_real_action(self):
+        assistant = FakeAssistant(answer="Opened Brave.", audit=FakeAudit())
+        assistant.last_reply_was_local = True
+        service, _events = self.make_service(assistant)
+
+        service.send("open brave")
+        status, text, source = service.regenerate(1)
+
+        self.assertEqual(status, "action")
+        self.assertEqual(text, "open brave")
+        self.assertEqual(source, "text")
+        self.assertEqual(len(service.messages()), 2)
+        # No second assistant call happened.
+        self.assertEqual(len(assistant.conversation), 3)
+
+        # A normal chat reply can be regenerated.
+        assistant.last_reply_was_local = False
+        service.send("hello")
+        status, text, source = service.regenerate(3)
+
+        self.assertEqual((status, text, source), ("ok", "hello", "text"))
+        self.assertEqual(len(service.messages()), 2)
 
     def test_ui_drops_duplicate_turn_reply_before_the_hud(self):
         window = SimpleNamespace(_handled_turn_events={})
@@ -424,6 +476,32 @@ class PendingExpiryTests(unittest.TestCase):
         self.assertEqual(execution.capability, "extract_screen_text")
         self.assertEqual(execution.cleanup_status, "deleted")
 
+    def test_cancelled_tool_confirmation_records_cancelled_status(self):
+        tools = make_screen_tools()
+        self.addCleanup(cleanup, tools["directory"])
+        request = SimpleNamespace(name="extract_screen_text", arguments={})
+        pipeline = ToolPipeline(
+            llm=FakeLLM(),
+            registry=tools["registry"],
+            executor=tools["executor"],
+            selector=FakeSelector(request),
+            enabled=True,
+        )
+
+        with patch.object(Settings, "SCREEN_CONFIRM_FIRST_CAPTURE", True):
+            pipeline.handle("read my screen", turn_id="turn-3")
+            reply = pipeline.handle("no", turn_id="turn-3")
+
+        self.assertEqual(reply, "Okay, I cancelled that.")
+        self.assertEqual(pipeline.last_execution.status, CANCELLED)
+        self.assertEqual(pipeline.last_execution.turn_id, "turn-3")
+        self.assertEqual(
+            pipeline.last_execution.capability, "extract_screen_text"
+        )
+        self.assertEqual(pipeline.last_execution.error_category, "cancelled")
+        self.assertEqual(tools["backend"].grabbed, 0)
+        self.assertIsNone(pipeline.pending)
+
     def test_stale_plan_confirmation_is_dropped(self):
         executor = PlanExecutor(script=["confirm", "Notepad is open."])
         planner = TaskPlanner(
@@ -443,6 +521,130 @@ class PendingExpiryTests(unittest.TestCase):
         self.assertIsNone(reply)
         self.assertFalse(planner.has_pending())
         self.assertEqual(len(executor.calls), 1)
+
+
+class AssistantTurnCorrelationTests(unittest.TestCase):
+
+    def test_control_screen_tool_result_carries_the_turn_id(self):
+        tools = make_jarvis()
+        self.addCleanup(cleanup, tools["directory"])
+        jarvis = tools["jarvis"]
+
+        with patch.object(Settings, "SCREEN_CAPTURE_ENABLED", True), patch.object(
+            Settings, "SCREEN_CONFIRM_FIRST_CAPTURE", True
+        ):
+            first = jarvis.ask("what is on my screen", turn_id="turn-10")
+
+            self.assertIn("confirm", first.lower())
+            self.assertEqual(jarvis.current_turn_id, "turn-10")
+            self.assertEqual(jarvis.last_execution.turn_id, "turn-10")
+            self.assertEqual(
+                jarvis.last_execution.status, AWAITING_PERMISSION
+            )
+
+            jarvis.ask("confirm", turn_id="turn-11")
+
+        self.assertEqual(tools["backend"].grabbed, 1)
+        self.assertEqual(jarvis.current_turn_id, "turn-11")
+        self.assertEqual(jarvis.last_execution.turn_id, "turn-11")
+        self.assertEqual(jarvis.last_execution.status, SUCCEEDED)
+        self.assertEqual(
+            jarvis.last_execution.capability, "extract_screen_text"
+        )
+        self.assertEqual(jarvis.last_execution.cleanup_status, "deleted")
+
+    def test_screen_capability_question_through_the_assistant(self):
+        tools = make_jarvis()
+        self.addCleanup(cleanup, tools["directory"])
+        jarvis = tools["jarvis"]
+
+        with patch.object(Settings, "SCREEN_CAPTURE_ENABLED", True):
+            reply = jarvis.ask("Can you see my screen?")
+
+        self.assertIn(
+            reply, (SCREEN_CAPABILITY_OCR, SCREEN_CAPABILITY_NO_OCR)
+        )
+        self.assertEqual(tools["backend"].grabbed, 0)
+        self.assertEqual(tools["llm"].calls, [])
+
+    def test_text_and_voice_share_the_assistant_pipeline(self):
+        tools = make_jarvis()
+        self.addCleanup(cleanup, tools["directory"])
+        jarvis = tools["jarvis"]
+
+        with patch.object(Settings, "SCREEN_CAPTURE_ENABLED", True):
+            first = jarvis.ask("Can you see my screen?", turn_id="turn-a")
+            second = jarvis.ask("Can you see my screen?", turn_id="turn-b")
+
+        self.assertEqual(first, second)
+        self.assertEqual(tools["backend"].grabbed, 0)
+
+
+class IntentRoutingTests(unittest.TestCase):
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        base = Path(self.folder.name)
+        apps = {}
+
+        for key, name, exe, aliases in (
+            ("brave", "Brave Browser", "brave.exe", ("brave browser",)),
+            ("chrome", "Google Chrome", "chrome.exe", ("google chrome",)),
+            ("edge", "Microsoft Edge", "msedge.exe", ()),
+        ):
+            path = base / exe
+            path.write_bytes(b"MZ")
+            apps[key] = Application(
+                key=key, name=name, executable=str(path), aliases=aliases
+            )
+
+        self.registry = ApplicationRegistry(apps)
+        self.started = []
+        started = self.started
+
+        class FakeAppLauncher:
+            def __init__(self, registry):
+                self.registry = registry
+
+            def open_app(self, key):
+                started.append(key)
+                return SimpleNamespace(
+                    success=True, message=f"Opened {key}.", application=key
+                )
+
+        self.controller = LaunchController(
+            launcher=FakeAppLauncher(self.registry), registry=self.registry
+        )
+
+    def test_application_launch_intents_resolve_separate_apps(self):
+        for text, key in (
+            ("Open Brave", "brave"),
+            ("Open Brave Browser", "brave"),
+            ("Open Chrome", "chrome"),
+            ("Open Google Chrome", "chrome"),
+            ("Open Edge", "edge"),
+        ):
+            command = parse_launch_command(text, registry=self.registry)
+            self.assertEqual(
+                command, {"action": "open", "application": key}, text
+            )
+            self.started.clear()
+            reply = self.controller.handle(text)
+            self.assertEqual(self.started, [key], text)
+            self.assertIn("Opened", reply)
+
+    def test_unknown_application_is_not_started(self):
+        reply = self.controller.handle("Open an unknown application")
+
+        self.assertEqual(self.started, [])
+        self.assertIn("do not have", reply)
+
+    def test_ambiguous_launch_does_not_start_anything(self):
+        for text in ("open", "open the", "open a", "open my"):
+            self.assertIsNone(self.controller.handle(text), text)
+
+        self.assertEqual(self.started, [])
 
 
 class ScreenCapabilityTests(unittest.TestCase):

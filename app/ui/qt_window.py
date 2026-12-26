@@ -3224,35 +3224,21 @@ class QtJarvisWindow(QMainWindow):
         self._start_message(cleaned, source)
 
     def _regenerate_message(self, index):
-        messages = self.service.messages()
+        regenerate = getattr(self.service, "regenerate", None)
 
-        if not (0 <= index < len(messages)):
+        if not callable(regenerate):
             return
 
-        if messages[index].get("role") != "assistant":
+        status, text, source = regenerate(index)
+
+        if status == "action":
+            self._show_error(
+                "This reply ran a real action. Regenerate will not run it "
+                "again. Send the same command to repeat it."
+            )
             return
 
-        user_index = None
-
-        for position in range(index - 1, -1, -1):
-            if messages[position].get("role") == "user":
-                user_index = position
-                break
-
-        if user_index is None:
-            return
-
-        text = str(messages[user_index].get("text", ""))
-
-        if not text.strip():
-            return
-
-        source = str(messages[user_index].get("source") or "text")
-
-        if source not in ("text", "voice"):
-            source = "text"
-
-        if not self.service.truncate_messages(user_index):
+        if status != "ok":
             return
 
         self._render_current()

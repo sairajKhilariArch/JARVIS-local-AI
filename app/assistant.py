@@ -1075,7 +1075,7 @@ class JARVIS:
 
 
 
-    def ask(self, message, on_chunk=None, should_stop=None):
+    def ask(self, message, on_chunk=None, should_stop=None, turn_id=None):
 
         """One turn. Every reply is kept in the same conversation history.
 
@@ -1091,11 +1091,42 @@ class JARVIS:
 
 
 
+        from tools.lifecycle import new_turn_id
+
+        turn_id = str(turn_id or new_turn_id())
+        self.current_turn_id = turn_id
+        self.last_execution = None
+        self.last_reply_was_local = False
         self._remember_path(message)
 
         before = len(self.conversation)
 
-        reply = self._ask(message, on_chunk=on_chunk, should_stop=should_stop)
+        reply = self._ask(
+            message,
+            on_chunk=on_chunk,
+            should_stop=should_stop,
+            turn_id=turn_id,
+        )
+        self.last_reply_was_local = bool(
+            len(self.conversation) == before
+            and str(reply or "").strip()
+            and str(reply).strip() != CLARIFICATION_MESSAGE
+        )
+        for _owner in (
+            getattr(self, "control", None),
+            getattr(self, "tool_system", None),
+        ):
+            _execution = (
+                getattr(_owner, "last_execution", None)
+                if _owner is not None
+                else None
+            )
+            if (
+                _execution is not None
+                and getattr(_execution, "turn_id", "") == turn_id
+            ):
+                self.last_execution = _execution
+                break
 
 
 
@@ -1155,7 +1186,16 @@ class JARVIS:
 
 
 
-    def _ask(self, message, on_chunk=None, should_stop=None):
+    def _ask(self, message, on_chunk=None, should_stop=None, turn_id=None):
+        self.current_turn_id = str(
+            turn_id or getattr(self, "current_turn_id", "") or ""
+        )
+        for _owner in (
+            getattr(self, "control", None),
+            getattr(self, "tool_system", None),
+        ):
+            if _owner is not None:
+                _owner.current_turn_id = self.current_turn_id
 
 
 

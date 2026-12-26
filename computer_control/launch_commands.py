@@ -41,6 +41,12 @@ FILE_HINTS = ("/", "\\", ".com", ".org", ".net", ".io", ".pdf", ".txt",
 
 MAX_NAME_WORDS = 4
 
+# Words that cannot be an application name by themselves.
+FILLER_TARGETS = frozenset((
+    "the", "a", "an", "my", "it", "this", "that", "something",
+    "anything", "please",
+))
+
 
 def _clean(text):
     return str(text or "").strip().strip(" .!?\"'")
@@ -89,7 +95,11 @@ def parse_launch_command(text, registry=None):
                 target = _clean(target[: -len(ending)])
                 break
 
-        if not target or _looks_like_something_else(target):
+        if (
+            not target
+            or target.lower() in FILLER_TARGETS
+            or _looks_like_something_else(target)
+        ):
             return None
 
         from config.applications import ApplicationRegistry, normalise_name

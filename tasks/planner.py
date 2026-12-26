@@ -198,7 +198,11 @@ class TaskPlanner:
                 )
                 started = float(pending[2] if len(pending) > 2 else 0.0)
 
-                if timeout > 0 and (time.monotonic() - started) > timeout:
+                if (
+                    timeout > 0
+                    and started > 0
+                    and (time.monotonic() - started) > timeout
+                ):
                     # An old confirmation must not run an old plan step.
                     self._pending = None
                     pending = None
