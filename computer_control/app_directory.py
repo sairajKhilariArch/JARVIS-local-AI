@@ -418,6 +418,66 @@ def _read_app_paths():
     return found
 
 
+def _read_all_app_paths():
+    """Every program Windows registered in App Paths."""
+
+    found = []
+    seen_names = set()
+
+    try:
+        import winreg
+    except Exception:
+        return found
+
+    base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for view in (
+            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
+            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_32KEY", 0),
+        ):
+            try:
+                parent = winreg.OpenKey(hive, base, 0, view)
+            except Exception:
+                continue
+
+            try:
+                count = winreg.QueryInfoKey(parent)[0]
+
+                for index in range(count):
+                    try:
+                        key_name = winreg.EnumKey(parent, index)
+                        with winreg.OpenKey(
+                            parent, key_name, 0, view
+                        ) as key:
+                            value = _read_value(key, "")
+                        path = _program_file(value)
+
+                        if path is None:
+                            continue
+
+                        name = _clean_name(Path(key_name).stem)
+                        if not name:
+                            continue
+
+                        marker = name.lower()
+                        if marker in seen_names:
+                            continue
+
+                        seen_names.add(marker)
+                        found.append(Application(
+                            key=f"apppath:{marker}",
+                            name=name,
+                            executable=str(path),
+                        ))
+                    except Exception:
+                        continue
+            finally:
+                winreg.CloseKey(parent)
+
+    return found
+
+
 def _read_program_folders():
     """Program files in the usual install folders, as a last resort.
 
@@ -575,12 +635,6 @@ def _read_uwp_apps():
                 if not name:
                     continue
 
-                # Skip names that are not end-user programs.
-                if any(
-                    pattern.match(name) for pattern in SKIP_NAME_PATTERNS
-                ):
-                    continue
-
                 key = f"uwp:{name.lower()}"
                 if key in seen:
                     continue
@@ -636,23 +690,33 @@ def _read_start_apps():
         if not name:
             continue
 
-        # Skip names that are not end-user programs.
-        if any(pattern.match(name) for pattern in SKIP_NAME_PATTERNS):
+        appid = str(a.get("AppID", "") or "").strip()
+        if not appid:
             continue
 
-        appid = a.get("AppID", "")
-        kind = "executable"
-        executable = None
+        lower = appid.lower()
 
-        # UWP/Store apps have AppID ending in !App or !something
-        if "!" in appid and not appid.lower().endswith(".exe"):
-            kind = "uri"
-            executable = f"shell:AppsFolder\\{appid}"
-        # Desktop .exe apps - the actual exe path may need resolving.
-        # We store the name and mark kind; the real path resolution
-        # happens via the normal registry/program folders below.
+        # Web links (documentation pages) are not apps.
+        if lower.startswith(("http://", "https://")):
+            continue
+
+        kind = "uri"
+        executable = ""
+
+        if lower.endswith((".exe", ".com", ".cmd", ".bat")):
+            # A desktop app: the AppID is normally the full program path.
+            candidate = Path(appid)
+            if candidate.is_file():
+                kind = "executable"
+                executable = str(candidate)
+            else:
+                executable = f"shell:AppsFolder\\{appid}"
+        elif "://" in appid:
+            # A protocol entry, for example a Steam game.
+            executable = appid
         else:
-            executable = None  # Will be resolved by normal path scanning
+            # A Store app or a Windows shell item.
+            executable = f"shell:AppsFolder\\{appid}"
 
         key = f"startapp:{name.lower()}"
         if key in seen:
@@ -705,10 +769,6 @@ def discovered_applications():
 
         # Skip duplicate names (keep the first/built-in entry).
         if name.lower() in seen_names:
-            return
-
-        # Skip names that are not end-user programs.
-        if any(pattern.match(name) for pattern in SKIP_NAME_PATTERNS):
             return
 
         key = str(application.key or f"path:{path}".lower())
@@ -766,6 +826,9 @@ def discovered_applications():
         ))
 
     for entry in _read_app_paths():
+        add(entry)
+
+    for entry in _read_all_app_paths():
         add(entry)
 
     for entry in _read_program_folders():
