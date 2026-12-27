@@ -38,6 +38,12 @@ PROGRAM_FOLDERS = (
     Path("C:/Program Files (x86)"),
     Path.home() / "AppData/Local/Programs",
     Path.home() / "AppData/Local/Programs/Python",
+    Path.home() / "AppData/Local",
+    Path.home() / "AppData/Roaming",
+    Path("C:/ProgramData"),
+    Path.home() / "scoop/apps",
+    Path("C:/ProgramData/chocolatey/bin"),
+    Path("C:/ProgramData/chocolatey/lib"),
 )
 
 # Installer and runtime entries that are not programs JARVIS can start.
@@ -189,6 +195,7 @@ def _from_uninstall_key(key, install_hint=""):
             folder = Path(expand_path(str(folder).strip('"')))
             if folder.is_dir():
                 wanted = name.lower()
+                # Look in the folder (one level).
                 for item in folder.glob("*"):
                     if item.suffix.lower() not in ALLOWED_SUFFIXES:
                         continue
@@ -328,7 +335,7 @@ def _read_shortcuts():
         try:
             if not path.is_dir():
                 continue
-            for link in path.glob("*.lnk"):
+            for link in path.rglob("*.lnk"):
                 for target in _read_shortcut_targets(link):
                     key = str(target).lower()
                     if key in seen:
@@ -343,6 +350,7 @@ def _read_shortcuts():
     for folder in (
         Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
         Path.home() / "AppData/Local/Microsoft/Windows/Start Menu/Programs",
+        Path("C:/ProgramData/Microsoft/Windows/Start Menu/Programs"),
     ):
         try:
             if not folder.is_dir():
@@ -394,20 +402,45 @@ def _read_program_folders():
     found = []
     seen = set()
 
+    # Skip helper executables that are not programs JARVIS can start.
+    _skip_exe = re.compile(
+        r"unins|uninstall|setup|update|install|helper|service|updater|"
+        r"launcher|crash|reporter|diagnostic|utility|"
+        r"extexport|iediag|ieinstal|ielowutil|iexplore|mpcmdrun|mpeng|"
+        r"ambiguous|classifier|cntraining|combine|dawg|lstmeval|lstmtraining|"
+        r"merge_unicharset|mftraining|set_unicharset|shapeclustering|"
+        r"text2image|unicharset|wordlist|winpath",
+        re.IGNORECASE,
+    )
+
     for folder in PROGRAM_FOLDERS:
         try:
             if not folder.is_dir():
                 continue
-            for item in folder.glob("*.exe"):
-                key = str(item).lower()
-                if key in seen:
-                    continue
-                seen.add(key)
-                found.append(Application(
-                    key=f"path:{key}",
-                    name=item.stem,
-                    executable=str(item),
-                ))
+            # Read up to three levels deep, so programs in nested
+            # subfolders are found (most programs live in a subfolder,
+            # not at the top).
+            for suffix in (".exe", ".com", ".cmd", ".bat"):
+                for pattern in (
+                    "*" + suffix,
+                    "*/*" + suffix,
+                    "*/*/*" + suffix,
+                    "*/*/*/*" + suffix,
+                ):
+                    for item in folder.glob(pattern):
+                        if not item.is_file():
+                            continue
+                        if _skip_exe.search(item.name):
+                            continue
+                        key = str(item).lower()
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        found.append(Application(
+                            key=f"path:{key}",
+                            name=item.stem,
+                            executable=str(item),
+                        ))
         except Exception:
             continue
 
@@ -438,6 +471,10 @@ def discovered_applications():
 
         name = _clean_name(application.name).strip(" .!?")
         if not name:
+            return
+
+        # Skip names that are not end-user programs.
+        if any(pattern.match(name) for pattern in SKIP_NAME_PATTERNS):
             return
 
         key = str(application.key or f"path:{path}".lower())
@@ -493,6 +530,9 @@ def discovered_applications():
         ))
 
     for entry in _read_app_paths():
+        add(entry)
+
+    for entry in _read_program_folders():
         add(entry)
 
     return entries
