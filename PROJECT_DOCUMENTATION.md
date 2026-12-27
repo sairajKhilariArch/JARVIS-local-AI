@@ -1032,7 +1032,9 @@ This table reflects the project information and source inspection available when
   Calculator, File Explorer, Settings, Command Prompt, PowerShell,
   VS Code, Chrome, Edge, Brave) plus `Settings.APPLICATIONS_EXTRA`
   and `Settings.APPLICATION_PATHS`. App Paths discovery, browser-only
-  URLs and fake-started tests pass. Real launching and App Paths on
+  URLs and fake-started tests pass. Installed app discovery in
+  `computer_control/app_directory.py` reads the uninstall keys,
+  shortcuts and install folders on every lookup. Real launching and App Paths on
   the user's machine still need a manual check |
 | System audio controls              | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
 | News service                       | Present; end-to-end verification required         | `news/` package exists                                                 |

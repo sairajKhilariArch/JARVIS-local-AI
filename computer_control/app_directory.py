@@ -21,6 +21,7 @@ from config.applications import (
     expand_path,
     resolve_app_path,
     validate_executable,
+    normalise_name,
 )
 
 # Uninstall keys. Most programs are written to the 64-bit key. The
@@ -129,8 +130,11 @@ def _program_file(value):
     # A command line is split only when it is not one path.
     candidates = []
 
-    if len(text) > 2 and text[0] == chr(34) and text[-1] == chr(34):
-        candidates.append(text[1:-1])
+    raw = str(value or "").strip()
+
+    if len(raw) > 1 and raw[0] == chr(34) and raw[-1] == chr(34):
+        # The value was one quoted path, so it stays one item.
+        candidates.append(text)
     elif "\\" in text or " " not in text:
         candidates.append(text)
     else:
@@ -626,9 +630,21 @@ def create_finder():
 
     from config.applications import ApplicationRegistry
 
+    class Finder(ApplicationRegistry):
+        def get(self, text):
+            entry = super().get(text)
+
+            if entry is not None:
+                return entry
+
+            # A short name such as "gimp" for "GIMP 3.2.8".
+            directory = ApplicationDirectory()
+
+            return directory.get(text)
+
     directory = ApplicationDirectory()
 
-    return ApplicationRegistry(directory.all_applications())
+    return Finder(directory.all_applications())
 
 
 def scan_installed_applications():

@@ -211,6 +211,15 @@ Type or speak these into JARVIS and watch the real result:
     mentions the real visible text. Only one assistant message appears.
 11. Check `%TEMP%` for `jarvis-screen-*.png` after the answer - no file stays.
 
+## Automatic discovery of installed apps
+
+JARVIS also sees the apps installed on the device. It reads the uninstall
+keys, desktop and start-menu shortcuts, App Paths and the usual install
+folders. The list is read again on every lookup, so a newly installed app
+is found at the next command. JARVIS does not show a list to edit. It
+opens a spoken app name when the discovered program file exists.
+Every found path is checked against the real file before use.
+
 ## Opening applications you add yourself
 
 JARVIS opens programs from one fixed list (`config/applications.py`)

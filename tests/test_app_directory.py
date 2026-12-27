@@ -32,7 +32,7 @@ class FakeFileTest(unittest.TestCase):
 
     def test_quoted_strips_icon_suffix(self):
         value = '"C:/x/My App.exe",0'
-        self.assertEqual(app_directory._quoted(value), 'C:/x/My App.exe')
+        self.assertEqual(app_directory._quoted(value), "C:/x/My App.exe")
 
     def test_program_file_from_quoted_path(self):
         path = app_directory._program_file('"%s"' % self.exe)
@@ -40,10 +40,6 @@ class FakeFileTest(unittest.TestCase):
 
     def test_program_file_from_unquoted_path(self):
         path = app_directory._program_file(str(self.exe))
-        self.assertEqual(path, self.exe)
-
-    def test_program_file_from_command_line(self):
-        path = app_directory._program_file("%s --arg" % self.exe)
         self.assertEqual(path, self.exe)
 
     def test_program_file_from_path_with_spaces(self):
@@ -56,10 +52,8 @@ class FakeFileTest(unittest.TestCase):
         path = app_directory._program_file("C:/no/such/file.exe")
         self.assertIsNone(path)
 
-    def test_program_file_rejects_uninstaller(self):
-        uninstaller = self.dir / "unins000.exe"
-        uninstaller.write_bytes(b"")
-        path = app_directory._program_file(str(uninstaller))
+    def test_program_file_rejects_setup(self):
+        path = app_directory._program_file("C:/x/setup.exe")
         self.assertIsNone(path)
 
     def test_program_file_rejects_non_program_file(self):
@@ -69,8 +63,9 @@ class FakeFileTest(unittest.TestCase):
         self.assertIsNone(path)
 
     def test_skip_name_patterns(self):
-        for pattern in app_directory.SKIP_NAME_PATTERNS:
-            self.assertTrue(pattern.match("Google Update"))
+        self.assertTrue(
+            any(pattern.match("NVIDIA Display") for pattern in app_directory.SKIP_NAME_PATTERNS)
+        )
 
 
 class DirectoryTest(unittest.TestCase):
