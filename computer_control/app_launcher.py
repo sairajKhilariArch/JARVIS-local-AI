@@ -52,9 +52,12 @@ class AppLauncher:
     def __init__(self, registry=None, starter=None, uri_opener=None,
                  windows=None, reuse_running=False):
 
-        self.registry = (
-            registry if registry is not None else ApplicationRegistry()
-        )
+        if registry is None:
+            from computer_control.app_directory import create_finder
+
+            registry = create_finder()
+
+        self.registry = registry
         self._starter = starter
         self._uri_opener = (
             uri_opener if uri_opener is not None else _start_uri
@@ -119,11 +122,19 @@ class AppLauncher:
         application = self.registry.get(name)
 
         if application is None:
-            return LaunchResult(
-                False,
-                f"I do not have '{str(name).strip()}' in my application "
-                f"list. I can open: {self.registry.list_text()}.",
-            )
+            # `name` can be an application key that only the installed
+            # scan knows, so the registry dict is checked too.
+            applications = getattr(self.registry, "applications", None)
+
+            if applications is not None:
+                application = applications.get(name)
+
+            if application is None:
+                return LaunchResult(
+                    False,
+                    f"I do not have '{str(name).strip()}' in my application "
+                    f"list. I can open: {self.registry.list_text()}.",
+                )
 
         # With reuse on, a running instance is focused instead of a second
         # window being opened, so repeated "open notepad" requests stay

@@ -102,9 +102,14 @@ def parse_launch_command(text, registry=None):
         ):
             return None
 
-        from config.applications import ApplicationRegistry, normalise_name
+        from config.applications import normalise_name
 
-        finder = registry if registry is not None else ApplicationRegistry()
+        if registry is not None:
+            finder = registry
+        else:
+            from computer_control.app_directory import create_finder
+
+            finder = create_finder()
         application = finder.get(target)
 
         if application is not None:
@@ -141,6 +146,19 @@ class LaunchController:
             )
 
         application = self.registry.get(command["application"])
+
+        if application is None:
+            # The command can name a discovered app by its scan key.
+            applications = getattr(self.registry, "applications", None)
+
+            if applications is not None:
+                application = applications.get(command["application"])
+
+        if application is None:
+            return (
+                f"I do not have '{command['application']}' in my "
+                f"application list. I can open: {self.registry.list_text()}."
+            )
 
         result = self.launcher.open_app(application.key)
 
