@@ -647,6 +647,130 @@ class IntentRoutingTests(unittest.TestCase):
         self.assertEqual(self.started, [])
 
 
+class LaunchIntentRoutingTests(unittest.TestCase):
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        base = Path(self.folder.name)
+        applications = {}
+
+        for key, name, exe, aliases in (
+            ("brave", "Brave Browser", "brave.exe", ("brave browser",)),
+            ("chrome", "Google Chrome", "chrome.exe", ("google chrome",)),
+            ("edge", "Microsoft Edge", "msedge.exe", ()),
+        ):
+            path = base / exe
+            path.write_bytes(b"MZ")
+            applications[key] = Application(
+                key=key, name=name, executable=str(path), aliases=aliases
+            )
+
+        # The File Explorer entry has a program next to it, so the test
+        # can check the controller answer without starting a real app.
+        applications["file explorer"] = Application(
+            key="file explorer",
+            name="File Explorer",
+            executable=str(base / "explorer.exe"),
+        )
+
+        self.registry = ApplicationRegistry(applications)
+        self.started = []
+        started = self.started
+
+        class FakeAppLauncher:
+            def __init__(self, registry):
+                self.registry = registry
+
+            def open_app(self, key):
+                started.append(key)
+                return SimpleNamespace(
+                    success=True, message=f"Opened {key}.", application=key
+                )
+
+        self.controller = LaunchController(
+            launcher=FakeAppLauncher(self.registry),
+            registry=self.registry,
+        )
+
+    def test_open_brave_browser_uses_the_browser_entry(self):
+        self.assertEqual(
+            self.controller.handle("Open Brave Browser"), "Opened brave."
+        )
+        self.assertEqual(self.started, ["brave"])
+
+    def test_open_chrome_in_chrome_keeps_one_browser(self):
+        self.started.clear()
+
+        self.assertEqual(
+            self.controller.handle("Open Chrome"), "Opened chrome."
+        )
+        self.assertEqual(self.started, ["chrome"])
+
+    def test_open_edge_is_not_chrome_or_brave(self):
+        self.started.clear()
+
+        self.assertEqual(
+            self.controller.handle("Open Edge"), "Opened edge."
+        )
+        self.assertEqual(self.started, ["edge"])
+
+    def test_open_google_chrome_by_alias(self):
+        self.started.clear()
+
+        self.assertEqual(
+            self.controller.handle("Open Google Chrome"), "Opened chrome."
+        )
+        self.assertEqual(self.started, ["chrome"])
+
+    def test_open_application_in_the_allowed_list(self):
+        self.started.clear()
+
+        reply = self.controller.handle("open File Explorer")
+
+        self.assertEqual(reply, "Opened file explorer.")
+        self.assertEqual(self.started, ["file explorer"])
+
+    def test_open_unknown_application_starts_nothing(self):
+        self.started.clear()
+
+        reply = self.controller.handle("Open an unknown application")
+
+        self.assertEqual(self.started, [])
+        self.assertIn("do not have", reply)
+
+    def test_open_and_or_and_between_apps_is_not_one_app(self):
+        self.started.clear()
+
+        self.assertIsNone(
+            self.controller.handle(
+                "open app one and app two"
+            )
+        )
+        self.assertIsNone(
+            self.controller.handle(
+                "open app one or app two"
+            )
+        )
+        self.assertEqual(self.started, [])
+
+    def test_open_with_an_empty_target_does_nothing(self):
+        self.started.clear()
+
+        for text in ("open", "open the", "open a", "open my"):
+            self.assertIsNone(self.controller.handle(text), text)
+
+        self.assertEqual(self.started, [])
+
+    def test_parse_does_not_treat_a_website_as_an_app(self):
+        self.assertIsNone(
+            parse_launch_command("open youtube.com")
+        )
+        self.assertIsNone(
+            parse_launch_command("open https://example.com")
+        )
+
+
 class ScreenCapabilityTests(unittest.TestCase):
 
     def make_controller(self):

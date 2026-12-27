@@ -1027,6 +1027,13 @@ This table reflects the project information and source inspection available when
 | Clipboard operations               | Implemented; behavior verification required       | Computer-control modules exist                                           |
 | File operations                    | Implemented; behavior verification required       | Computer-control modules exist                                           |
 | Window/application controls        | Implemented; behavior verification required       | Modules exist; verify individual actions                                 |
+| Application allowlist and launch   | Implemented; automated tests for routing and       | `config/applications.py`, `computer_control/app_launcher.py`,
+  `computer_control/launch_commands.py`  10 built-in entries (Notepad,
+  Calculator, File Explorer, Settings, Command Prompt, PowerShell,
+  VS Code, Chrome, Edge, Brave) plus `Settings.APPLICATIONS_EXTRA`
+  and `Settings.APPLICATION_PATHS`. App Paths discovery, browser-only
+  URLs and fake-started tests pass. Real launching and App Paths on
+  the user's machine still need a manual check |
 | System audio controls              | Implemented; Windows verification required        | pycaw/comtypes dependencies are present                                  |
 | News service                       | Present; end-to-end verification required         | `news/` package exists                                                 |
 | Weather service                    | Implemented through the tool registry             | `weather/toolset.py`, `tests/test_weather_tools.py`                  |

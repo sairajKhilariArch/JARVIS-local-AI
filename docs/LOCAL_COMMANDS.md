@@ -210,5 +210,39 @@ Type or speak these into JARVIS and watch the real result:
 10. Ask again and say `confirm` - one capture, then an OCR-based answer that
     mentions the real visible text. Only one assistant message appears.
 11. Check `%TEMP%` for `jarvis-screen-*.png` after the answer - no file stays.
-12. Speak two commands in a row, and remain silent once. Silence shows a
+
+## Opening applications you add yourself
+
+JARVIS opens programs from one fixed list (`config/applications.py`)
+plus the entries in `Settings.APPLICATIONS_EXTRA`. To open another
+program, add one entry there. Keep the path to the real program file and
+add its usual names.
+
+```
+APPLICATIONS_EXTRA = {
+    "spotify": {
+        "name": "Spotify",
+        "executable": r"%APPDATA%\Spotify\Spotify.exe",
+        "aliases": ("music", "spotify app"),
+    },
+}
+```
+
+- The path must be a program file (`.exe`, `.com`, `.cmd` or `.bat`).
+  A document, a script or a folder is refused.
+- The allowlist protects the device. JARVIS still refuses any application
+  you do not add.
+- A command that names several programs is not one application, so
+  `open app one and app two` starts nothing. Send one command per
+  application, or use a workflow after you add workflow support.
+- If a name is missing from the list, JARVIS says so and lists the names
+  it can open. It never guesses a path from your sentence.
+- Settings has no application editor in this build, so
+  `Settings.APPLICATIONS_EXTRA` in `config/settings.py` is the safe way to
+  add programs. Restart JARVIS after the change.
+12. `open File Explorer`, `open Brave` and `open Chrome` each start
+    one program. `open Brave Browser` and `open Google Chrome` also start
+    the right browser.
+13. `open app one and app two` starts nothing and says so.
+14. Speak two commands in a row, and remain silent once. Silence shows a
     short status line, not an error bubble, and the next command still works.
