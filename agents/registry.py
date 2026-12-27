@@ -11,11 +11,21 @@ from agents.scheduler_agent import SchedulerAgent
 from agents.session_search_agent import SessionSearchAgent
 from agents.tts_text_agent import TtsTextAgent
 from agents.location_agent import LocationAgent
+from agents.app_discovery_agent import AppDiscoveryAgent
 
 
 AGENT_CLASSES = {
     "file": FileAgent,
     "location": LocationAgent,
+    "app_discovery": AppDiscoveryAgent,
+    "application_discovery": AppDiscoveryAgent,
+    "app_search": AppDiscoveryAgent,
+    "discover_apps": AppDiscoveryAgent,
+    "app_discovery_agent": AppDiscoveryAgent,
+    "application_discovery_agent": AppDiscoveryAgent,
+    "apps": AppDiscoveryAgent,
+    "installed_apps": AppDiscoveryAgent,
+    "installed_applications": AppDiscoveryAgent,
     "document": DocumentAgent,
     "documents": DocumentAgent,
     "document_analyzer": DocumentAgent,

@@ -68,6 +68,10 @@ from agents.librarian_agent import (
     RepoResearcherAgent,
 )
 from agents.location_agent import LocationAgent
+from agents.app_discovery_agent import (
+    AppDiscoveryAgent,
+    ApplicationDiscoveryAgent,
+)
 from agents.registry import AGENT_CLASSES, build_agents, get_agent
 
 __all__ = [
@@ -117,6 +121,8 @@ __all__ = [
     "CronAgent",
     "CronJobAgent",
     "TaskSchedulerAgent",
+    "AppDiscoveryAgent",
+    "ApplicationDiscoveryAgent",
     "SessionSearchAgent",
     "ConversationSearchAgent",
     "HistorySearchAgent",

@@ -18,6 +18,7 @@ from agents.session_search_agent import SessionSearchAgent
 from agents.tts_text_agent import TtsTextAgent
 
 from agents.location_agent import LocationAgent
+from agents.app_discovery_agent import AppDiscoveryAgent
 
 from computer_control.clipboard_commands import ClipboardController
 
@@ -569,6 +570,16 @@ class JARVIS:
         else:
             self.scheduler = None
 
+        if getattr(self, "app_discovery", None) is None:
+            self.app_discovery = AppDiscoveryAgent()
+            try:
+                self.app_discovery.start()
+            except Exception:
+                pass
+        self.app_discovery_agent = self.app_discovery
+        self.application_discovery = self.app_discovery
+        self.applications_agent = self.app_discovery
+
         if delegation is not None:
             self.delegation = delegation
         elif getattr(Settings, "DELEGATION_ENABLED", False):
@@ -589,6 +600,8 @@ class JARVIS:
                 dispatch["tts_text"] = self.tts_text
             if getattr(self, "scheduler", None) is not None:
                 dispatch["scheduler"] = self.scheduler
+            if getattr(self, "app_discovery", None) is not None:
+                dispatch["app_discovery"] = self.app_discovery
             self.delegation = DelegationAgent(llm=self.llm, agents=dispatch)
         else:
             self.delegation = None
