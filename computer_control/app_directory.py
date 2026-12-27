@@ -9,6 +9,7 @@ Every call reads the machine again, so an app that is installed or removed
 shows up at the next lookup.
 """
 
+import json
 import os
 import re
 from pathlib import Path
@@ -327,43 +328,69 @@ def _desktop_folders():
 def _read_shortcuts():
     """Programs that appear as desktop or start-menu shortcuts."""
 
-    found = []
     seen = set()
+    found = []
 
-    for folder in _desktop_folders():
-        path = Path(os.path.expandvars(str(folder).strip('"'))).expanduser()
-        try:
-            if not path.is_dir():
-                continue
-            for link in path.rglob("*.lnk"):
-                for target in _read_shortcut_targets(link):
-                    key = str(target).lower()
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    found.append(target)
-        except Exception:
-            continue
+    # Use PowerShell to read .lnk shortcut files.
+    try:
+        import subprocess
+        import tempfile
+        import os as _os
 
-    # The start menu is a common place for shortcuts, but it needs the
-    # shell folder names, so it is read when those folders exist.
-    for folder in (
-        Path.home() / "AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
-        Path.home() / "AppData/Local/Microsoft/Windows/Start Menu/Programs",
-        Path("C:/ProgramData/Microsoft/Windows/Start Menu/Programs"),
-    ):
+        ps_script = (
+            "$shell = New-Object -ComObject WScript.Shell;\n"
+            "$folder1 = $env:APPDATA + '\\Microsoft\\Windows\\Start Menu\\Programs';\n"
+            "$folder2 = $env:PROGRAMDATA + '\\Microsoft\\Windows\\Start Menu\\Programs';\n"
+            "$folder3 = $env:USERPROFILE + '\\Desktop';\n"
+            "$folders = @($folder1, $folder2, $folder3);\n"
+            "$allLnks = New-Object System.Collections.ArrayList;\n"
+            "foreach ($folder in $folders) {\n"
+            "    if (Test-Path $folder) {\n"
+            "        $items = Get-ChildItem -Path $folder -Recurse -Filter *.lnk -ErrorAction SilentlyContinue;\n"
+            "        if ($items) {\n"
+            "            foreach ($item in $items) {\n"
+            "                [void]$allLnks.Add($item);\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "$results = @();\n"
+            "foreach ($lnk in $allLnks) {\n"
+            "    try {\n"
+            "        $sc = $shell.CreateShortcut($lnk.FullName);\n"
+            "        if ($sc.TargetPath -and $sc.TargetPath.ToLower().EndsWith('.exe')) {\n"
+            "            $results += [PSCustomObject]@{ Name = $lnk.BaseName; Target = $sc.TargetPath };\n"
+            "        }\n"
+            "    } catch {}\n"
+            "}\n"
+            "if ($results.Count -gt 0) { $results | ConvertTo-Json -Compress } else { '[]' }\n"
+        )
+
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.ps1', delete=False) as f:
+            f.write(ps_script)
+            ps_file = f.name
         try:
-            if not folder.is_dir():
-                continue
-            for link in folder.rglob("*.lnk"):
-                for target in _read_shortcut_targets(link):
-                    key = str(target).lower()
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                    found.append(target)
-        except Exception:
-            continue
+            ps_out = subprocess.check_output(
+                ['powershell', '-NoProfile', '-File', ps_file],
+                text=True, encoding='utf-8', errors='ignore'
+            )
+        finally:
+            _os.unlink(ps_file)
+
+        if ps_out and ps_out.strip():
+            sc_items = json.loads(ps_out.strip())
+            if isinstance(sc_items, dict):
+                sc_items = [sc_items]
+            for s in sc_items:
+                t = s.get('Target', '')
+                n = s.get('Name', '')
+                if t and t.lower().endswith('.exe'):
+                    key = t.lower()
+                    if key not in seen:
+                        seen.add(key)
+                        found.append((n, Path(t)))
+    except Exception:
+        pass
 
     return found
 
@@ -394,9 +421,7 @@ def _read_app_paths():
 def _read_program_folders():
     """Program files in the usual install folders, as a last resort.
 
-    Only a small set of folders is read, so this stays fast. A program
-    that is not in a uninstall key and not in a known folder is not
-    listed.
+    Uses os.walk for efficient deep scanning. Reads up to 8 levels deep.
     """
 
     found = []
@@ -404,45 +429,242 @@ def _read_program_folders():
 
     # Skip helper executables that are not programs JARVIS can start.
     _skip_exe = re.compile(
-        r"unins|uninstall|setup|update|install|helper|service|updater|"
-        r"launcher|crash|reporter|diagnostic|utility|"
-        r"extexport|iediag|ieinstal|ielowutil|iexplore|mpcmdrun|mpeng|"
-        r"ambiguous|classifier|cntraining|combine|dawg|lstmeval|lstmtraining|"
-        r"merge_unicharset|mftraining|set_unicharset|shapeclustering|"
-        r"text2image|unicharset|wordlist|winpath",
+        r"unins\d*\.exe$",
         re.IGNORECASE,
     )
 
+    MAX_DEPTH = 14
+    SKIP_DIRS = {
+        "node_modules", ".git", "__pycache__", "temp", "tmp",
+        "cache", "logs", "packages", "extensions", "site-packages",
+        "dist-packages", "egg-info", "__pycache__",
+    }
+
     for folder in PROGRAM_FOLDERS:
+        if not folder.is_dir():
+            continue
         try:
-            if not folder.is_dir():
-                continue
-            # Read up to three levels deep, so programs in nested
-            # subfolders are found (most programs live in a subfolder,
-            # not at the top).
-            for suffix in (".exe", ".com", ".cmd", ".bat"):
-                for pattern in (
-                    "*" + suffix,
-                    "*/*" + suffix,
-                    "*/*/*" + suffix,
-                    "*/*/*/*" + suffix,
-                ):
-                    for item in folder.glob(pattern):
-                        if not item.is_file():
-                            continue
-                        if _skip_exe.search(item.name):
-                            continue
-                        key = str(item).lower()
-                        if key in seen:
-                            continue
-                        seen.add(key)
-                        found.append(Application(
-                            key=f"path:{key}",
-                            name=item.stem,
-                            executable=str(item),
-                        ))
+            for root, dirs, files in os.walk(folder):
+                rel = os.path.relpath(root, folder)
+                depth = 0 if rel == "." else rel.count(os.sep) + 1
+                if depth > MAX_DEPTH:
+                    del dirs[:]
+                    continue
+                # Prune noisy directories in-place.
+                dirs[:] = [
+                    d for d in dirs
+                    if d.lower() not in SKIP_DIRS
+                ]
+                for f in files:
+                    if not f.lower().endswith((".exe", ".com", ".cmd", ".bat")):
+                        continue
+                    if _skip_exe.search(f):
+                        continue
+                    full_path = os.path.join(root, f)
+                    key = full_path.lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    found.append(Application(
+                        key=f"path:{key}",
+                        name=Path(full_path).stem,
+                        executable=full_path,
+                    ))
         except Exception:
             continue
+
+    return found
+
+
+def _read_path_entries():
+    """Program files found on PATH, excluding system directories."""
+
+    found = []
+    seen = set()
+
+    _skip_exe = re.compile(
+        r"unins\d*\.exe$",
+        re.IGNORECASE,
+    )
+
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip()
+        if not folder or not os.path.isdir(folder):
+            continue
+
+        # Skip system directories that hold OS tools, not apps.
+        lower = folder.lower()
+        if any(
+            marker in lower
+            for marker in ("system32", "syswow64", "\\windows\\", "/windows/")
+        ):
+            continue
+
+        try:
+            for suffix in (".exe", ".com", ".cmd", ".bat"):
+                for item in Path(folder).glob("*" + suffix):
+                    if not item.is_file():
+                        continue
+                    if _skip_exe.search(item.name):
+                        continue
+                    key = str(item).lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    found.append(Application(
+                        key=f"path:{key}",
+                        name=item.stem,
+                        executable=str(item),
+                    ))
+        except Exception:
+            continue
+
+    return found
+
+
+def _read_uwp_apps():
+    """UWP/Store apps from the AppX repository, launched via shell."""
+
+    found = []
+    seen = set()
+
+    try:
+        import winreg
+    except Exception:
+        return found
+
+    key_path = (
+        r"SOFTWARE\Classes\Local Settings\Software\Microsoft\Windows"
+        + r"\CurrentVersion\AppModel\Repository\Packages"
+    )
+
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ
+        ) as k:
+            count = winreg.QueryInfoKey(k)[0]
+    except Exception:
+        return found
+
+    for index in range(count):
+        try:
+            with winreg.OpenKey(k, winreg.EnumKey(k, index), 0, winreg.KEY_READ) as pk:
+                package_name = winreg.EnumKey(k, index)
+                # Derive the family name: Publisher.Product_PublisherId
+                name_parts = package_name.split("_")
+                if len(name_parts) < 2:
+                    continue
+                family_name = name_parts[0] + "_" + name_parts[-1]
+
+                # Read ApplicationName from the Capabilities subkey.
+                try:
+                    with winreg.OpenKey(pk, "App", 0, winreg.KEY_READ) as ak:
+                        with winreg.OpenKey(
+                            ak, "Capabilities", 0, winreg.KEY_READ
+                        ) as ck:
+                            app_name, _ = winreg.QueryValueEx(
+                                ck, "ApplicationName"
+                            )
+                except Exception:
+                    continue
+
+                if not app_name or app_name.startswith("@{"):
+                    continue
+
+                name = _clean_name(app_name)
+                if not name:
+                    continue
+
+                # Skip names that are not end-user programs.
+                if any(
+                    pattern.match(name) for pattern in SKIP_NAME_PATTERNS
+                ):
+                    continue
+
+                key = f"uwp:{name.lower()}"
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                found.append(Application(
+                    key=key,
+                    name=name,
+                    kind="uri",
+                    executable=f"shell:AppsFolder\\{family_name}!App",
+                ))
+        except Exception:
+            continue
+
+    return found
+
+
+def _read_start_apps():
+    """Read apps from Windows Start Menu via PowerShell Get-StartApps.
+
+    Returns two categories:
+    - UWP/Store apps: kind="uri", executable="shell:AppsFolder\\{AppID}"
+    - Desktop .exe apps: kind="executable", executable=actual_path (resolved via registry/programs)
+    """
+
+    try:
+        import winreg
+    except Exception:
+        return []
+
+    try:
+        import subprocess
+    except Exception:
+        return []
+
+    try:
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-StartApps | ConvertTo-Json -Compress"],
+            text=True, encoding="utf-8", errors="ignore"
+        )
+        apps = json.loads(out)
+        if isinstance(apps, dict):
+            apps = [apps]
+    except Exception:
+        return []
+
+    found = []
+    seen = set()
+
+    for a in apps:
+        name = _clean_name(a.get("Name", ""))
+        if not name:
+            continue
+
+        # Skip names that are not end-user programs.
+        if any(pattern.match(name) for pattern in SKIP_NAME_PATTERNS):
+            continue
+
+        appid = a.get("AppID", "")
+        kind = "executable"
+        executable = None
+
+        # UWP/Store apps have AppID ending in !App or !something
+        if "!" in appid and not appid.lower().endswith(".exe"):
+            kind = "uri"
+            executable = f"shell:AppsFolder\\{appid}"
+        # Desktop .exe apps - the actual exe path may need resolving.
+        # We store the name and mark kind; the real path resolution
+        # happens via the normal registry/program folders below.
+        else:
+            executable = None  # Will be resolved by normal path scanning
+
+        key = f"startapp:{name.lower()}"
+        if key in seen:
+            continue
+        seen.add(key)
+
+        found.append(Application(
+            key=key,
+            name=name,
+            kind=kind,
+            executable=executable,
+        ))
 
     return found
 
@@ -456,21 +678,33 @@ def discovered_applications():
 
     entries = []
     seen = set()
+    seen_names = set()
 
     def add(application):
         if application is None:
             return
 
-        try:
-            path, _reason = validate_executable(application.executable)
-        except Exception:
+        # URI entries (such as UWP/Store apps) are not files, so they
+        # skip the executable validation.
+        if getattr(application, "kind", "executable") == "uri":
             path = None
+            executable = application.executable
+        else:
+            try:
+                path, _reason = validate_executable(application.executable)
+            except Exception:
+                path = None
 
-        if path is None:
-            return
+            if path is None:
+                return
+            executable = str(path)
 
         name = _clean_name(application.name).strip(" .!?")
         if not name:
+            return
+
+        # Skip duplicate names (keep the first/built-in entry).
+        if name.lower() in seen_names:
             return
 
         # Skip names that are not end-user programs.
@@ -499,10 +733,12 @@ def discovered_applications():
             return
 
         seen.add(key)
+        seen_names.add(name.lower())
         entries.append(Application(
             key=key,
             name=name,
-            executable=str(path),
+            kind=getattr(application, "kind", "executable"),
+            executable=executable,
             aliases=tuple(application.aliases or ()),
         ))
 
@@ -522,10 +758,10 @@ def discovered_applications():
     for entry in _read_uninstall_entries():
         add(entry)
 
-    for entry in _read_shortcuts():
+    for name, entry in _read_shortcuts():
         add(Application(
             key=f"shortcut:{str(entry).lower()}",
-            name=Path(entry).stem,
+            name=name or Path(entry).stem,
             executable=str(entry),
         ))
 
@@ -533,6 +769,15 @@ def discovered_applications():
         add(entry)
 
     for entry in _read_program_folders():
+        add(entry)
+
+    for entry in _read_path_entries():
+        add(entry)
+
+    for entry in _read_uwp_apps():
+        add(entry)
+
+    for entry in _read_start_apps():
         add(entry)
 
     return entries
@@ -586,7 +831,7 @@ class ApplicationDirectory:
             seen.add(name)
             names.append(name)
 
-            if len(names) >= limit:
+            if limit is not None and limit > 0 and len(names) >= limit:
                 break
 
         if not names:

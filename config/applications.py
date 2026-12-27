@@ -357,13 +357,29 @@ class ApplicationRegistry:
     def names(self):
         return [application.name for application in self.applications.values()]
 
-    def list_text(self):
+    def list_text(self, limit=8):
         names = self.names()
 
-        if len(names) <= 1:
-            return "".join(names)
+        # Deduplicate while preserving order (allowlist first).
+        seen = set()
+        unique = []
 
-        return ", ".join(names[:-1]) + " and " + names[-1]
+        for name in names:
+            if name in seen:
+                continue
+            seen.add(name)
+            unique.append(name)
+
+        if limit is not None and limit > 0:
+            unique = unique[:limit]
+
+        if not unique:
+            return ""
+
+        if len(unique) <= 1:
+            return "".join(unique)
+
+        return ", ".join(unique[:-1]) + " and " + unique[-1]
 
 
 def normalise_name(text):
