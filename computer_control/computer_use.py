@@ -25,6 +25,7 @@ screen and vision service are attached, the vision fallback tool.
 
 import json
 import re
+import sys
 import threading
 from dataclasses import dataclass, field
 
@@ -240,6 +241,46 @@ class ControlConfirmationRequired(ControlError):
     def __init__(self, question):
         super().__init__(question)
         self.question = str(question or "")
+
+
+_DPI_AWARENESS_SET = False
+
+
+def enable_dpi_awareness():
+    """Best-effort per-monitor DPI awareness for Windows coordinates.
+
+    Screenshot and mouse coordinates on a scaled display can be wrong
+    unless the process is DPI aware. This uses only ctypes (no new package)
+    and never raises: if Windows refuses the change, the current awareness
+    stays in place. It is safe to call more than once.
+    """
+
+    global _DPI_AWARENESS_SET
+
+    if _DPI_AWARENESS_SET:
+        return True
+
+    if not sys.platform.startswith("win"):
+        _DPI_AWARENESS_SET = True
+
+        return False
+
+    try:
+        import ctypes
+
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+    except Exception:
+        return False
+
+    _DPI_AWARENESS_SET = True
+
+    return True
 
 
 # ----------------------------------------------------------------------
@@ -863,6 +904,9 @@ class ComputerUseAgent:
             else getattr(Settings, "COMPUTER_USE_MAX_STEPS", 15)
         )
         self._aborted = threading.Event()
+
+        # Set DPI awareness before any raw input or screenshot coordinate.
+        enable_dpi_awareness()
 
     # ------------------------------------------------------------------
     # Stop / kill-switch
@@ -2759,6 +2803,7 @@ __all__ = (
     "UiControl",
     "VISION_TOOL",
     "build_computer_use_registry",
+    "enable_dpi_awareness",
     "normalize_control_name",
     "normalize_control_type",
     "select_control",

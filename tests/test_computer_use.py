@@ -27,6 +27,7 @@ from computer_control.computer_use import (
     ControlConfirmationRequired,
     UiControl,
     build_computer_use_registry,
+    enable_dpi_awareness,
     normalize_control_name,
     normalize_control_type,
     select_control,
@@ -459,6 +460,15 @@ def make_executor(registry, granted=("computer", "screen")):
 
 
 class HelperTests(unittest.TestCase):
+
+    def test_dpi_awareness_setup_is_best_effort_and_repeatable(self):
+        from computer_control import computer_use
+
+        with patch.object(computer_use, "_DPI_AWARENESS_SET", False), patch.object(
+            computer_use.sys, "platform", "linux"
+        ):
+            self.assertFalse(enable_dpi_awareness())
+            self.assertTrue(enable_dpi_awareness())
 
     def test_normalizes_control_types(self):
         self.assertEqual(normalize_control_type("Button"), "button")
