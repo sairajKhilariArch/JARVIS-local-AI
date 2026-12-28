@@ -82,6 +82,7 @@ from PySide6.QtWidgets import (
 
 from app.saarthi.event_log import EventDeduplicator
 from app.ui import design_tokens, qt_theme, qt_render
+from app.ui.copy_text import code_blocks, conversation_text
 from app.ui.design_system import (
     NAV_ICONS, Button, Card, ElidedButton, ElidedLabel, FlowWidget,
     IconButton, SegmentedControl, Switch, apply_icon, apply_switch_theme,
@@ -918,6 +919,8 @@ class ChatView(QScrollArea):
             Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
         )
         text_label.setFont(self.fonts["body"])
+        self._add_copy_menu(bubble, raw_text)
+        self._add_copy_menu(text_label, raw_text)
 
         bubble_layout.addWidget(header)
         bubble_layout.addWidget(text_label)
@@ -929,6 +932,36 @@ class ChatView(QScrollArea):
         self.layout.addWidget(row)
         self._message_widgets.append(row)
         return row
+
+    def _add_copy_menu(self, widget, raw_text):
+        """Right-click a message to copy its text or its code."""
+
+        widget.setContextMenuPolicy(Qt.CustomContextMenu)
+        widget.customContextMenuRequested.connect(
+            lambda pos, target=widget, text=str(raw_text or ""): (
+                self._open_copy_menu(target, pos, text)
+            )
+        )
+
+    def _copy_menu(self, parent, raw_text):
+        """Build the right-click copy menu for one message."""
+
+        menu = QMenu(parent)
+        copy_message = menu.addAction("Copy message")
+        code = code_blocks(raw_text)
+        copy_code = menu.addAction("Copy code")
+        copy_code.setEnabled(bool(code))
+
+        copy_message.triggered.connect(
+            lambda: QApplication.clipboard().setText(str(raw_text or ""))
+        )
+        copy_code.triggered.connect(
+            lambda: QApplication.clipboard().setText(code)
+        )
+        return menu
+
+    def _open_copy_menu(self, widget, pos, raw_text):
+        self._copy_menu(widget, raw_text).exec(widget.mapToGlobal(pos))
 
     def add_user(self, text, source="text", stamp=None, index=None):
         self._end_run()
@@ -2134,6 +2167,17 @@ class QtJarvisWindow(QMainWindow):
         pill_layout.addWidget(self.header_status)
         header_layout.addWidget(self.status_pill)
 
+        self.copy_chat_button = Button(
+            "Copy chat",
+            kind="tertiary",
+            colors=self.colors,
+            parent=self,
+            tool_tip="Copy all messages in this conversation",
+        )
+        self.copy_chat_button.setAccessibleName("Copy conversation")
+        self.copy_chat_button.clicked.connect(self._copy_conversation)
+        header_layout.addWidget(self.copy_chat_button)
+
         # The word "Activity" is the button. No separate switch.
         self.activity_toggle = QPushButton("Activity", self)
         self.activity_toggle.setObjectName("activityButton")
@@ -3161,6 +3205,24 @@ class QtJarvisWindow(QMainWindow):
                 return index
 
         return None
+
+    def _copy_conversation(self):
+        """Copy every message in the open conversation."""
+
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+
+        text = conversation_text(messages)
+
+        if not text:
+            self._set_activity("No messages to copy yet")
+            return False
+
+        QApplication.clipboard().setText(text)
+        self._set_activity("Conversation copied")
+        return True
 
     def _message_action(self, action, index, message):
         if getattr(self, "busy", False):

@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui import design_tokens, qt_theme
+from app.ui.copy_text import conversation_text
 from app.ui.design_system import Button, Switch, apply_icon, refresh_icons, icon as ds_icon
 
 
@@ -333,6 +334,10 @@ class JarvisHud(QWidget):
         )
         self.messages_label.setTextInteractionFlags(
             Qt.TextSelectableByMouse
+        )
+        self.messages_label.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.messages_label.customContextMenuRequested.connect(
+            self._open_messages_menu
         )
         # Scroll area: long chats scroll inside. The window height
         # stays fixed by the user, never grows with message count.
@@ -941,6 +946,34 @@ class JarvisHud(QWidget):
         self.sync_from_main()
         self.set_status("Ready")
         self.focus_input()
+
+    def _open_messages_menu(self, pos):
+        """Right-click the HUD messages to copy one reply or the chat."""
+
+        menu = QMenu(self.messages_label)
+        copy_reply = menu.addAction("Copy latest reply")
+        copy_reply.triggered.connect(self.copy_last_reply)
+        copy_chat = menu.addAction("Copy all conversation")
+        copy_chat.triggered.connect(self.copy_conversation)
+        menu.exec(self.messages_label.mapToGlobal(pos))
+
+    def copy_conversation(self):
+        """Copy every message in the shared conversation."""
+
+        try:
+            messages = self.service.messages()
+        except Exception:
+            messages = []
+
+        text = conversation_text(messages)
+
+        if not text:
+            self.set_status("No messages to copy yet")
+            return False
+
+        QApplication.clipboard().setText(text)
+        self.set_status("Conversation copied")
+        return True
 
     def copy_last_reply(self):
         """Copy the latest JARVIS reply text to the clipboard."""

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 import app.main as entry_point
 from app.text_ui import TextUI
 from app.ui.prefs import Preferences
+from app.ui.copy_text import code_blocks, conversation_text
 from app.ui.qt_render import render_markdown
 from app.ui.qt_settings import FolderPathDialog, QtSettingsDialog
 from app.ui.qt_window import QtJarvisWindow
@@ -378,6 +379,30 @@ class QtWindowTests(unittest.TestCase):
         self.assertEqual(self.prefs.get("prompt_mode"), "Plan")
         self.assertEqual(self.window.pages.currentIndex(), 1)
         self.assertTrue(self.window._prompt_buttons["Plan"].isChecked())
+
+    def test_copy_chat_and_message_code(self):
+        self.assertEqual(self.window.copy_chat_button.text(), "Copy chat")
+        self.assertTrue(self.window._copy_conversation())
+        transcript = QApplication.clipboard().text()
+        self.assertIn("YOU:\nHello", transcript)
+        self.assertIn("JARVIS:\nHi **JARVIS**.", transcript)
+
+        chat = self.window.chat_view
+        assistant_text = (
+            "Hi **JARVIS**.\n\n```python\nprint(1)\n```"
+        )
+        menu = chat._copy_menu(chat, assistant_text)
+        actions = {action.text(): action for action in menu.actions()}
+        self.assertEqual(set(actions), {"Copy message", "Copy code"})
+        self.assertTrue(actions["Copy code"].isEnabled())
+        actions["Copy code"].trigger()
+        self.assertEqual(QApplication.clipboard().text(), "print(1)")
+
+        plain_menu = chat._copy_menu(chat, "Hello")
+        plain_actions = {
+            action.text(): action for action in plain_menu.actions()
+        }
+        self.assertFalse(plain_actions["Copy code"].isEnabled())
 
     def test_local_model_selector_changes_the_model(self):
         original = Settings.LLM_MODEL

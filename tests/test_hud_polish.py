@@ -407,6 +407,23 @@ class PolishTests(unittest.TestCase):
         self.assertEqual(hud.status_label.text(), "Reply copied")
         win.close()
 
+    def test_copy_all_conversation(self):
+        app, win, svc, voice, prefs, tmp = self._window()
+        hud = win.hud
+        svc.store.append(svc.current_id, "user", "copy this question")
+        svc.store.append(svc.current_id, "assistant", "copy this reply")
+        self.assertTrue(hud.copy_conversation())
+        clip = app.clipboard().text()
+        self.assertIn("YOU:\ncopy this question", clip)
+        self.assertIn("JARVIS:\ncopy this reply", clip)
+        self.assertEqual(hud.status_label.text(), "Conversation copied")
+        from PySide6.QtCore import Qt
+
+        self.assertEqual(
+            hud.messages_label.contextMenuPolicy(), Qt.CustomContextMenu
+        )
+        win.close()
+
     # 6 new conversation -----------------------------------------------
     def test_new_conversation_clears_hud_keeps_system(self):
         app, win, svc, voice, prefs, tmp = self._window()
