@@ -240,6 +240,9 @@ Start the app with:
 python -m app.main
 ```
 
+If JARVIS freezes or closes, check `logs/jarvis.log` and
+`logs/jarvis-native.log`. See [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
+
 The old single-mode windows are still available for diagnosis:
 
 ```bash

@@ -113,6 +113,8 @@ from app.ui.services import (
     probe_lmstudio,
     tool_label,
 )
+from app.bounded_queue import DropOldQueue
+from app.crash_log import heartbeat
 from config.settings import PROJECT_ROOT, Settings
 from speech.continuous_listener import ContinuousVoiceListener
 from tools.lifecycle import DuplicateGuard
@@ -1402,7 +1404,7 @@ class QtJarvisWindow(QMainWindow):
         self.colors = qt_theme.palette(_theme)
         self.fonts = qt_theme.fonts()
 
-        self.events = queue.Queue()
+        self.events = DropOldQueue(maxsize=500)
         self.service = (
             service if service is not None
             else DesktopService(events=self.events)
@@ -1534,6 +1536,13 @@ class QtJarvisWindow(QMainWindow):
         self._poll_timer.setInterval(80)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start()
+
+        # The crash watchdog uses this heartbeat. If the UI loop stops,
+        # it writes all thread stacks to the native log.
+        self._heartbeat_timer = QTimer(self)
+        self._heartbeat_timer.setInterval(1000)
+        self._heartbeat_timer.timeout.connect(heartbeat)
+        self._heartbeat_timer.start()
 
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(8000)

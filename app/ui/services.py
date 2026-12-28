@@ -22,6 +22,7 @@ from app.saarthi import (
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
 from computer_control.folder_access import FolderAccessStore
+from app.bounded_queue import DropOldQueue
 from config.settings import Settings
 
 
@@ -93,10 +94,12 @@ class DesktopService:
             assistant if assistant is not None else JARVIS(folder_access=self.folder_access)
         )
         self.store = store if store is not None else ConversationStore()
-        self.events = events if events is not None else queue.Queue()
+        self.events = (
+            events if events is not None else DropOldQueue(maxsize=500)
+        )
         # Critical Saarthi events use their own bounded channel. An event is
         # put on exactly one channel, so a UI poll loop cannot see it twice.
-        self.critical_events = queue.Queue(maxsize=64)
+        self.critical_events = DropOldQueue(maxsize=64)
 
         self._lock = threading.RLock()
         self._busy = False
@@ -742,7 +745,9 @@ class VoiceService:
         recording_path=None,
     ):
 
-        self.events = events if events is not None else queue.Queue()
+        self.events = (
+            events if events is not None else DropOldQueue(maxsize=500)
+        )
 
         self._recorder = recorder
         self._recognizer = recognizer
@@ -1330,7 +1335,9 @@ class WakeWordListener:
         threshold=None,
     ):
 
-        self.events = events if events is not None else queue.Queue()
+        self.events = (
+            events if events is not None else DropOldQueue(maxsize=200)
+        )
         self.can_listen = can_listen or (lambda: True)
         self.threshold = (
             float(threshold)

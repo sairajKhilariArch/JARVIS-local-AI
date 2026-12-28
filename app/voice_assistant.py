@@ -204,6 +204,10 @@ class VoiceAssistant:
 
 
 if __name__ == "__main__":
+    from app.crash_log import install as install_crash_log
+
+    install_crash_log()
+
     try:
         jarvis = VoiceAssistant()
         jarvis.run()
