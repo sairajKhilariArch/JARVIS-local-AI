@@ -328,6 +328,67 @@ TYPE = (
     ),
 )
 
+# Named UI controls: "click the save button in notepad", "type hello in the
+# name field in notepad", "list controls in notepad", "get screen state".
+CONTROL_TYPE_WORDS = {
+    "button": "Button",
+    "menu item": "MenuItem",
+    "menu": "MenuItem",
+    "tab": "TabItem",
+    "check box": "CheckBox",
+    "checkbox": "CheckBox",
+    "radio button": "RadioButton",
+    "link": "Hyperlink",
+    "option": "ListItem",
+    "list item": "ListItem",
+    "text box": "Edit",
+    "textbox": "Edit",
+    "field": "Edit",
+    "input": "Edit",
+    "item": "ListItem",
+}
+
+CLICK_CONTROL = re.compile(
+    r"^click\s+(?:on\s+)?(?:the\s+)?(?P<control>[\w .+#&'-]{1,60}?)\s+"
+    r"(?P<type>button|menu\s+item|menu|tab|check\s*box|radio\s+button|"
+    r"link|option|list\s+item|text\s*box|textbox|field|input|item)"
+    r"(?:\s+(?:in|on|of)\s+(?:the\s+)?"
+    r"(?P<app>[\w .+#&-]{1,60}?))?\s*$",
+    re.IGNORECASE,
+)
+
+CLICK_CONTROL_IN_APP = re.compile(
+    r"^click\s+(?:on\s+)?(?:the\s+)?(?P<control>[\w .+#&'-]{1,60}?)\s+"
+    r"(?:in|on)\s+(?:the\s+)?(?P<app>[\w .+#&-]{1,60}?)\s*$",
+    re.IGNORECASE,
+)
+
+TYPE_IN_CONTROL = re.compile(
+    r"^(?:type|type\s+out|enter|write)\s+"
+    r"(?:this\s+|the\s+|following\s+)?(?:text\s+|words?\s+)?"
+    r"(?:\"(?P<quoted>[^\"]+)\"|(?P<text>.+?))\s+"
+    r"(?:in(?:to)?|inside)\s+(?:the\s+|a\s+)?"
+    r"(?P<control>.+?)\s+"
+    r"(?P<type>field|text\s*box|textbox|input\s*box|input|edit\s*box|"
+    r"box|control)"
+    r"(?:\s+(?:in|on|of)\s+(?:the\s+)?"
+    r"(?P<app>[\w .+#&-]{1,60}?))?\s*$",
+    re.IGNORECASE,
+)
+
+LIST_CONTROLS = re.compile(
+    r"^(?:list|show|get|what\s+are)\s+(?:me\s+)?(?:the\s+|all\s+)?"
+    r"(?:ui\s+|app\s+)?controls?\s+(?:in|of|for|on)\s+(?:the\s+)?"
+    r"(?P<app>[\w .+#&-]{1,60}?)\s*$",
+    re.IGNORECASE,
+)
+
+SCREEN_STATE = re.compile(
+    r"^(?:get|show|read|what(?:'s|\s+is))\s+(?:me\s+)?(?:the\s+)?"
+    r"(?:current\s+)?screen\s+state\s*$",
+    re.IGNORECASE,
+)
+
 PRESS = (
     re.compile(
         r"^(?:press|hit|tap|push)\s+(?:the\s+)?(?P<key>.+?)"
@@ -579,6 +640,41 @@ def parse_control_command(text):
 
         return {"tool": "click_mouse", "arguments": arguments}
 
+    match = CLICK_CONTROL.match(message)
+
+    if match is None:
+        match = CLICK_CONTROL_IN_APP.match(message)
+
+    if match is not None:
+        control = str(match.group("control") or "").strip()
+        type_word = str(match.groupdict().get("type") or "").strip().lower()
+        application = str(match.groupdict().get("app") or "").strip()
+
+        if control:
+            arguments = {"control_name": control}
+            control_type = CONTROL_TYPE_WORDS.get(
+                " ".join(type_word.split()), ""
+            )
+
+            if control_type:
+                arguments["control_type"] = control_type
+
+            if application:
+                arguments["application"] = application
+
+            return {"tool": "click_control", "arguments": arguments}
+
+    match = LIST_CONTROLS.match(message)
+
+    if match is not None:
+        application = str(match.group("app") or "").strip()
+
+        if application:
+            return {
+                "tool": "list_app_controls",
+                "arguments": {"application": application},
+            }
+
     for pattern in SCROLL:
         match = pattern.match(message)
 
@@ -608,9 +704,39 @@ def parse_control_command(text):
         if pattern.match(message):
             return {"tool": "screen_size", "arguments": {}}
 
+    if SCREEN_STATE.match(message):
+        return {"tool": "get_screen_state", "arguments": {}}
+
     for pattern, keys in SHORTCUTS:
         if pattern.match(message):
             return {"tool": "hotkey", "arguments": {"keys": keys}}
+
+    match = TYPE_IN_CONTROL.match(message)
+
+    if match is not None:
+        value = match.groupdict().get("quoted") or match.groupdict().get(
+            "text"
+        )
+        value = str(value or "").strip()
+        control = str(match.group("control") or "").strip()
+        type_word = " ".join(str(match.group("type") or "").lower().split())
+        control_type = CONTROL_TYPE_WORDS.get(type_word, "Edit") or "Edit"
+        application = str(match.group("app") or "").strip()
+
+        if value and control and control.lower() not in {
+            "the field", "field", "the text box", "text box", "the box",
+            "box", "the control", "control",
+        }:
+            arguments = {
+                "control_name": control,
+                "text": value,
+                "control_type": control_type,
+            }
+
+            if application:
+                arguments["application"] = application
+
+            return {"tool": "type_in_control", "arguments": arguments}
 
     match = TYPE_IN_APP.match(message)
 
@@ -701,13 +827,17 @@ def parse_control_command(text):
 CONTROL_ACTION = re.compile(
     r"\b(?:move|put|place|click|double|scroll|type|enter|press|hit|tap|"
     r"read|see|capture|screenshot|describe|switch|focus|activate|drag|"
-    r"control|use|open|launch|start|run|go\s+to|bring\s+up)\b",
+    r"control|use|open|launch|start|run|go\s+to|bring\s+up|"
+    r"select|choose|check|uncheck|fill|set|clear|list|show|get)\b",
     re.IGNORECASE,
 )
 
 CONTROL_TARGET = re.compile(
     r"\b(?:mouse|cursor|pointer|screen|screenshot|keyboard|keys?|"
-    r"shortcut|desktop|ocr|application|app|window|windows|program)\b",
+    r"shortcut|desktop|ocr|application|app|window|windows|program|"
+    r"button|menu|menu\s+item|field|checkbox|check\s+box|radio\s+button|"
+    r"tab|dialog|control|controls|option|list\s+item|link|text\s+box|"
+    r"textbox|form)\b",
     re.IGNORECASE,
 )
 
@@ -766,6 +896,11 @@ UNIFIED_TOOLS = frozenset((
     "focus_application",
     "press_key",
     "hotkey",
+    "get_screen_state",
+    "list_app_controls",
+    "click_control",
+    "type_in_control",
+    "click_visible",
 ))
 
 
@@ -999,6 +1134,14 @@ class ControlController:
 
             if call is not None and self.executor.registry.has(call[0]):
                 result = self.executor.execute(call[0], call[1])
+                self._record_execution(result, call[0])
+
+                if result.needs_confirmation:
+                    self._set_pending({
+                        "executor": True,
+                        "tool": call[0],
+                        "arguments": call[1],
+                    })
 
                 return result.ok, result.message
 
@@ -1224,6 +1367,52 @@ class ControlController:
 
             return "press_shortcut", {"keys": str(keys)}
 
+        if name == "get_screen_state":
+            return "get_screen_state", {}
+
+        if name == "list_app_controls":
+            return "list_app_controls", {
+                "application": arguments.get("application") or "",
+            }
+
+        if name == "click_control":
+            call_arguments = {
+                "control_name": arguments.get("control_name") or "",
+            }
+
+            if arguments.get("application"):
+                call_arguments["application"] = arguments["application"]
+
+            if arguments.get("control_type"):
+                call_arguments["control_type"] = arguments["control_type"]
+
+            if arguments.get("index") is not None:
+                call_arguments["index"] = arguments["index"]
+
+            return "click_control", call_arguments
+
+        if name == "type_in_control":
+            call_arguments = {
+                "control_name": arguments.get("control_name") or "",
+                "text": arguments.get("text") or "",
+            }
+
+            if arguments.get("application"):
+                call_arguments["application"] = arguments["application"]
+
+            if arguments.get("control_type"):
+                call_arguments["control_type"] = arguments["control_type"]
+
+            if arguments.get("index") is not None:
+                call_arguments["index"] = arguments["index"]
+
+            return "type_in_control", call_arguments
+
+        if name == "click_visible":
+            return "click_visible", {
+                "description": arguments.get("description") or "",
+            }
+
         return None
 
     def _confirmation_reply(self, message):
@@ -1257,6 +1446,13 @@ class ControlController:
                         return reply + ("\n" + more if more else "")
 
                     return reply
+
+                rest = command.get("sequence_rest") or []
+
+                if rest and result.ok:
+                    more = self._run_sequence(rest)
+
+                    return result.message + ("\n" + more if more else "")
 
                 return result.message
 

@@ -44,6 +44,14 @@ from computer_control.app_focus import AppFocus
 
 from computer_control.app_toolset import build_application_registry
 
+from computer_control.computer_use import (
+
+    ComputerUseAgent,
+
+    build_computer_use_registry,
+
+)
+
 from computer_control.toolset import build_mouse_keyboard_registry
 
 from computer_control.file_commands import (
@@ -759,6 +767,44 @@ class JARVIS:
                     ocr=self.ocr_engine,
 
                     vision=self.vision,
+
+                )
+
+
+
+            if Settings.COMPUTER_CONTROL_ENABLED:
+
+                # Combined structural (UI Automation) and raw-input desktop
+
+                # controller. UI Automation loads lazily on first use.
+
+                self.computer_use = ComputerUseAgent(
+
+                    focus=self.app_focus,
+
+                    mouse=self.mouse_control,
+
+                    keyboard=self.keyboard_control,
+
+                    clipboard=getattr(
+
+                        getattr(self, "clipboard", None), "clipboard", None
+
+                    ),
+
+                )
+
+                if Settings.SCREEN_CAPTURE_ENABLED:
+
+                    self.computer_use.screen = self.screen_capture
+
+                    self.computer_use.ocr = self.ocr_engine
+
+                    self.computer_use.vision = self.vision
+
+                build_computer_use_registry(
+
+                    registry, agent=self.computer_use
 
                 )
 

@@ -4,6 +4,11 @@ mouse, keyboard, screen and OCR tools.
 """
 
 from computer_control.clipboard_commands import ClipboardController
+from computer_control.computer_use import (
+    ComputerUseAgent,
+    ControlConfirmationRequired,
+    build_computer_use_registry,
+)
 from computer_control.control_commands import ControlController
 from computer_control.file_commands import FileController
 from computer_control.keyboard import KeyboardControl
@@ -16,6 +21,8 @@ from computer_control.window_commands import WindowController
 
 __all__ = [
     "ClipboardController",
+    "ComputerUseAgent",
+    "ControlConfirmationRequired",
     "ControlController",
     "FileController",
     "KeyboardControl",
@@ -25,5 +32,6 @@ __all__ = [
     "SystemController",
     "ToolRegistry",
     "WindowController",
+    "build_computer_use_registry",
     "default_registry",
 ]

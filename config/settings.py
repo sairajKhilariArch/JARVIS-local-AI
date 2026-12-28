@@ -591,6 +591,15 @@ class Settings:
     # the computer, such as Alt+F4 or Win+L.
     CONTROL_CONFIRM_DESTRUCTIVE = True
 
+    # Combined desktop controller (UI Automation controls + raw input).
+    # Cap the decide-act loop, and tune its short human-like pauses.
+    COMPUTER_USE_MAX_STEPS = 15
+    COMPUTER_USE_VERIFY_DELAY_SECONDS = 0.25
+    COMPUTER_USE_PAUSE_SECONDS = 0.15
+    COMPUTER_USE_MAX_CONTROLS = 60
+    COMPUTER_USE_LIST_LIMIT = 25
+    COMPUTER_USE_STATE_CONTROLS = 12
+
     # Capture every display instead of only the main one.
     CONTROL_CAPTURE_ALL_SCREENS = True
 
