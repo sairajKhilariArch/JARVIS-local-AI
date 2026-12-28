@@ -2467,6 +2467,52 @@ class QtWindowTests(unittest.TestCase):
             "not loaded", self.window.detail_labels["model"].text()
         )
 
+    def test_loaded_model_is_shown_and_used(self):
+        original = (
+            Settings.LLM_MODEL,
+            Settings.LM_STUDIO_MODEL,
+            Settings.LLM_PROVIDER,
+        )
+        self.addCleanup(
+            lambda: (
+                setattr(Settings, "LLM_MODEL", original[0]),
+                setattr(Settings, "LM_STUDIO_MODEL", original[1]),
+                setattr(Settings, "LLM_PROVIDER", original[2]),
+            )
+        )
+        Settings.LLM_PROVIDER = "lmstudio"
+        Settings.LLM_MODEL = "granite-4.2-8b"
+        Settings.LM_STUDIO_MODEL = "granite-4.2-8b"
+
+        self.window._apply_status({
+            "models": [
+                "granite-4.2-8b",
+                "huihui-qwen3.5-9b-abliterated",
+                "text-embedding-nomic-embed-text-v1.5",
+            ],
+            "loaded_models": ["huihui-qwen3.5-9b-abliterated"],
+            "lm_error": "",
+            "microphone": "Test mic",
+            "computer": False,
+        })
+
+        self.assertEqual(
+            Settings.LLM_MODEL, "huihui-qwen3.5-9b-abliterated"
+        )
+        self.assertEqual(
+            self.window.detail_labels["model"].text(),
+            "huihui-qwen3.5-9b-abliterated",
+        )
+        self.assertEqual(
+            self.window.model_combo.currentText(),
+            "Local · huihui-qwen3.5-9b-abliterated",
+        )
+        self.assertEqual(
+            self.window.model_combo.currentData(),
+            "huihui-qwen3.5-9b-abliterated",
+        )
+        self.assertEqual(self.window.status_labels["ai"].text(), "Connected")
+
     def test_text_ui_sends_and_resets(self):
         chat = FakeChat()
         window = TextUI(chat=chat)

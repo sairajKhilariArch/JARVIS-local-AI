@@ -1286,8 +1286,11 @@ class SettingsDialog(tk.Toplevel):
             return
 
         self.model_box.configure(values=models)
+        chosen = str(Settings.LLM_MODEL or "").strip()
 
-        if Settings.LLM_MODEL not in models:
+        if chosen in models:
+            self.model_box.set(chosen)
+        else:
             self.model_box.set(models[0])
             self._model_changed()
 

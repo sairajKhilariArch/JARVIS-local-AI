@@ -1417,11 +1417,20 @@ class WakeWordListener:
 
 
 def probe_lmstudio():
-    """(models, error) from LM Studio. Call this from a worker thread."""
+    """(models, error) from LM Studio. Call this from a worker thread.
 
-    from app.model_commands import LMStudioStatus
+    When LM Studio reports the loaded model, JARVIS adopts it if the
+    configured model is not loaded.
+    """
 
-    return LMStudioStatus().models()
+    from app.model_commands import LMStudioStatus, adopt_loaded_model
+
+    models, loaded, error = LMStudioStatus().details()
+
+    if not error and isinstance(loaded, list):
+        adopt_loaded_model(loaded)
+
+    return models, error
 
 
 def microphone_name():

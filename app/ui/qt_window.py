@@ -4979,6 +4979,7 @@ class QtJarvisWindow(QMainWindow):
             data["provider_probe"] = probe
             data["provider"] = probe.get("provider")
             data["models"] = probe.get("models") or []
+            data["loaded_models"] = probe.get("loaded_models") or []
             if probe.get("provider") == PROVIDER_LMSTUDIO:
                 data["lm_error"] = (
                     ""
@@ -5058,13 +5059,28 @@ class QtJarvisWindow(QMainWindow):
             )
             return
 
+        loaded_models = data.get("loaded_models")
+
+        if isinstance(loaded_models, list) and loaded_models:
+            try:
+                from app.model_commands import adopt_loaded_model
+
+                adopt_loaded_model(loaded_models)
+            except Exception:
+                pass
+
         connected = not lm_error and bool(models)
         model = str(Settings.LLM_MODEL or "").strip()
-        model_loaded = (
-            connected
-            and bool(model)
-            and model in [str(name) for name in models]
-        )
+
+        if isinstance(loaded_models, list) and loaded_models:
+            loaded_names = [str(name) for name in loaded_models]
+            model_loaded = connected and bool(model) and model in loaded_names
+        else:
+            model_loaded = (
+                connected
+                and bool(model)
+                and model in [str(name) for name in models]
+            )
 
         if connected and model and not model_loaded:
             self.status_labels["ai"].setText("Model missing")

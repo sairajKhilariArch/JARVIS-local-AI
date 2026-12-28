@@ -555,6 +555,7 @@ class ProviderProbe:
     reachable: bool = False
     authenticated: bool = False
     models: list[str] = field(default_factory=list)
+    loaded_models: list[str] = field(default_factory=list)
     selected_model: str = "auto"
     model_available: bool = False
     inference_ok: bool = False
@@ -792,14 +793,22 @@ def _basic_freellmapi_probe(
 
 def _lmstudio_probe() -> ProviderProbe:
     # Keep the exact LM Studio status wording used by existing JARVIS code.
-    from app.model_commands import LMStudioStatus
+    from app.model_commands import LMStudioStatus, adopt_loaded_model
 
     try:
-        models, error = LMStudioStatus().models()
+        models, loaded, error = LMStudioStatus().details()
     except Exception as exc:  # Defensive: a broken probe must not crash the UI.
-        models, error = [], str(exc)
+        models, loaded, error = [], None, str(exc)
+
+    if not error and isinstance(loaded, list):
+        try:
+            adopt_loaded_model(loaded)
+        except Exception:
+            pass
+
     connection = active_connection()
     model = connection.model
+
     if error:
         return ProviderProbe(
             provider=LMSTUDIO,
@@ -812,6 +821,9 @@ def _lmstudio_probe() -> ProviderProbe:
             port=host_and_port(connection.base_url)[1],
             base_url_source="configured",
         )
+
+    loaded_ids = loaded if isinstance(loaded, list) else []
+
     if not models:
         return ProviderProbe(
             provider=LMSTUDIO,
@@ -820,12 +832,15 @@ def _lmstudio_probe() -> ProviderProbe:
             message="LM Studio is reachable, but it lists no models. Load a model or choose one in Settings > AI.",
             stage="models",
             reachable=True,
+            loaded_models=loaded_ids,
             selected_model=model,
             host=host_and_port(connection.base_url)[0],
             port=host_and_port(connection.base_url)[1],
             base_url_source="configured",
         )
+
     available = _model_is_available(model, models) if model else False
+
     return ProviderProbe(
         provider=LMSTUDIO,
         base_url=connection.base_url,
@@ -839,6 +854,7 @@ def _lmstudio_probe() -> ProviderProbe:
         reachable=True,
         authenticated=True,
         models=models,
+        loaded_models=loaded_ids,
         selected_model=model,
         model_available=available,
         host=host_and_port(connection.base_url)[0],
