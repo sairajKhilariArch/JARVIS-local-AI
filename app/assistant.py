@@ -54,6 +54,8 @@ from computer_control.computer_use import (
 
 from computer_control.action_toolset import build_action_registry
 
+from mcp_host import McpHost, build_mcp_registry, load_mcp_servers
+
 from computer_control.toolset import build_mouse_keyboard_registry
 
 from computer_control.file_commands import (
@@ -703,6 +705,8 @@ class JARVIS:
 
 
         self._tool_system_injected = tools is not None
+        self.mcp_host = None
+        self.mcp_error = ""
 
         if tools is not None:
 
@@ -951,6 +955,42 @@ class JARVIS:
             # can still be answered by a local controller first, but no
 
             # sentence pattern decides the steps of a human-like task.
+
+            # MCP tools are the standard hands. The model sees their real
+
+            # schemas. A closed server is reported, never hidden.
+
+            self.mcp_host = None
+
+            if Settings.MCP_ENABLED:
+
+                try:
+
+                    servers = load_mcp_servers(
+
+                        startup_timeout=Settings.MCP_START_TIMEOUT,
+
+                        call_timeout=Settings.MCP_CALL_TIMEOUT,
+
+                    )
+
+                    self.mcp_host = McpHost(servers, enabled=True).start()
+
+                    build_mcp_registry(
+
+                        registry,
+
+                        self.mcp_host,
+
+                        confirm_all=Settings.MCP_CONFIRM_ALL_TOOLS,
+
+                    )
+
+                except Exception as error:  # noqa: BLE001 - keep the app usable
+
+                    self.mcp_host = None
+
+                    self.mcp_error = str(error)
 
             self.tool_system = ToolPipeline(
 
@@ -1326,6 +1366,15 @@ class JARVIS:
             if _owner is not None:
                 _owner.current_turn_id = self.current_turn_id
 
+        # When an MCP server is connected, its tools are the hands. The
+        # old app, browser and folder parsers no longer answer those
+        # requests; the model chooses an MCP tool instead.
+        mcp_ready = bool(
+            getattr(self, "mcp_host", None) is not None
+            and getattr(self.mcp_host, "sessions", None)
+            and getattr(self.mcp_host, "tools", None)
+        )
+
 
 
         # A development workflow plans the whole task and stops for
@@ -1448,7 +1497,10 @@ class JARVIS:
 
         # so "open YouTube in Brave Browser" is not one application name.
 
-        if getattr(self, "web_commands", None) is not None:
+        if (
+            getattr(self, "web_commands", None) is not None
+            and not mcp_ready
+        ):
 
             web_command_reply = self.web_commands.handle(message)
 
@@ -1462,7 +1514,7 @@ class JARVIS:
 
         # "open notepad" style commands start an allowlisted program.
 
-        if getattr(self, "launch", None) is not None:
+        if getattr(self, "launch", None) is not None and not mcp_ready:
 
             launch_reply = self.launch.handle(message)
 
@@ -1674,7 +1726,11 @@ class JARVIS:
 
         # context header; that path is context, not a folder request.
 
-        if self.locations is not None and not is_code_studio_question(message):
+        if (
+            self.locations is not None
+            and not mcp_ready
+            and not is_code_studio_question(message)
+        ):
 
             location_reply = self.locations.handle(message)
 
@@ -1702,7 +1758,7 @@ class JARVIS:
 
         # File commands are answered locally and never reach the LLM.
 
-        if self.files is not None:
+        if self.files is not None and not mcp_ready:
 
             file_reply = self.files.handle(message)
 

@@ -1,0 +1,14 @@
+{
+  "servers": [
+    {
+      "name": "windows",
+      "command": "uvx",
+      "args": ["windows-mcp", "serve"],
+      "env": {
+        "ANONYMIZED_TELEMETRY": "false"
+      },
+      "startup_timeout": 90,
+      "call_timeout": 120
+    }
+  ]
+}

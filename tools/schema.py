@@ -262,6 +262,42 @@ class Parameter:
         return number
 
 
+def check_json_arguments(schema, arguments):
+    """Arguments checked against a full JSON schema, or InvalidArguments.
+
+    MCP servers publish a JSON schema for each tool. The model gets the same
+    schema, and the executor checks it before the server sees the call.
+    """
+
+    if arguments is None:
+        arguments = {}
+
+    if not isinstance(arguments, dict):
+        raise InvalidArguments("The tool arguments must be a JSON object.")
+
+    try:
+        import jsonschema
+    except Exception:
+        raise InvalidArguments(
+            "The tool arguments cannot be checked on this computer."
+        ) from None
+
+    try:
+        jsonschema.validate(instance=arguments, schema=schema)
+    except jsonschema.ValidationError as error:
+        path = ".".join(str(part) for part in error.absolute_path)
+        where = f" for '{path}'" if path else ""
+        raise InvalidArguments(
+            f"The tool arguments are not valid{where}: {error.message}"
+        ) from None
+    except jsonschema.SchemaError:
+        raise InvalidArguments(
+            "This tool has a schema that cannot be checked."
+        ) from None
+
+    return arguments
+
+
 def check_arguments(parameters, arguments):
     """Checked arguments for all parameters, or InvalidArguments.
 

@@ -18,6 +18,10 @@ onnxruntime
 # Text-to-Speech
 piper-tts
 
+# MCP tool servers (Model Context Protocol)
+mcp
+jsonschema
+
 # News, Weather and Web Search
 requests
 

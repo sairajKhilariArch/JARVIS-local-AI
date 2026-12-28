@@ -705,6 +705,12 @@ class DesktopService:
             self.agent.unload()
         except Exception:
             pass
+        mcp_host = getattr(self.assistant, "mcp_host", None)
+        if mcp_host is not None:
+            try:
+                mcp_host.close()
+            except Exception:
+                pass
         # The speech agent lives on VoiceService, which this service
         # does not own. Cross-reference, so a window that wired the
         # two together also frees the loaded engine (and with Maya,

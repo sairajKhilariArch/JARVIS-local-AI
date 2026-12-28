@@ -141,6 +141,10 @@ JARVIS aims to become a useful programming companion.
   [docs/LOCAL_COMMANDS.md](docs/LOCAL_COMMANDS.md).
 - Ask the local model for one checked tool. A small tool registry and one
   executor check every name and argument before anything runs.
+- Use MCP tool servers as the hands. Windows-MCP provides app launch, UI
+  control, screenshots, files and PowerShell. MCP starts with the desktop
+  app; set `JARVIS_MCP_ENABLED=0` to turn it off. See
+  [docs/MCP.md](docs/MCP.md).
 - Use the opt-in Saarthi Studio HTTPS Host API connection (Phase 3.1 health
   and capabilities; Phase 3.2 project listing, project creation, and
   explicit-confirmation workspace activation; Phase 3.3 explicit-confirmation
