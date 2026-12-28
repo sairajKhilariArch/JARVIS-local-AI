@@ -176,6 +176,10 @@ class FakeLLM:
         self.calls.append([dict(message) for message in messages])
         return self.reply
 
+    def chat(self, messages, temperature=None, tools=None):
+        # Native tool calling is available; this fake chooses no tool.
+        return {"role": "assistant", "content": self.reply}
+
 
 def make_control(
     windows=(),

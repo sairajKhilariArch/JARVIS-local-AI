@@ -149,6 +149,7 @@ class ToolSelector:
             if history_messages is not None
             else int(Settings.TOOL_HISTORY_MESSAGES)
         )
+        self._native_unavailable = False
 
     # ------------------------------------------------------------------
 
@@ -166,12 +167,15 @@ class ToolSelector:
         messages = self._messages(registry, message, history, tool_results)
 
         if self.mode in (AUTO, NATIVE):
+            self._native_unavailable = False
             request = self._native(messages, registry)
 
             if request is not None:
                 return request
 
-            if self.mode == NATIVE:
+            # Native calling worked and the model chose no tool. Do not
+            # ask a second time in JSON mode for a normal conversation.
+            if self.mode == NATIVE or not self._native_unavailable:
                 return None
 
         return self._json(messages)
@@ -182,6 +186,7 @@ class ToolSelector:
         chat = getattr(self.llm, "chat", None)
 
         if chat is None:
+            self._native_unavailable = True
             return None
 
         try:
@@ -191,6 +196,7 @@ class ToolSelector:
                 tools=registry.openai_tools(),
             )
         except Exception:
+            self._native_unavailable = True
             return None
 
         if not isinstance(answer, dict):
@@ -216,12 +222,17 @@ class ToolSelector:
 
     def _messages(self, registry, message, history, tool_results):
         system = (
-            "You are the tool chooser of JARVIS, a Windows assistant. "
-            "Choose at most one tool from the list, and only when the user "
-            "explicitly asks for that action. A question, a chat message or "
-            "small talk gets no tool: reply with no tool. "
+            "You are JARVIS, a thinking agent on the user's Windows "
+            "computer. The tools are your hands: they run exactly what "
+            "you pass, so all understanding and planning is your job. "
+            "Understand the user's goal in any language or mixed wording. "
+            "A compound request may need several tool calls; choose only "
+            "the best next call now. Use your own knowledge when you build "
+            "an argument, for example a YouTube search address. When the "
+            "user asks for a real computer action, call a tool instead of "
+            "explaining. For normal chat, questions or small talk, call no "
+            "tool. Never write code, shell commands or PowerShell. "
             "Never pick a tool just because it can hold the text. "
-            "Never write code, shell commands or PowerShell. "
             "Reply with JSON only: "
             '{"tool": "tool_name", "arguments": {"name": value}} '
             'or {"tool": null} when no tool fits.\n\nTools:\n'

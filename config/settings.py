@@ -670,8 +670,9 @@ class Settings:
     # Ask for "confirm" before a destructive tool runs.
     TOOL_CONFIRM_DESTRUCTIVE = True
 
-    # Most tool calls one message may cause. Stops model loops.
-    TOOL_MAX_STEPS = 3
+    # Most tool calls one message may cause. Stops model loops while
+    # leaving room for a short multi-step task.
+    TOOL_MAX_STEPS = 8
 
     # How many earlier messages the tool chooser sees.
     TOOL_HISTORY_MESSAGES = 6

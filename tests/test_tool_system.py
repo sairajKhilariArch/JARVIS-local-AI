@@ -1146,6 +1146,60 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual(len(jarvis.conversation), 3)
         self.assertEqual(jarvis.conversation[1]["role"], "user")
 
+    def test_human_task_reaches_the_tool_pipeline_first(self):
+        tool, recorder = echo_tool()
+        selector = ScriptedSelector(
+            [ToolRequest("echo_text", {"text": "hello"})]
+        )
+        pipeline = ToolPipeline(
+            llm=FakeLLM(["I echoed hello."]),
+            registry=make_registry(tool),
+            selector=selector,
+        )
+
+        class BadParser:
+            def __init__(self):
+                self.calls = []
+
+            def handle(self, message):
+                self.calls.append(message)
+
+                return None
+
+        bad_parser = BadParser()
+        jarvis = JARVIS(
+            files=None,
+            clipboard=None,
+            windows=None,
+            system=None,
+            web=None,
+            weather=None,
+            news=None,
+            monitoring=None,
+            tasks=None,
+            launch=None,
+            web_commands=bad_parser,
+            projects=None,
+            code=None,
+            modifications=None,
+            workflows=None,
+            history=None,
+            control=None,
+            tools=pipeline,
+        )
+        jarvis.llm = pipeline.llm
+
+        reply = jarvis.ask(
+            "open youtube in brave and search for marathi songs"
+        )
+
+        self.assertEqual(reply, "I echoed hello.")
+        self.assertEqual(
+            bad_parser.calls,
+            ["open youtube in brave and search for marathi songs"],
+        )
+        self.assertEqual(recorder.calls, [{"text": "hello"}])
+
     def test_assistant_keeps_local_commands_first(self):
         tool, recorder = echo_tool()
         selector = ScriptedSelector(
