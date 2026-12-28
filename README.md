@@ -611,3 +611,77 @@ Known missing backend features (marked missing, not faked): image/document
 understanding beyond text attachment, queue drag reorder, full git history/
 branch UI, and multi-agent execution.
 
+## Rust body and Python brain (v1 split)
+
+The split runs as two processes. The Rust body owns the console, microphone,
+speakers, hotkey, operating-system tools and child supervision. The Python
+brain owns speech-to-text, text normalization, aliases, planning, Ollama calls,
+tool validation, per-task memory and the brain trace log. They use one JSON
+object per line on stdio; Python stdout carries protocol messages only.
+
+The old desktop application is unchanged. The new files are:
+
+```text
+config.toml
+brain/
+  main.py
+  requirements.txt
+  jarvis/
+    aliases.py  config.py  ipc.py  logger.py  memory.py
+    normalize.py  ollama_client.py  planner.py  stt.py  validator.py
+  tests/
+body/
+  Cargo.toml
+  src/
+    main.rs  config.rs  ipc.rs  supervisor.rs  logger.rs
+    tools.rs  audio.rs  hotkey.rs  tts.rs
+```
+
+Reused code: the STT behavior comes from `speech/recognizer.py`, and the
+application allowlist and browser URL behavior come from
+`computer_control/app_launcher.py`. The v1 tools are `open_app`, `open_url`,
+`youtube_search`, `web_search`, `open_folder`, `list_folder`,
+`read_text_file`, `system_info`, `wait`, and confirm-tier `close_app`.
+
+### Run on Windows
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r brain\requirements.txt
+cargo build --manifest-path body\Cargo.toml
+ollama pull qwen2.5:7b-instruct
+body\target\debug\jarvis-body.exe --config config.toml
+```
+
+### Run on Linux
+
+Create the environment with Python 3.11 or newer, then set
+`ipc.python_executable = ".venv/bin/python"` in `config.toml`.
+
+```bash
+python3.11 -m venv .venv
+. .venv/bin/activate
+pip install -r brain/requirements.txt
+cargo build --manifest-path body/Cargo.toml
+ollama pull qwen2.5:7b-instruct
+./body/target/debug/jarvis-body --config config.toml
+```
+
+Type in the terminal, press Ctrl+Space to toggle listening, and type `quit` to
+stop. The body pings the brain every 10 seconds. Two missed pongs restart the
+brain, up to three times in 60 seconds. If Ollama is not available, the brain
+stays alive and says: "The planner is unavailable."
+
+### Tests
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q brain/tests
+cargo test --manifest-path body/Cargo.toml
+```
+
+Current result: 20 Python tests and 9 Rust tests pass. A text task was run
+end-to-end with a mock Ollama endpoint: the body started the brain, sent a
+`user_text`, received `tool_call`, ran `system_info`, returned the result,
+received the final `speak` and `turn_done`, and wrote both JSONL traces with the
+same task id. A real `qwen2.5:7b-instruct` run and live microphone/hotkey use
+still need a full manual check.
+

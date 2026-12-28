@@ -1,0 +1,15 @@
+{"event":"user_text","raw":"system info","route":"text","task_id":"t-1-1798499524608","ts":1798499524.6086738}
+{"event":"speak","result":"The planner is unavailable.","task_id":"t-1-1798499524608","ts":1798499526.7824998}
+{"event":"turn_done","task_id":"t-1-1798499524608","ts":1798499526.7838018}
+{"event":"user_text","raw":"what is this system","route":"text","task_id":"t-1-1798499832027","ts":1798499832.027714}
+{"event":"speak","result":"Checking the system.","task_id":"t-1-1798499832027","ts":1798499832.1373742}
+{"event":"status","result":"working","task_id":"t-1-1798499832027","ts":1798499832.1376886}
+{"args":{},"event":"tool_call","task_id":"t-1-1798499832027","tool":"system_info","ts":1798499832.1387439}
+{"error":"","event":"tool_result","ok":true,"result":"OS: windows; architecture: x86_64; logical CPUs: 32","task_id":"t-1-1798499832027","tool":"","ts":1798499832.1391704}
+{"event":"speak","result":"System checked.","task_id":"t-1-1798499832027","ts":1798499832.1664176}
+{"event":"turn_done","task_id":"t-1-1798499832027","ts":1798499832.1672962}
+{"event":"user_audio","route":"audio","task_id":"t-2-1798499835029","ts":1798499835.0297654}
+{"event":"status","result":"transcribing","task_id":"t-2-1798499835029","ts":1798499835.034694}
+{"event":"user_text","raw":"hello","route":"text","task_id":"t-1-1798500170412","ts":1798500170.412157}
+{"event":"speak","result":"The planner is unavailable.","task_id":"t-1-1798500170412","ts":1798500172.5583856}
+{"event":"turn_done","task_id":"t-1-1798500170412","ts":1798500172.5593529}
