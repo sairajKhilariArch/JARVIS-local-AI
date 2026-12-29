@@ -28,8 +28,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.bounded_queue import DropOldQueue
-from app.crash_log import heartbeat, install as install_crash_log
 from app.text_chat import ASSISTANT, ERROR, TextChat
 
 
@@ -48,7 +46,7 @@ class TextUI(QMainWindow):
         super().__init__()
 
         self.chat = chat if chat is not None else TextChat()
-        self.results = DropOldQueue(maxsize=20)
+        self.results = queue.Queue()
         self.busy = False
 
         self.setWindowTitle(TITLE)
@@ -157,7 +155,6 @@ class TextUI(QMainWindow):
             self.results.put(("error", f"I could not answer that. {error}"))
 
     def _poll(self):
-        heartbeat()
         try:
             role, text = self.results.get_nowait()
         except queue.Empty:
@@ -196,7 +193,6 @@ class TextUI(QMainWindow):
 
 
 def main():
-    install_crash_log()
     application = QApplication.instance() or QApplication([])
     application.setApplicationName("JARVIS Text Mode")
     window = TextUI()

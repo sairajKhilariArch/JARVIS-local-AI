@@ -14,7 +14,6 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from app.bounded_queue import DropOldQueue
 from app.saarthi.event_log import EventDeduplicator
 from app.ui import theme
 from app.ui.prefs import VOICE_MODES, Preferences
@@ -77,7 +76,7 @@ class JarvisWindow:
         self.colors = theme.palette(self.prefs.get("theme"))
         self.fonts = theme.fonts(root)
 
-        self.events = DropOldQueue(maxsize=500)
+        self.events = queue.Queue()
         self.service = (
             service if service is not None
             else DesktopService(events=self.events)

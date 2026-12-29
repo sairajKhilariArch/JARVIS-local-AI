@@ -91,11 +91,6 @@ class ParsingTests(unittest.TestCase):
         self.assertIsNotNone(command)
         self.assertEqual(command["browser"], "firefox")
 
-    def test_compound_browser_task_is_left_for_the_model(self):
-        self.assertIsNone(
-            self.parse("open youtube in brave and search for marathi songs")
-        )
-
     def test_explicit_addresses(self):
         self.assertEqual(
             self.parse("open youtube.com")["url"], "https://youtube.com"

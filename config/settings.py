@@ -645,24 +645,6 @@ class Settings:
     # The model may ask for a tool; it never runs code.
     TOOL_SYSTEM_ENABLED = True
 
-        # MCP (Model Context Protocol) gives JARVIS standard tool servers.
-    # The desktop app connects the servers in config/mcp_servers.json.
-    # Set JARVIS_MCP_ENABLED=0 to turn MCP off.
-    # JARVIS_MCP_SERVERS can hold the same JSON.
-    MCP_ENABLED = os.environ.get(
-        "JARVIS_MCP_ENABLED", "1"
-    ).strip().lower() in {
-        "1", "true", "yes", "on"
-    }
-
-    # Seconds to wait for a server and for one tool call.
-    MCP_START_TIMEOUT = 90
-    MCP_CALL_TIMEOUT = 120
-
-    # Ask for "confirm" before every MCP tool that is not read-only.
-    # False still asks for file, shell, process and registry tools.
-    MCP_CONFIRM_ALL_TOOLS = False
-
     # How the model asks for a tool:
     #   auto   - native function calling first, then strict JSON
     #   native - OpenAI-compatible tool_calls only
@@ -688,9 +670,8 @@ class Settings:
     # Ask for "confirm" before a destructive tool runs.
     TOOL_CONFIRM_DESTRUCTIVE = True
 
-    # Most tool calls one message may cause. Stops model loops while
-    # leaving room for a short multi-step task.
-    TOOL_MAX_STEPS = 8
+    # Most tool calls one message may cause. Stops model loops.
+    TOOL_MAX_STEPS = 3
 
     # How many earlier messages the tool chooser sees.
     TOOL_HISTORY_MESSAGES = 6

@@ -187,19 +187,6 @@ def parse_web_command(text, registry=None, websites=None):
 
         finder = registry if registry is not None else ApplicationRegistry()
         entry = finder.get(browser_text)
-
-        # "open youtube in brave and search for marathi songs" is a
-        # compound task, not a browser called "brave and search...".
-        # Leave it for the model instead of returning a wrong local reply.
-        if entry is None:
-            words = set(browser_text.lower().replace(",", " ").split())
-
-            if words & {
-                "and", "then", "search", "find", "play", "write",
-                "type", "click", "open", "launch", "go", "show",
-            }:
-                return None
-
         browser_key = entry.key if entry is not None else browser_text.lower()
 
     return {
