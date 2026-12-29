@@ -22,7 +22,6 @@ from app.saarthi import (
 from app.text_chat import friendly_error
 from app.ui.store import ConversationStore
 from computer_control.folder_access import FolderAccessStore
-from app.bounded_queue import DropOldQueue
 from config.settings import Settings
 
 
@@ -94,12 +93,10 @@ class DesktopService:
             assistant if assistant is not None else JARVIS(folder_access=self.folder_access)
         )
         self.store = store if store is not None else ConversationStore()
-        self.events = (
-            events if events is not None else DropOldQueue(maxsize=500)
-        )
+        self.events = events if events is not None else queue.Queue()
         # Critical Saarthi events use their own bounded channel. An event is
         # put on exactly one channel, so a UI poll loop cannot see it twice.
-        self.critical_events = DropOldQueue(maxsize=64)
+        self.critical_events = queue.Queue(maxsize=64)
 
         self._lock = threading.RLock()
         self._busy = False
@@ -708,12 +705,6 @@ class DesktopService:
             self.agent.unload()
         except Exception:
             pass
-        mcp_host = getattr(self.assistant, "mcp_host", None)
-        if mcp_host is not None:
-            try:
-                mcp_host.close()
-            except Exception:
-                pass
         # The speech agent lives on VoiceService, which this service
         # does not own. Cross-reference, so a window that wired the
         # two together also frees the loaded engine (and with Maya,
@@ -745,9 +736,7 @@ class VoiceService:
         recording_path=None,
     ):
 
-        self.events = (
-            events if events is not None else DropOldQueue(maxsize=500)
-        )
+        self.events = events if events is not None else queue.Queue()
 
         self._recorder = recorder
         self._recognizer = recognizer
@@ -1335,9 +1324,7 @@ class WakeWordListener:
         threshold=None,
     ):
 
-        self.events = (
-            events if events is not None else DropOldQueue(maxsize=200)
-        )
+        self.events = events if events is not None else queue.Queue()
         self.can_listen = can_listen or (lambda: True)
         self.threshold = (
             float(threshold)

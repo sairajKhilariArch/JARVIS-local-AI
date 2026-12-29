@@ -36,10 +36,6 @@ def check_dependencies():
 
 
 def main():
-    from app.crash_log import install as install_crash_log
-
-    install_crash_log()
-
     try:
         from PySide6.QtWidgets import QApplication
 

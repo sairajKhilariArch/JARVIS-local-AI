@@ -52,10 +52,6 @@ from computer_control.computer_use import (
 
 )
 
-from computer_control.action_toolset import build_action_registry
-
-from mcp_host import McpHost, build_mcp_registry, load_mcp_servers
-
 from computer_control.toolset import build_mouse_keyboard_registry
 
 from computer_control.file_commands import (
@@ -148,53 +144,23 @@ from websearch.toolset import build_web_registry, looks_like_web_request
 
 
 
-AGENT_ACTION = re.compile(
-
-    r"\b(?:open|launch|start|close|focus|switch|search|find|play|pause|"
-
-    r"write|type|click|press|scroll|visit|show|read|take|create|delete|"
-
-    r"rename|move|copy|run|use|set|turn|change|make|download|upload|"
-
-    r"install|send|save|go)\b",
-
-    re.IGNORECASE,
-
-)
-
-
-
 def tools_gate(text):
 
-    """True when a sentence may need a real computer or data tool.
-
-
-
-    This is only a fast router. It does not parse the task: the model
-
-    still chooses every tool and argument.
-
-    """
-
-
-
-    message = str(text or "")
+    """True when a sentence may need a computer, screen, file, weather, web or calendar tool."""
 
 
 
     return (
 
-        bool(AGENT_ACTION.search(message))
+        looks_like_control_request(text)
 
-        or looks_like_control_request(message)
+        or looks_like_weather_request(text)
 
-        or looks_like_weather_request(message)
+        or looks_like_web_request(text)
 
-        or looks_like_web_request(message)
+        or looks_like_file_request(text)
 
-        or looks_like_file_request(message)
-
-        or looks_like_calendar_request(message)
+        or looks_like_calendar_request(text)
 
     )
 
@@ -704,10 +670,6 @@ class JARVIS:
 
 
 
-        self._tool_system_injected = tools is not None
-        self.mcp_host = None
-        self.mcp_error = ""
-
         if tools is not None:
 
             self.tool_system = tools
@@ -830,8 +792,6 @@ class JARVIS:
 
                     ),
 
-                    llm=self.llm,
-
                 )
 
                 if Settings.SCREEN_CAPTURE_ENABLED:
@@ -845,38 +805,6 @@ class JARVIS:
                 build_computer_use_registry(
 
                     registry, agent=self.computer_use
-
-                )
-
-
-
-            if Settings.APPLICATION_LAUNCH_ENABLED:
-
-                # The model may open an allowlisted app or a safe web
-
-                # address. It builds the URL itself, so no pattern in
-
-                # Python has to understand the request.
-
-                build_action_registry(
-
-                    registry,
-
-                    browser_launcher=getattr(
-
-                        getattr(self, "web_commands", None),
-
-                        "launcher",
-
-                        None,
-
-                    ),
-
-                    app_launcher=getattr(
-
-                        getattr(self, "launch", None), "launcher", None
-
-                    ),
 
                 )
 
@@ -950,47 +878,9 @@ class JARVIS:
 
 
 
-            # The model sees every registered tool. A short exact command
+            # The gate keeps a normal question away from the model-based
 
-            # can still be answered by a local controller first, but no
-
-            # sentence pattern decides the steps of a human-like task.
-
-            # MCP tools are the standard hands. The model sees their real
-
-            # schemas. A closed server is reported, never hidden.
-
-            self.mcp_host = None
-
-            if Settings.MCP_ENABLED:
-
-                try:
-
-                    servers = load_mcp_servers(
-
-                        startup_timeout=Settings.MCP_START_TIMEOUT,
-
-                        call_timeout=Settings.MCP_CALL_TIMEOUT,
-
-                    )
-
-                    self.mcp_host = McpHost(servers, enabled=True).start()
-
-                    build_mcp_registry(
-
-                        registry,
-
-                        self.mcp_host,
-
-                        confirm_all=Settings.MCP_CONFIRM_ALL_TOOLS,
-
-                    )
-
-                except Exception as error:  # noqa: BLE001 - keep the app usable
-
-                    self.mcp_host = None
-
-                    self.mcp_error = str(error)
+            # tool choice, so an answer still costs one model call.
 
             self.tool_system = ToolPipeline(
 
@@ -998,7 +888,19 @@ class JARVIS:
 
                 registry=registry,
 
-                gate=tools_gate,
+                gate=tools_gate
+
+                if Settings.COMPUTER_CONTROL_ENABLED
+
+                or Settings.SCREEN_CAPTURE_ENABLED
+
+                or Settings.WEATHER_ENABLED
+
+                or Settings.CALENDAR_ENABLED
+
+                or Settings.WEB_SEARCH_ENABLED
+
+                else None,
 
             )
 
@@ -1347,33 +1249,12 @@ class JARVIS:
         self.current_turn_id = str(
             turn_id or getattr(self, "current_turn_id", "") or ""
         )
-        # A test or a caller may replace the language model after JARVIS
-        # was built. The tool chooser must use the same live client.
-        if (
-            getattr(self, "tool_system", None) is not None
-            and not getattr(self, "_tool_system_injected", False)
-        ):
-            self.tool_system.llm = self.llm
-            _selector = getattr(self.tool_system, "selector", None)
-
-            if _selector is not None:
-                _selector.llm = self.llm
-
         for _owner in (
             getattr(self, "control", None),
             getattr(self, "tool_system", None),
         ):
             if _owner is not None:
                 _owner.current_turn_id = self.current_turn_id
-
-        # When an MCP server is connected, its tools are the hands. The
-        # old app, browser and folder parsers no longer answer those
-        # requests; the model chooses an MCP tool instead.
-        mcp_ready = bool(
-            getattr(self, "mcp_host", None) is not None
-            and getattr(self.mcp_host, "sessions", None)
-            and getattr(self.mcp_host, "tools", None)
-        )
 
 
 
@@ -1497,10 +1378,7 @@ class JARVIS:
 
         # so "open YouTube in Brave Browser" is not one application name.
 
-        if (
-            getattr(self, "web_commands", None) is not None
-            and not mcp_ready
-        ):
+        if getattr(self, "web_commands", None) is not None:
 
             web_command_reply = self.web_commands.handle(message)
 
@@ -1514,7 +1392,7 @@ class JARVIS:
 
         # "open notepad" style commands start an allowlisted program.
 
-        if getattr(self, "launch", None) is not None and not mcp_ready:
+        if getattr(self, "launch", None) is not None:
 
             launch_reply = self.launch.handle(message)
 
@@ -1690,47 +1568,13 @@ class JARVIS:
 
 
 
-        # The model is the brain for a human-like task. It sees every
-
-        # registered tool, understands any wording itself, and chooses the
-
-        # steps. Exact local commands above stay fast; a compound or unknown
-
-        # request reaches this path instead of a pattern guess.
-
-        if (
-
-            getattr(self, "tool_system", None) is not None
-
-            and not is_code_studio_question(message)
-
-        ):
-
-            tools_reply = self.tool_system.handle(
-
-                message, history=self.conversation[1:]
-
-            )
-
-
-
-            if tools_reply is not None:
-
-                return tools_reply
-
-
-
         # Folder-location requests always ask for permission first.
 
         # A Code Studio Ask JARVIS question names the project path in its
 
         # context header; that path is context, not a folder request.
 
-        if (
-            self.locations is not None
-            and not mcp_ready
-            and not is_code_studio_question(message)
-        ):
+        if self.locations is not None and not is_code_studio_question(message):
 
             location_reply = self.locations.handle(message)
 
@@ -1758,7 +1602,7 @@ class JARVIS:
 
         # File commands are answered locally and never reach the LLM.
 
-        if self.files is not None and not mcp_ready:
+        if self.files is not None:
 
             file_reply = self.files.handle(message)
 
@@ -1860,6 +1704,32 @@ class JARVIS:
             if task_reply is not None:
 
                 return task_reply
+
+
+
+        # The unified tool path runs after the local commands, so an action
+
+        # already known by a controller keeps its exact reply. The model may
+
+        # only ask for a registered tool; the executor checks and runs it.
+
+        # A Code Studio Ask JARVIS question already carries its file
+
+        # context; it must not pay for a second tool-choice model call.
+
+        if getattr(self, "tool_system", None) is not None and not is_code_studio_question(message):
+
+            tools_reply = self.tool_system.handle(
+
+                message, history=self.conversation[1:]
+
+            )
+
+
+
+            if tools_reply is not None:
+
+                return tools_reply
 
 
 

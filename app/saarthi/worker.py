@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from app.bounded_queue import DropOldQueue
 from app.saarthi.client import (
     ConnectionStatus,
     ProjectIdentity,
@@ -186,7 +185,7 @@ class SaarthiConnectionWorker:
         self._thread = None
         self._last_status = None
         self._closed = False
-        self._operations = DropOldQueue(maxsize=256)
+        self._operations = queue.Queue()
         self._pending_keys = set()
         self._pending_activation = None
         self._pending_submission = None

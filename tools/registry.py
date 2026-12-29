@@ -34,9 +34,6 @@ class Tool:
     confirm_message: str = ""
     confirm_if: Callable = None
     category: str = "general"
-    # An MCP tool supplies a full JSON schema. The simple parameters above
-    # remain for local tools.
-    input_schema: dict = None
 
     def __post_init__(self):
 
@@ -83,18 +80,6 @@ class Tool:
                 "function."
             )
 
-        if self.input_schema is not None:
-            if not isinstance(self.input_schema, dict):
-                raise InvalidToolDefinition(
-                    f"The tool '{self.name}' has a bad input schema."
-                )
-
-            if self.parameters:
-                raise InvalidToolDefinition(
-                    f"The tool '{self.name}' uses either parameters or an "
-                    "input schema, not both."
-                )
-
         object.__setattr__(self, "parameters", parameters)
         object.__setattr__(self, "permissions", tuple(self.permissions))
 
@@ -102,9 +87,6 @@ class Tool:
 
     def schema(self):
         """The input schema as JSON schema."""
-
-        if self.input_schema is not None:
-            return dict(self.input_schema)
 
         return {
             "type": "object",
@@ -135,17 +117,9 @@ class Tool:
     def validate_arguments(self, arguments):
         """Checked arguments, or InvalidArguments."""
 
-        if self.input_schema is not None:
-            from tools.schema import check_json_arguments
-
-            return check_json_arguments(self.input_schema, arguments)
-
         return check_arguments(self.parameters, arguments)
 
     def usage(self):
-        if self.input_schema is not None:
-            return f"{self.name}(JSON arguments)"
-
         parts = []
 
         for parameter in self.parameters:
